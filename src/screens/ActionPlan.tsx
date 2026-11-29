@@ -55,8 +55,10 @@ export function ActionPlan({ cycle, budget: b, onShowTransactions }: { cycle: Cy
             label: amount < over ? `Cover ${short(amount)} from ${from.name}` : `Cover from ${from.name}`,
             primary: true,
             run: () => {
+              const onePct = ofIncome(1);
+              if (!(onePct > 0)) return;
               // Rounded up, so the category is covered in full.
-              const pct = Math.ceil((amount / ofIncome(1)) * 1e4) / 1e4;
+              const pct = Math.ceil((amount / onePct) * 1e4) / 1e4;
               setLimits({ [c.name]: c.limitPct + pct, [from.name]: Math.max(0, from.limitPct - pct) });
             },
           }

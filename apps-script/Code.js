@@ -359,7 +359,7 @@ function transactionsSince_(since) {
   const from = since ? new Date(since).getTime() : 0;
   return readTable_('transactions')
     .filter(r => new Date(r.occurred_at).getTime() >= from)
-    .sort((a, b) => (a.occurred_at < b.occurred_at ? 1 : -1))
+    .sort((a, b) => (a.occurred_at < b.occurred_at ? 1 : a.occurred_at > b.occurred_at ? -1 : 0))
     .map(r => {
       // Rows imported before accounts were stored get them from their sender, subject and title.
       const acc = accounts_(r, [r.sender, r.subject, r.title].join('\n'));

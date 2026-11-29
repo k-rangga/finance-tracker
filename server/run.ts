@@ -14,7 +14,7 @@ export const store = (userId: string) => {
   return new SupabaseStore(spec.tables, spec.numeric, supabaseUrl(), serviceKey(), userId);
 };
 
-const GMAIL_TABLES = ['transactions', 'skipped', 'overrides', 'shares', 'notes', 'links', 'removed', 'installments'];
+const GMAIL_TABLES = ['transactions', 'skipped', 'overrides', 'shares', 'notes', 'links', 'removed', 'installments', 'subs', 'receipts', 'cat_guesses'];
 /** Tables each action reads, loaded together before it runs (anything else loads when first read). */
 const PREFETCH: Record<string, string[]> = {
   getState: [

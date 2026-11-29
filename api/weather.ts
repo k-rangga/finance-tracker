@@ -11,7 +11,7 @@ export async function GET() {
   try {
     const url =
       `https://api.open-meteo.com/v1/forecast?latitude=${HOME_LAT}&longitude=${HOME_LON}` +
-      '&current=temperature_2m,weather_code,is_day&timezone=Asia%2FJarkarta';
+      '&current=temperature_2m,weather_code,is_day&timezone=Asia%2FJakarta';
     const r = await fetch(url, { signal: AbortSignal.timeout(3500) });
     if (!r.ok) return json({ ok: false });
     const body = (await r.json()) as {

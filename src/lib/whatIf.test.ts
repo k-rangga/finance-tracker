@@ -61,6 +61,10 @@ test('parseAmountToken parses k, rb, jt, juta, and grouped Rupiah cleanly', () =
   assert.equal(parseAmountToken('1.5m'), 1_500_000);
   assert.equal(parseAmountToken('1,5jt'), 1_500_000);
   assert.equal(parseAmountToken('Rp 350.000'), 350_000);
+  assert.equal(parseAmountToken('Rp 15.000.000'), 15_000_000);
+  assert.equal(parseAmountToken('1.500.000'), 1_500_000);
+  assert.equal(parseAmountToken('1,500', 'USD'), 1_500);
+  assert.equal(parseAmountToken('1,500,000', 'USD'), 1_500_000);
 });
 
 test('daily_cap simulation strictly includes billsStillDue (preventing LLM math error)', () => {

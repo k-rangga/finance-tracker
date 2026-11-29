@@ -8,7 +8,7 @@ import { CategoryDialog } from './components/CategoryDialog';
 import { GmailDialog, syncedAgo } from './components/GmailDialog';
 import { ONBOARDING_STEP_KEY, OnboardingWizard } from './components/OnboardingWizard';
 import { KEYS, storage } from './lib/storage';
-import { getCycle, paydayRule, type Cycle } from './lib/cycle';
+import { getCycle, paydayRule, paydayShiftInfo, type Cycle } from './lib/cycle';
 import { computeBudget, txViews } from './lib/budget';
 import { addDays, dayLabel, dayMonth, ordinal, startOfToday, sum, tidyName, toISO } from './lib/format';
 import { useSettings } from './lib/settings';
@@ -42,6 +42,7 @@ import { PULL_TO_SYNC, usePageGestures } from './lib/gestures';
 import { haptic } from './lib/haptics';
 import { syncNow } from './lib/gmail';
 import { buildBootHint, writeBootHint } from './lib/bootHint';
+import { useLiveAtmosphere } from './lib/useAtmosphere';
 
 export type Tab = 'summary' | 'categories' | 'tx' | 'plan' | 'invest';
 
@@ -88,6 +89,11 @@ export default function App() {
   /** Ask Maxie panel (Google Gemini underneath); `ask` is a question to send as it opens. */
   const [chat, setChat] = useState<{ ask?: string } | null>(null);
   const { settings, update } = useSettings();
+  const { atmosphere } = useLiveAtmosphere();
+  useEffect(() => {
+    document.documentElement.dataset.weather = atmosphere.weather;
+    document.documentElement.dataset.season = atmosphere.season;
+  }, [atmosphere.weather, atmosphere.season]);
 
   const today = useMemo(startOfToday, []);
   // Recomputed when you change your payday in Settings.
@@ -501,10 +507,8 @@ export default function App() {
   const current = TABS.find(t => t.key === tab)!;
   const activeTabIdx = Math.max(0, TABS.findIndex(t => t.key === tab));
   const rule = paydayRule();
-  const nextMonthDays = new Date(cycle.next.getFullYear(), cycle.next.getMonth() + 1, 0).getDate();
-  const targetDay = Math.min(rule.day, nextMonthDays);
-  const rawPayday = new Date(cycle.next.getFullYear(), cycle.next.getMonth(), targetDay);
-  const nextNote = cycle.next.getDate() !== targetDay ? ` (${ordinal(targetDay)} is ${rawPayday.toLocaleDateString('en-GB', { weekday: 'long' })})` : '';
+  const nextShift = paydayShiftInfo(cycle.next, rule);
+  const nextNote = nextShift.shifted ? ` (${ordinal(nextShift.targetDay)} is ${nextShift.rawDate.toLocaleDateString('en-GB', { weekday: 'long' })})` : '';
 
   // On mobile, Ask Maxie opens as its own standalone page so nothing underneath can bleed through the iOS keyboard.
   if (phone && chat) {

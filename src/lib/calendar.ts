@@ -44,6 +44,7 @@ export type CalendarDay = {
   isToday: boolean;
   isPast: boolean;
   spend: number;
+  everydaySpend: number;
   txs: TxView[];
   events: CalendarEvent[];
   zeroSpend: boolean;
@@ -55,6 +56,7 @@ export type CalendarWeekSummary = {
   commitments: number;
   inflows: number;
   spend: number;
+  everydaySpend: number;
 };
 
 export type CalendarMonthData = {
@@ -333,12 +335,13 @@ export function buildCalendarMonth({
     const isToday = iso === todayISO;
     const isPast = iso < todayISO;
     const spend = spendByDay.get(iso) ?? 0;
+    const everydaySpend = everydayByDay.get(iso) ?? 0;
     const events = eventsByDay.get(iso) ?? [];
     const txs = txsByDay.get(iso) ?? [];
     // Mark quiet zero-spend days on past days in months that have recorded activity (and not before earliest tx).
     // Zero-spend means no everyday spending, as on Summary: a day you only paid a bill still counts.
-    const zeroSpend = inMonth && isPast && anyTxInMonth && (everydayByDay.get(iso) ?? 0) <= 0 && !filterCat?.cat && !needle;
-    days.push({ iso, date, inMonth, isToday, isPast, spend, txs, events, zeroSpend });
+    const zeroSpend = inMonth && isPast && anyTxInMonth && everydaySpend <= 0 && !filterCat?.cat && !needle;
+    days.push({ iso, date, inMonth, isToday, isPast, spend, everydaySpend, txs, events, zeroSpend });
   }
 
   const inMonthDays = days.filter(d => d.inMonth);
@@ -363,6 +366,7 @@ export function buildCalendarMonth({
       commitments: sum(wEvents.filter(e => isCommitment(e.kind)).map(e => e.amount ?? 0)),
       inflows: sum(wEvents.filter(e => isInflow(e.kind)).map(e => e.amount ?? 0)),
       spend: sum(inM.map(d => d.spend)),
+      everydaySpend: sum(inM.map(d => d.everydaySpend)),
     });
   }
 

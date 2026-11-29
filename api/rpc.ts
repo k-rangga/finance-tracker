@@ -13,11 +13,20 @@ export async function POST(req: Request) {
   try {
     const user = await userFromRequest(req);
     if (!user) return json({ ok: false, error: 'signed_out' }, 401);
-    const { action, payload } = (await req.json()) as { action: string; payload?: Record<string, unknown> };
+    let body: { action?: unknown; payload?: Record<string, unknown> };
+    try {
+      body = (await req.json()) as { action?: unknown; payload?: Record<string, unknown> };
+    } catch {
+      return json({ ok: false, error: 'Invalid JSON body.' }, 400);
+    }
+    const { action, payload } = body ?? {};
     if (!action || typeof action !== 'string') return json({ ok: false, error: 'No action.' }, 400);
 
     // Answered here instead of by the Apps Script code.
-    if (action === 'quotes') return json({ ok: true, result: await quotes((payload?.items as { tk: string; mk: string }[]) || []) });
+    if (action === 'quotes') {
+      const items = Array.isArray(payload?.items) ? (payload.items as { tk: string; mk: string }[]) : [];
+      return json({ ok: true, result: await quotes(items) });
+    }
     if (action === 'googleConnectUrl')
       return json({ ok: true, result: { url: authUrl(user.id, originOf(req), { includeDrive: Boolean(payload?.includeDrive) }) } });
     if (action === 'googleDisconnect') {

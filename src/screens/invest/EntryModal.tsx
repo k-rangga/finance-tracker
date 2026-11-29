@@ -123,7 +123,7 @@ export function EntryModal({ todayISO, portfolioValue, editing, onClose, onSave 
       ...(D.tags.trim() ? { tags: D.tags.trim() } : {}),
       ...(fee >= 0 ? { fee } : {}),
       ...(lev > 1 ? { lev, dir: dr < 0 ? 'Short' : 'Long' } : {}),
-      ...(X ? { ex: { px: exPx, d: X.d || todayISO, fp: X.fp, rt: X.rt, ls: X.ls.trim() } } : {}),
+      ...(X ? { ex: { ...(ex0 ?? {}), px: exPx, d: X.d || todayISO, fp: X.fp, rt: X.rt, ls: X.ls.trim() } } : {}),
     };
     if (ideaSource) {
       update({ tradeSources: { ...(settings.tradeSources ?? {}), [t.id]: ideaSource } });

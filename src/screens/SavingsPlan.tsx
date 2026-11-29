@@ -6,7 +6,7 @@ import { MonthlyPlan } from './MonthlyPlan';
 import { ActionPlan } from './ActionPlan';
 import { IC, Icon } from '../components/Icon';
 import type { Budget } from '../lib/budget';
-import { paydayRule, paydaysFrom, type Cycle } from '../lib/cycle';
+import { paydayRule, paydaysFrom, paydayShiftInfo, type Cycle } from '../lib/cycle';
 import { dayLabel, dayMonth, diffDays, ordinal } from '../lib/format';
 import { C } from '../lib/tokens';
 
@@ -107,17 +107,15 @@ function Paydays({ cycle }: { cycle: Cycle }) {
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             {paydays.slice(1, 7).map(p => {
               const n = paydaysFrom(p, 2)[1];
-              const lastOfMonth = new Date(p.getFullYear(), p.getMonth() + 1, 0).getDate();
-              const targetDay = Math.min(rule.day, lastOfMonth);
-              const adj = p.getDate() !== targetDay;
+              const shift = paydayShiftInfo(p, rule);
               return (
                 <div key={p.toISOString()} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '9px 0', borderBottom: `1px solid ${C.divider}`, fontSize: 14 }}>
                   <span style={{ marginRight: 'auto' }}>
                     {dayLabel(p)} {p.getFullYear()}
                   </span>
-                  {adj && (
+                  {shift.shifted && (
                     <span className={s.badge} style={{ padding: '3px 10px', background: C.amberTint, color: C.amberInk }}>
-                      {ordinal(targetDay)} is {new Date(p.getFullYear(), p.getMonth(), targetDay).toLocaleDateString('en-GB', { weekday: 'short' })}, moved
+                      {ordinal(shift.targetDay)} is {shift.rawDate.toLocaleDateString('en-GB', { weekday: 'short' })}, moved
                     </span>
                   )}
                   <span style={{ minWidth: 64, textAlign: 'right', color: C.textMuted }}>{diffDays(p, n)} days</span>

@@ -140,7 +140,16 @@ export function CalendarMain({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const maxWeekCommit = Math.max(1, ...data.weeks.map(w => w.commitments));
+  const [rhythmScope, setRhythmScope] = useState<'all' | 'everyday'>('all');
+  const maxWeekVal = Math.max(
+    1,
+    ...data.weeks.map(w => {
+      const spendVal = rhythmScope === 'everyday' ? w.everydaySpend : w.spend;
+      const inM = w.days.filter(d => d.inMonth);
+      const isFutureWeek = inM.length > 0 && inM.every(d => d.iso > todayISO);
+      return spendVal > 0 ? spendVal : isFutureWeek && rhythmScope === 'all' ? w.commitments : 0;
+    }),
+  );
 
   return (
     <div className={s.stack}>
@@ -294,23 +303,62 @@ export function CalendarMain({
         </div>
       </Card>
 
-      {/* Weekly commitments rhythm strip */}
-      <Card style={{ gap: 10 }}>
+      {/* Weekly spending rhythm strip */}
+      <Card style={{ gap: 12 }}>
         <div className={s.cardHead}>
-          <h3 className={s.sideTitle}>Weekly rhythm</h3>
-          <span className={s.caption}>Commitments by week</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <h3 className={s.sideTitle}>Weekly rhythm</h3>
+            <span className={s.caption}>
+              {rhythmScope === 'everyday' ? 'Everyday spending each week' : 'Total spending each week, with bills ahead'}
+            </span>
+          </div>
+          <div className={s.sxMiniSeg} role="group" aria-label="Weekly rhythm scope">
+            {(['all', 'everyday'] as const).map(v => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={rhythmScope === v}
+                onClick={() => {
+                  haptic('tick', settings.quietMode);
+                  setRhythmScope(v);
+                }}
+              >
+                {v === 'all' ? 'All' : 'Everyday'}
+              </button>
+            ))}
+          </div>
         </div>
         <div className={s.calWeeks}>
           {data.weeks.map(w => {
-            const pct = w.commitments > 0 ? Math.max(6, (w.commitments / maxWeekCommit) * 100) : 0;
+            const spendVal = rhythmScope === 'everyday' ? w.everydaySpend : w.spend;
+            const inM = w.days.filter(d => d.inMonth);
+            const isFutureWeek = inM.length > 0 && inM.every(d => d.iso > todayISO);
+            const plannedAhead = isFutureWeek && rhythmScope === 'all' && spendVal === 0 && w.commitments > 0 ? w.commitments : 0;
+            const barVal = spendVal > 0 ? spendVal : plannedAhead;
+            const pct = barVal > 0 ? Math.max(6, (barVal / maxWeekVal) * 100) : 0;
             return (
               <div key={w.label} className={s.calWeekRow}>
                 <span className={s.calWeekLabel}>{w.label}</span>
                 <span className={s.recapTrack} style={{ flex: 1 }}>
-                  <span style={{ width: `${pct}%`, background: w.commitments > 0 ? 'var(--clay)' : 'transparent' }} />
+                  <span
+                    className={plannedAhead > 0 ? s.calWeekPlannedFill : undefined}
+                    style={{
+                      width: `${pct}%`,
+                      background: spendVal > 0 ? 'var(--clay)' : plannedAhead > 0 ? undefined : 'transparent',
+                    }}
+                  />
                 </span>
-                <span className={s.calWeekAmt} style={{ color: w.commitments === 0 ? C.good : C.text }}>
-                  {w.commitments > 0 ? short(w.commitments) : 'Clear'}
+                <span
+                  className={s.calWeekAmt}
+                  style={{ color: spendVal > 0 ? C.text : C.textMuted, fontWeight: spendVal > 0 ? 600 : 500 }}
+                >
+                  {spendVal > 0
+                    ? short(spendVal)
+                    : plannedAhead > 0
+                      ? `${short(plannedAhead)} due`
+                      : isFutureWeek
+                        ? 'Ahead'
+                        : 'No spend'}
                 </span>
               </div>
             );

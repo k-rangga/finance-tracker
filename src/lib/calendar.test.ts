@@ -115,4 +115,66 @@ test('builds calendar month with paydays, fixed bills, card dates, planned costs
   assert.ok(ics.includes('END:VCALENDAR'));
 });
 
-console.log('\nall passed (1)');
+test('separates all weekly spend from everyday spend (excluding bills) for Weekly rhythm', () => {
+  const allTxs = [
+    {
+      id: 'tx-bill',
+      date: new Date(2026, 10, 2),
+      title: 'Electricity Bill',
+      account: 'BCA',
+      category: 'Utilities',
+      cat: 'Utilities',
+      amount: 500_000,
+      net: 500_000,
+      type: 'expense',
+      isIncome: false,
+      isTransfer: false,
+      isSavings: false,
+      isCcPayment: false,
+      isBill: true,
+      offset: 8,
+    },
+    {
+      id: 'tx-everyday',
+      date: new Date(2026, 10, 3),
+      title: 'Lunch',
+      account: 'BCA',
+      category: 'Dining',
+      cat: 'Dining',
+      amount: 85_000,
+      net: 85_000,
+      type: 'expense',
+      isIncome: false,
+      isTransfer: false,
+      isSavings: false,
+      isCcPayment: false,
+      isBill: false,
+      offset: 9,
+    },
+  ] as unknown as TxView[];
+
+  const data = buildCalendarMonth({
+    year: 2026,
+    month: 10,
+    cycle,
+    allTxs,
+    fixedBillStatuses: [],
+    subscriptions: {},
+    plans: [],
+    settings: DEFAULT_SETTINGS,
+  });
+
+  const nov2 = data.days.find(d => d.iso === '2026-11-02')!;
+  assert.equal(nov2.spend, 500_000);
+  assert.equal(nov2.everydaySpend, 0);
+  const nov3 = data.days.find(d => d.iso === '2026-11-03')!;
+  assert.equal(nov3.spend, 85_000);
+  assert.equal(nov3.everydaySpend, 85_000);
+
+  const weekWithTx = data.weeks.find(w => w.spend > 0)!;
+  assert.equal(weekWithTx.spend, 585_000);
+  assert.equal(weekWithTx.everydaySpend, 85_000);
+});
+
+console.log('\nall passed (2)');
+

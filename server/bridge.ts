@@ -45,8 +45,15 @@ const TIMEOUT_MS = 120_000;
 export function syncFetchAll(reqs: SyncRequest[]): SyncResponse[] {
   if (!reqs.length) return [];
   if (!worker) {
-    worker = new Worker(WORKER, { eval: true });
-    worker.unref();
+    const w = new Worker(WORKER, { eval: true });
+    w.on('error', () => {
+      if (worker === w) worker = null;
+    });
+    w.on('exit', () => {
+      if (worker === w) worker = null;
+    });
+    w.unref();
+    worker = w;
   }
   const signal = new Int32Array(new SharedArrayBuffer(4));
   const { port1, port2 } = new MessageChannel();

@@ -72,8 +72,9 @@ function syncPerps_() {
     clearTable_('perp_fills');
     setProps_('perpNetV1', true);
   }
+  const maxOf_ = arr => arr.reduce((a, b) => (b > a ? b : a), 0);
   const saved = readColumn_('perp_fills', 'time').map(Number);
-  let start = saved.length ? Math.max.apply(null, saved) : 0;
+  let start = saved.length ? maxOf_(saved) : 0;
   let spot = null;
   let added = 0;
   // 2,000 per page; 10,000 is all the API keeps, so 6 pages is plenty.
@@ -98,7 +99,7 @@ function syncPerps_() {
         hash: f.hash,
       }));
     added += appendNew_('perp_fills', 'tid', rows);
-    const last = Math.max.apply(null, fills.map(f => f.time));
+    const last = maxOf_(fills.map(f => f.time));
     if (fills.length < 2000 || last <= start) break;
     start = last;
   }
@@ -109,17 +110,18 @@ function syncPerps_() {
 
 /** Funding payments since the newest saved (500 per page). Part of what a position cost or earned. */
 function syncFunding_(address) {
+  const maxOf_ = arr => arr.reduce((a, b) => (b > a ? b : a), 0);
   const saved = readColumn_('perp_funding', 'time').map(Number);
-  let start = saved.length ? Math.max.apply(null, saved) : 0;
+  let start = saved.length ? maxOf_(saved) : 0;
   for (let page = 0; page < 40; page++) {
     const rows = hlPost_({ type: 'userFunding', user: address, startTime: start });
     if (!rows.length) break;
     appendNew_(
       'perp_funding',
       'key',
-      rows.map(r => ({ key: r.hash + '|' + r.delta.coin, time: r.time, coin: perpCoin_(String(r.delta.coin), null), usdc: r.delta.usdc })),
+      rows.map(r => ({ key: r.hash + '|' + r.time + '|' + r.delta.coin, time: r.time, coin: perpCoin_(String(r.delta.coin), null), usdc: r.delta.usdc })),
     );
-    const last = Math.max.apply(null, rows.map(r => r.time));
+    const last = maxOf_(rows.map(r => r.time));
     if (rows.length < 500 || last <= start) break;
     start = last;
   }

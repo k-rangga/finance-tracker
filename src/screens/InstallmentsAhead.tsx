@@ -3,11 +3,10 @@ import { Card } from '../components/ui';
 import { plansAhead } from '../lib/installments';
 import { usePlans } from '../components/Plans';
 import { paydaysFrom, type Cycle } from '../lib/cycle';
-import { dayMonth, tidyName } from '../lib/format';
+import { addDays, dayMonth, tidyName } from '../lib/format';
 import { useSettings } from '../lib/settings';
 import { C } from '../lib/tokens';
 
-const DAY = 86_400_000;
 const monthYear = (d: Date) => d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
 
 /**
@@ -18,7 +17,7 @@ export function InstallmentsAhead({ cycle, monthlyAssetAdded = 0 }: { cycle: Cyc
   const { full, short } = useSettings();
   const { views, openSchedule } = usePlans();
   const days = paydaysFrom(cycle.start, 5);
-  const cycles = days.slice(0, 4).map((start, i) => ({ start, end: new Date(days[i + 1].getTime() - DAY) }));
+  const cycles = days.slice(0, 4).map((start, i) => ({ start, end: addDays(days[i + 1], -1) }));
   const plans = plansAhead(views, cycles, cycle.today);
   if (!plans.length) return null;
   const totals = cycles.map((_, i) => plans.reduce((a, p) => a + p.perCycle[i], 0));

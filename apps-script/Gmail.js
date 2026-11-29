@@ -199,6 +199,7 @@ function syncGmail_(opts) {
     // Only move the sync window forward once everything in it has been read.
     setProps_('gmail', {
       label: g.label,
+      paused: !!g.paused,
       lastSyncedAt: more ? g.lastSyncedAt || null : new Date().toISOString(),
       lastStatus: more ? 'partial' : 'ok',
       lastCount: ids.length,
@@ -396,6 +397,9 @@ function dropDuplicates_(pairs) {
   const links = readTable_('links');
   const removed = readTable_('removed');
   const installments = readTable_('installments');
+  const subs = readTable_('subs');
+  const receipts = readTable_('receipts');
+  const catGuesses = readTable_('cat_guesses');
   pairs.forEach(p => {
     const from = p.drop.id;
     const to = p.keep.id;
@@ -410,6 +414,12 @@ function dropDuplicates_(pairs) {
     if (removed.some(x => x.tx_id === from) && !removed.some(x => x.tx_id === to)) upsertRow_('removed', 'tx_id', { tx_id: to, removed_at: now });
     const plan = installments.filter(x => x.tx_id === from)[0];
     if (plan && !installments.some(x => x.tx_id === to)) upsertRow_('installments', 'tx_id', Object.assign({}, plan, { tx_id: to, updated_at: now }));
+    const sub = subs.filter(x => x.tx_id === from)[0];
+    if (sub && !subs.some(x => x.tx_id === to)) upsertRow_('subs', 'tx_id', { tx_id: to, sub: sub.sub, updated_at: now });
+    const rcpt = receipts.filter(x => x.tx_id === from)[0];
+    if (rcpt && !receipts.some(x => x.tx_id === to)) upsertRow_('receipts', 'tx_id', Object.assign({}, rcpt, { tx_id: to }));
+    const guess = catGuesses.filter(x => x.tx_id === from)[0];
+    if (guess && !p.keepCategory && !catGuesses.some(x => x.tx_id === to)) upsertRow_('cat_guesses', 'tx_id', Object.assign({}, guess, { tx_id: to, updated_at: now }));
   });
   const gone = pairs.map(p => p.drop.id);
   deleteWhere_('transactions', 'id', gone);
@@ -419,6 +429,9 @@ function dropDuplicates_(pairs) {
   deleteWhere_('links', 'income_id', gone);
   deleteWhere_('removed', 'tx_id', gone);
   deleteWhere_('installments', 'tx_id', gone);
+  deleteWhere_('subs', 'tx_id', gone);
+  deleteWhere_('receipts', 'tx_id', gone);
+  deleteWhere_('cat_guesses', 'tx_id', gone);
   appendNew_('skipped', 'id', pairs.map(p => ({ id: p.drop.id, subject: String(p.drop.subject || '').slice(0, 300), seen_at: now, reason: 'duplicate of ' + p.keep.id })));
   return pairs.length;
 }

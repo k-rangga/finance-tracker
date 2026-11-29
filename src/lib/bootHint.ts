@@ -50,7 +50,7 @@ export function buildBootHint({
   const reflections: string[] = [];
 
   // 1. Zero-spend days habit this cycle
-  const daysSoFar = Math.min(cycle.dayIdx + 1, cycle.cycleDays);
+  const daysSoFar = Math.max(0, Math.min(cycle.dayIdx + 1, cycle.cycleDays));
   const spendByDay = new Array<number>(daysSoFar).fill(0);
   for (const t of b.txs) {
     // Everyday spending only: a day you only paid a bill is still a zero-spend day.

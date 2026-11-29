@@ -132,7 +132,7 @@ export function parseAmountToken(raw: string, currency: Currency = 'IDR'): numbe
   // Ignore bare percentages like "30%"
   if (/%/.test(text)) return null;
 
-  const m = text.match(/(?:rp\.?\s*)?(\d+(?:[.,]\d+)?)\s*(k|rb|ribu|m|jt|juta)?\b/i);
+  const m = text.match(/(?:rp\.?\s*)?(\d+(?:[.,]\d+)*)\s*(k|rb|ribu|m|jt|juta)?\b/i);
   if (!m) return null;
   let numStr = m[1];
   const unit = (m[2] || '').toLowerCase();
@@ -146,9 +146,11 @@ export function parseAmountToken(raw: string, currency: Currency = 'IDR'): numbe
     return isFinite(normalized) ? Math.round(normalized * 1_000_000) : null;
   }
 
-  // No unit suffix: handle grouped thousands in IDR like 300.000 or 1,500,000
+  // No unit suffix: handle grouped thousands in IDR like 300.000 or 15.000.000, and USD like 1,500 or 1,500,000
   if (currency === 'IDR' && /^\d{1,3}(?:[.,]\d{3})+$/.test(numStr)) {
     numStr = numStr.replace(/[.,]/g, '');
+  } else if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(numStr)) {
+    numStr = numStr.replace(/,/g, '');
   } else {
     numStr = numStr.replace(',', '.');
   }
@@ -161,7 +163,7 @@ function extractAmounts(prompt: string, currency: Currency): number[] {
   const clean = prompt
     .replace(/\d+(?:[.,]\d+)?\s*%/g, ' ')
     .replace(/\b\d+\s*[x×]\b/gi, ' ');
-  const re = /(?:rp\.?\s*)?\d+(?:[.,]\d+)?(?:\s*(?:k|rb|ribu|m|jt|juta))?\b/gi;
+  const re = /(?:rp\.?\s*)?\d+(?:[.,]\d+)*(?:\s*(?:k|rb|ribu|m|jt|juta))?\b/gi;
   const out: number[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(clean)) !== null) {

@@ -511,6 +511,8 @@ create table if not exists public.user_profiles (
 alter table public.user_profiles enable row level security;
 drop policy if exists "own profile" on public.user_profiles;
 create policy "own profile" on public.user_profiles for select to authenticated using (user_id = auth.uid());
+grant select, insert, update, delete on public.user_profiles to service_role;
+grant select on public.user_profiles to authenticated;
 
 -- Scheduled sync: Supabase calls the app every hour (Gmail imports every 2 hours in Jakarta time: 00:00–22:00 WIB,
 -- plus resumes any unfinished partial import; Hyperliquid every 6 hours).

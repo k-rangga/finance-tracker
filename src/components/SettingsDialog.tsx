@@ -135,7 +135,12 @@ export function SettingsDialog({
     if (Number(txt.income) === DEFAULT_INCOME[c === 'IDR' ? 'USD' : 'IDR']) setTxt(t => ({ ...t, income: String(DEFAULT_INCOME[c]) }));
   };
 
-  const n = (k: NumKey) => Number(txt[k].replace(/[^\d.]/g, '')) || 0;
+  const n = (k: NumKey) => {
+    const raw = txt[k].trim();
+    const isIdrMoney = k === 'fxRate' || ((k === 'income' || k === 'emergencyFund') && d.currency === 'IDR');
+    if (isIdrMoney) return Number(raw.replace(/\D/g, '')) || 0;
+    return Number(raw.replace(/,/g, '').replace(/[^\d.]/g, '')) || 0;
+  };
 
   const save = () => {
     const next: Settings = {

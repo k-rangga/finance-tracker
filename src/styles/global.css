@@ -94,8 +94,7 @@
   --shadow-sm: 0 1px 2px rgba(31, 29, 26, 0.045);
   --shadow-md: 0 1px 2px rgba(31, 29, 26, 0.04), 0 10px 28px rgba(31, 29, 26, 0.065);
   --card-glow: inset 0 1px 0 rgba(255, 252, 245, 0.55);
-  --ambient-glow: radial-gradient(920px 540px at 8% -4%, rgba(181, 96, 64, 0.05), transparent 65%),
-    radial-gradient(760px 460px at 94% 12%, rgba(93, 116, 50, 0.04), transparent 62%);
+  --ambient-glow: linear-gradient(218deg, rgba(212, 162, 86, 0.075) 0%, rgba(181, 96, 64, 0.025) 26%, transparent 56%);
   /* The app's names, mapped onto them */
   --bg: var(--surface-100);
   --surface: var(--surface-000);
@@ -210,8 +209,7 @@
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
     --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.34), 0 10px 28px rgba(0, 0, 0, 0.3);
     --card-glow: inset 0 1px 0 rgba(255, 246, 230, 0.04);
-    --ambient-glow: radial-gradient(880px 520px at 10% -6%, rgba(206, 123, 93, 0.065), transparent 65%),
-      radial-gradient(760px 460px at 92% 14%, rgba(124, 148, 82, 0.045), transparent 62%);
+    --ambient-glow: linear-gradient(218deg, rgba(224, 178, 108, 0.075) 0%, rgba(206, 123, 93, 0.03) 26%, transparent 56%);
     --border-strong: #46433c;
     --divider: #302e29;
     --hover: #302d28;
@@ -302,8 +300,7 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
   --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.34), 0 10px 28px rgba(0, 0, 0, 0.3);
   --card-glow: inset 0 1px 0 rgba(255, 246, 230, 0.04);
-  --ambient-glow: radial-gradient(880px 520px at 10% -6%, rgba(206, 123, 93, 0.065), transparent 65%),
-    radial-gradient(760px 460px at 92% 14%, rgba(124, 148, 82, 0.045), transparent 62%);
+  --ambient-glow: linear-gradient(218deg, rgba(224, 178, 108, 0.075) 0%, rgba(206, 123, 93, 0.03) 26%, transparent 56%);
   --border-strong: #46433c;
   --divider: #302e29;
   --hover: #302d28;
@@ -320,6 +317,24 @@
   --amber-row: #312a1e;
   --shadow: var(--shadow-md);
   color-scheme: dark;
+}
+
+/* Weather-reactive right-side natural ambient light across the page */
+:root[data-weather='sunny'] {
+  --ambient-glow: linear-gradient(218deg, rgba(224, 178, 108, 0.085) 0%, rgba(206, 123, 93, 0.03) 26%, transparent 54%);
+}
+:root[data-weather='sunset'] {
+  --ambient-glow: linear-gradient(218deg, rgba(206, 123, 93, 0.1) 0%, rgba(212, 162, 86, 0.04) 28%, transparent 56%);
+}
+:root[data-weather='cloudy'] {
+  --ambient-glow: linear-gradient(218deg, rgba(166, 158, 144, 0.06) 0%, rgba(136, 170, 203, 0.025) 26%, transparent 54%);
+}
+:root[data-weather='rain'],
+:root[data-weather='storm'] {
+  --ambient-glow: linear-gradient(218deg, rgba(110, 152, 192, 0.085) 0%, rgba(110, 152, 192, 0.03) 28%, transparent 56%);
+}
+:root[data-weather='night'] {
+  --ambient-glow: linear-gradient(218deg, rgba(126, 160, 198, 0.08) 0%, rgba(206, 154, 96, 0.025) 26%, transparent 54%);
 }
 
 *,

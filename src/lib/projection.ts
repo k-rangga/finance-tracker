@@ -5,13 +5,11 @@
  * and compounded savings/investing trajectories.
  */
 import { paydaysFrom, type Cycle } from './cycle';
-import { addDays, parseISO, sum, toISO } from './format';
+import { addDays, diffDays, parseISO, sum, toISO } from './format';
 import { fixedBillsForNextCycle, type FixedBill } from './fixedBills';
 import type { PlanView } from './installments';
 import { addEvery, type Subscription } from './subscriptions';
 import type { CyclePlan } from './cyclePlans';
-
-const DAY = 86_400_000;
 
 export type WhatIfPurchase = {
   name: string;
@@ -184,8 +182,8 @@ export function projectCycles(input: ProjectionInput): ProjectionResult {
 
   for (let i = 0; i < count; i++) {
     const start = paydays[i];
-    const end = new Date(paydays[i + 1].getTime() - DAY);
-    const days = Math.round((paydays[i + 1].getTime() - start.getTime()) / DAY);
+    const end = addDays(paydays[i + 1], -1);
+    const days = diffDays(start, paydays[i + 1]);
     const key = toISO(start);
     const winCycle: Cycle = {
       start,
@@ -197,7 +195,7 @@ export function projectCycles(input: ProjectionInput): ProjectionResult {
       dayN: 1,
       daysLeft: days - 1,
       weekIdx: 0,
-      offsetOf: d => Math.round((d.getTime() - start.getTime()) / DAY),
+      offsetOf: d => diffDays(start, d),
       dateOf: off => addDays(start, off),
     };
 

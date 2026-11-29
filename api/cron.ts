@@ -2,6 +2,7 @@
  * The hourly job, called by Supabase (pg_cron) with `Authorization: Bearer <CRON_SECRET>`: for each user, the
  * Hyperliquid sync every few hours and the Gmail import at the usual hours (or to finish one that ran out of time).
  */
+import { timingSafeEqual } from 'node:crypto';
 import { admin, env, json } from '../server/env.js';
 import { hourlyForUser } from '../server/run.js';
 
@@ -9,8 +10,14 @@ import { hourlyForUser } from '../server/run.js';
 const PER_USER_MS = 60_000;
 const RUN_MS = 270_000;
 
+function validCronSecret(header: string, secret: string): boolean {
+  const a = Buffer.from(header);
+  const b = Buffer.from('Bearer ' + secret);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 async function handle(req: Request) {
-  if ((req.headers.get('authorization') || '') !== 'Bearer ' + env('CRON_SECRET')) return json({ ok: false }, 401);
+  if (!validCronSecret(req.headers.get('authorization') || '', env('CRON_SECRET'))) return json({ ok: false }, 401);
   const started = Date.now();
   // Everyone who has used the app (settings saved) or connected Google, skipping inactive accounts.
   const [props, tokens, statuses] = await Promise.all([

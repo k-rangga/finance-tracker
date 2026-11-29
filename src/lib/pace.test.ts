@@ -203,3 +203,41 @@ test('paceInsight: 3-tier tone, one-off explanation, trim lever, and top driver'
   assert.equal(spare.tier, 'calm');
   assert.equal(spare.spareBy, 900_000);
 });
+
+test('Month-1 Day 1 with Rp0 spent stays anchored to full plan instead of phantom spare room', () => {
+  const r = projectCycleSpend({
+    cycleDays: 30,
+    dayIdx: 0,
+    startDow: 1,
+    cur: [],
+    history: [],
+    varBudget: 6_000_000,
+    bills: [],
+  });
+  assert.equal(r.basis, 'plan');
+  // Without any spend on Day 1, projected remaining equals the plan budget (no artificial 5% haircut).
+  near(r.remainingVar, 6_000_000, 1);
+  assert.equal(r.weekendRatioEstimated, true);
+  assert.ok(r.weekendRatio > 1.2, `expected weekend uplift in Month 1, got ${r.weekendRatio}`);
+  // Weekday vs. weekend dailyProjVar must differ and sum cleanly to remainingVar.
+  const futureSum = r.dailyProjVar.slice(1).reduce((a, b) => a + b, 0);
+  near(futureSum, r.remainingVar, 5);
+  // Cycle starts Monday (dow=1): offset 2 is Wed (weekday), offset 5 is Sat (weekend).
+  assert.ok(r.dailyProjVar[5] > r.dailyProjVar[2] * 1.25, `weekend proj ${r.dailyProjVar[5]} should exceed weekday ${r.dailyProjVar[2]}`);
+});
+
+test('Month-1 committed variable bills already paid are not double-counted in remaining baseline', () => {
+  const r = projectCycleSpend({
+    cycleDays: 30,
+    dayIdx: 1,
+    startDow: 1,
+    cur: [{ offset: 0, amount: 1_000_000, committed: true }],
+    history: [],
+    varBudget: 5_000_000,
+    bills: [],
+  });
+  assert.equal(r.basis, 'plan');
+  // 1M committed already paid out of 5M variable budget -> remaining baseline is 4M, not 5M.
+  near(r.remainingVar, 4_000_000, 200_000);
+});
+

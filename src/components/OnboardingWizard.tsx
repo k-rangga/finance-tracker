@@ -156,8 +156,11 @@ export function OnboardingWizard({
     onDone();
   };
 
+  const parseIncome = (raw: string, cur: Currency) =>
+    cur === 'IDR' ? Number(raw.replace(/\D/g, '')) : Number(raw.replace(/,/g, '').replace(/[^\d.]/g, ''));
+
   const saveStep1 = () => {
-    const val = Number(incomeTxt.replace(/[^\d.]/g, ''));
+    const val = parseIncome(incomeTxt, currency);
     if (!(val > 0)) return setStepErr(isId ? 'Isi perkiraan penghasilan bulananmu dulu.' : 'Enter your monthly take-home income.');
     setStepErr('');
     const trimmedName = name.trim();
@@ -278,7 +281,7 @@ export function OnboardingWizard({
                 value={incomeTxt}
                 onChange={e => {
                   setIncomeTxt(e.target.value);
-                  const n = Number(e.target.value.replace(/[^\d.]/g, ''));
+                  const n = parseIncome(e.target.value, currency);
                   if (n > 0) setIncome(n);
                   setStepErr('');
                 }}

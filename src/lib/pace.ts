@@ -61,8 +61,12 @@ export type PaceResult = {
   bandHalf: number;
   /** Bills landing on each day (length cycleDays). */
   billOn: number[];
-  /** Learned weekend-to-weekday daily spending ratio (>=1.2 when history shows heavier weekends, else 1). */
+  /** Projected regular everyday spend per day after today (length cycleDays; 0 up to today). */
+  dailyProjVar: number[];
+  /** Learned weekend-to-weekday daily spending ratio (>=1.2 when heavier on weekends, else 1). */
   weekendRatio: number;
+  /** True when weekendRatio uses a Month-1 default rather than learned past-cycle history. */
+  weekendRatioEstimated: boolean;
   /** What the baseline came from. */
   basis: 'history' | 'plan' | 'pace';
   /** How many past cycles fed the rhythm and baseline (0–3). */
@@ -73,6 +77,8 @@ export type PaceResult = {
 
 const MIN_TX_FOR_MEDIAN = 5;
 const MIN_PREV_TX_FOR_SHAPE = 8;
+/** Gentle weekend spending lift used in Month 1 before enough past-cycle history exists. */
+const DEFAULT_WEEKEND_RATIO = 1.45;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const sumOf = (xs: number[]) => xs.reduce((a, v) => a + v, 0);
@@ -133,7 +139,7 @@ function rhythm(txs: PaceTx[], cycleDays: number): ((frac: number) => number) | 
 const RECENCY = [0.5, 0.3, 0.2];
 
 export function projectCycleSpend(input: PaceInput): PaceResult {
-  const { cycleDays, dayIdx, cur, history = [], varBudget, varBillsDue = 0, bills } = input;
+  const { cycleDays, dayIdx, startDow, cur, history = [], varBudget, varBillsDue = 0, bills } = input;
   const days = Math.max(1, cycleDays);
   const today = clamp(dayIdx, 0, days - 1);
   const dayN = today + 1;
@@ -147,6 +153,7 @@ export function projectCycleSpend(input: PaceInput): PaceResult {
 
   const curRegular = cur.filter(isRegular);
   const regularSpent = sumOf(curRegular.map(t => t.amount));
+  const curCommitted = sumOf(cur.filter(t => t.committed && t.amount > 0).map(t => t.amount));
   const curOther = cur.filter(t => !isRegular(t) && t.amount > 0);
   const oneOffs = sumOf(curOther.map(t => t.amount));
 
@@ -163,8 +170,9 @@ export function projectCycleSpend(input: PaceInput): PaceResult {
   const wSum = sumOf(usable.map(u => u.w));
   const shareAt = (elapsedHere: number) =>
     usable.length ? sumOf(usable.map(u => u.w * u.shape(elapsedHere / days))) / wSum : elapsedHere / days;
-  // Blend the learned rhythm with a straight line so one odd cycle can't dominate.
-  const shareNow = clamp(0.7 * shareAt(dayN) + 0.3 * f, 0.05, 0.98);
+  // Exact elapsed share for baseline scaling; guarded denominator only for live-pace division so Day 1-2 never drifts below plan.
+  const rawShare = usable.length ? clamp(0.7 * shareAt(dayN) + 0.3 * f, 0.01, 0.99) : f;
+  const paceDenom = Math.max(rawShare, 0.05);
 
   // Learn weekend vs. weekday spending ratio from usable history when day-of-week is available.
   let wkndSum = 0;
@@ -184,27 +192,65 @@ export function projectCycleSpend(input: PaceInput): PaceResult {
       else wkdySum += t.amount;
     }
   }
-  const wkdyAvg = wkdyDays > 0 ? wkdySum / wkdyDays : 0;
-  const wkndAvg = wkndDays > 0 ? wkndSum / wkndDays : 0;
-  const rawRatio = wkdyAvg > 0 && wkndDays >= 4 ? wkndAvg / wkdyAvg : 1;
-  const weekendRatio = rawRatio >= 1.2 ? clamp(rawRatio, 1.2, 2.2) : 1;
+  const hasHistoryDow = wkdyDays > 0 && wkndDays >= 4;
+  let weekendRatio = 1;
+  let weekendRatioEstimated = false;
+  if (hasHistoryDow) {
+    const wkdyAvg = wkdySum / wkdyDays;
+    const wkndAvg = wkndSum / wkndDays;
+    const rawRatio = wkdyAvg > 0 ? wkndAvg / wkdyAvg : 1;
+    weekendRatio = rawRatio >= 1.2 ? clamp(rawRatio, 1.2, 2.2) : 1;
+  } else if (startDow != null) {
+    // Month 1 (no history yet): blend observed weekend/weekday split once both appear, anchored to a gentle weekend lift.
+    let cWkndSum = 0;
+    let cWkndDays = 0;
+    let cWkdySum = 0;
+    let cWkdyDays = 0;
+    for (let d = 0; d <= today; d++) {
+      const dow = (startDow + d) % 7;
+      if (dow === 0 || dow === 6) cWkndDays++;
+      else cWkdyDays++;
+    }
+    for (const t of curRegular) {
+      const dow = (startDow + t.offset) % 7;
+      if (dow === 0 || dow === 6) cWkndSum += t.amount;
+      else cWkdySum += t.amount;
+    }
+    const cWkdyAvg = cWkdyDays > 0 ? cWkdySum / cWkdyDays : 0;
+    const cWkndAvg = cWkndDays > 0 ? cWkndSum / cWkndDays : 0;
+    if (cWkdyDays >= 3 && cWkndDays >= 2 && cWkdyAvg > 0 && cWkndAvg > 0) {
+      const obs = clamp(cWkndAvg / cWkdyAvg, 1, 2.2);
+      const blend = clamp(dayN / days, 0.2, 0.7);
+      const mixed = blend * obs + (1 - blend) * DEFAULT_WEEKEND_RATIO;
+      weekendRatio = mixed >= 1.2 ? clamp(mixed, 1.2, 2.2) : 1;
+    } else {
+      weekendRatio = DEFAULT_WEEKEND_RATIO;
+    }
+    weekendRatioEstimated = true;
+  }
 
   const futureDays = days - dayN;
   let remainingVar = 0;
   let basis: PaceResult['basis'] = usable.length ? 'history' : varBudget > 0 ? 'plan' : 'pace';
+  // In Month 1 with no prior cycles, ease live-pace weight in gently over the first 4 days so Day 1 spikes or quiet mornings stay calm.
+  const paceWeight = usable.length ? f : f * Math.min(1, dayN / 4);
   if (futureDays > 0) {
-    const paceRemaining = (regularSpent * (1 - shareNow)) / shareNow;
+    const paceRemaining = (regularSpent * (1 - rawShare)) / paceDenom;
 
-    // A. Baseline: recency-weighted regular total of past cycles, else the plan.
+    // A. Baseline: recency-weighted regular total of past cycles, else the everyday plan less committed/due variable bills.
     let baselineTotal: number | null = null;
     if (usable.length) baselineTotal = sumOf(usable.map(u => u.w * u.total)) / wSum;
-    else if (varBudget > 0) baselineTotal = Math.max(0, varBudget - varBillsDue);
+    else if (varBudget > 0) baselineTotal = Math.max(0, varBudget - varBillsDue - curCommitted);
+
     if (baselineTotal == null) {
       remainingVar = paceRemaining;
       basis = 'pace';
+    } else if (!usable.length && regularSpent === 0 && dayN <= 2) {
+      // First morning(s) of Month 1 with Rp0 spent yet: anchor cleanly on your plan instead of inventing phantom spare room.
+      remainingVar = baselineTotal;
     } else {
-      const baselineRemaining = baselineTotal * (1 - shareNow);
-      remainingVar = f * paceRemaining + (1 - f) * baselineRemaining;
+      const baselineRemaining = baselineTotal * (1 - rawShare);
+      remainingVar = paceWeight * paceRemaining + (1 - paceWeight) * baselineRemaining;
     }
   }
 
@@ -217,22 +263,30 @@ export function projectCycleSpend(input: PaceInput): PaceResult {
   }
   const spread = futureDays > 0 ? baseSpread * (1 - f) : 0;
 
-  // D. Day-by-day path: regular spend spread by rhythm, bills stepped onto their due dates.
+  // D. Day-by-day path: regular spend spread by rhythm + weekday/weekend profile, bills stepped onto their due dates.
   const billOn = new Array<number>(days).fill(0);
   for (const b of bills) if (b.amount > 0) billOn[billLandingDay(b.offset, today, days)] += b.amount;
   const fixedDue = sumOf(billOn);
 
   const add = new Array<number>(days).fill(0);
+  const dailyProjVar = new Array<number>(days).fill(0);
   const bandLow = new Array<number>(days).fill(0);
   const bandHigh = new Array<number>(days).fill(0);
   if (futureDays > 0) {
     const weights: number[] = [];
-    for (let i = dayN; i < days; i++) weights.push(0.7 * Math.max(0, shareAt(i + 1) - shareAt(i)) + 0.3 / days);
+    for (let i = dayN; i < days; i++) {
+      const rhythmW = 0.7 * Math.max(0, shareAt(i + 1) - shareAt(i)) + 0.3 / days;
+      const dow = startDow != null ? (startDow + i) % 7 : -1;
+      const dowMult = dow === 0 || dow === 6 ? weekendRatio : 1;
+      weights.push(rhythmW * dowMult);
+    }
     const wTotal = sumOf(weights) || 1;
     let varAcc = 0;
     let billAcc = 0;
     for (let i = dayN; i < days; i++) {
-      varAcc += (remainingVar * weights[i - dayN]) / wTotal;
+      const dayVar = (remainingVar * weights[i - dayN]) / wTotal;
+      dailyProjVar[i] = dayVar;
+      varAcc += dayVar;
       billAcc += billOn[i];
       add[i] = varAcc + billAcc;
       bandLow[i] = Math.max(0, varAcc * (1 - spread)) + billAcc;
@@ -256,10 +310,12 @@ export function projectCycleSpend(input: PaceInput): PaceResult {
     bandHigh,
     bandHalf: futureDays > 0 ? remainingVar * spread : 0,
     billOn,
+    dailyProjVar,
     weekendRatio,
+    weekendRatioEstimated,
     basis,
     historyCycles: usable.length,
-    confidence: f,
+    confidence: paceWeight,
   };
 }
 

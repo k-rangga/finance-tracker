@@ -158,7 +158,7 @@ export function Subscriptions({ budget: b, states, txs, catOf, fixedBillStatuses
 
       {(limitOff || cancelled.length > 0) && (
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
-          {limitOff && cat && (
+          {limitOff && cat && settings.income > 0 && (
             <button type="button" className={s.textBtnSm} onClick={() => setLimits({ Subscriptions: (monthly / settings.income) * 100 })}>
               Set the Subscriptions limit to {full(monthly)} (now {full(cat.limit)}) →
             </button>

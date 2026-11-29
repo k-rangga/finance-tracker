@@ -201,5 +201,36 @@ await ok('Supabase store: per-user rows, paging past 1000, upsert and delete', a
   }
 });
 
+await ok('dropDuplicates_ migrates subs, receipts, and cat_guesses to kept transaction', () => {
+  const { ctx, store } = fresh();
+  store.upsert('transactions', 'id', { id: 'card1', occurred_at: '2026-08-30T01:00:00Z', title: 'Grab', category: 'Transport', amount: 50000, currency: 'IDR', source: 'Card receipt' });
+  store.upsert('transactions', 'id', { id: 'rcpt1', occurred_at: '2026-08-30T01:05:00Z', title: 'GrabFood - Bakmi', category: 'Take out', amount: 50000, currency: 'IDR', source: 'Ride app email' });
+  store.upsert('subs', 'tx_id', { tx_id: 'card1', sub: 'Lunch', updated_at: '2026-08-30T01:01:00Z' });
+  store.upsert('receipts', 'tx_id', { tx_id: 'card1', file_id: 'f123', name: 'bill.jpg', mime: 'image/jpeg', uploaded_at: '2026-08-30T01:01:00Z' });
+  store.upsert('cat_guesses', 'tx_id', { tx_id: 'card1', category: 'Take out', sub: 'Lunch', why: 'food', confidence: 'high', updated_at: '2026-08-30T01:01:00Z' });
+  const dropped = runFunction(ctx, 'dropDuplicates_', [{ keep: store.read('transactions')[1], drop: store.read('transactions')[0] }]);
+  assert.equal(dropped, 1);
+  assert.equal(store.read('subs').find(r => r.tx_id === 'rcpt1')?.sub, 'Lunch');
+  assert.equal(store.read('subs').some(r => r.tx_id === 'card1'), false);
+  assert.equal(store.read('receipts').find(r => r.tx_id === 'rcpt1')?.file_id, 'f123');
+  assert.equal(store.read('receipts').some(r => r.tx_id === 'card1'), false);
+  assert.equal(store.read('cat_guesses').find(r => r.tx_id === 'rcpt1')?.why, 'food');
+  assert.equal(store.read('cat_guesses').some(r => r.tx_id === 'card1'), false);
+});
+
+await ok('syncFunding_ keeps distinct funding events that share a zero hash', () => {
+  const { ctx, store } = fresh();
+  const box = load(ctx);
+  vm.runInContext(
+    `hlPost_ = () => [
+      { hash: '0x0000000000000000000000000000000000000000000000000000000000000000', time: 1700000000000, delta: { coin: 'BTC', usdc: '-0.12' } },
+      { hash: '0x0000000000000000000000000000000000000000000000000000000000000000', time: 1700003600000, delta: { coin: 'BTC', usdc: '-0.15' } }
+    ];`,
+    box,
+  );
+  vm.runInContext(`syncFunding_('0x${'ab'.repeat(20)}')`, box);
+  assert.equal(store.read('perp_funding').length, 2);
+});
+
 console.log(`\nall passed (${n})`);
 process.exit(0);

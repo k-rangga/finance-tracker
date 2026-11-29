@@ -4,7 +4,7 @@
  * used automatically once that cycle begins.
  */
 import { getCycle, type Cycle } from './cycle';
-import { tidyName, toISO } from './format';
+import { addDays, startOfToday, tidyName, toISO } from './format';
 import type { Budget } from './budget';
 import { merchantKey } from '../data/transactions';
 import type { Bill } from '../data/transactions';
@@ -34,13 +34,13 @@ const DAY = 864e5;
 
 /** The cycle after `cycle`, as seen the day before it starts. */
 export function nextCycleOf(cycle: Cycle): Cycle {
-  const next = getCycle(new Date(cycle.end.getTime() + DAY));
-  return { ...next, today: new Date(next.start.getTime() - DAY) };
+  const next = getCycle(addDays(cycle.end, 1));
+  return { ...next, today: addDays(next.start, -1) };
 }
 
 export const cycleKey = (c: { start: Date }) => toISO(c.start);
 /** The key of the cycle running today. */
-export const currentCycleKey = () => cycleKey(getCycle(new Date()));
+export const currentCycleKey = () => cycleKey(getCycle(startOfToday()));
 
 /** Effective total inflow for a cycle: base income (or cycle override) plus any planned extra inflows. */
 export function cycleIncomeOf(baseIncome: number, plan?: CyclePlan): number {
@@ -158,13 +158,14 @@ export function autoBalancePlan(args: {
   const deficit = committed + savings + sumEv() - totalInflow;
   if (deficit <= 0) return { everyday, savings, trimmedEveryday: 0, trimmedSavings: 0 };
 
+  const safeStep = step > 0 ? step : 1;
   const evTotal = sumEv();
   let trimmedEveryday = 0;
   if (evTotal > 0) {
     const cut = Math.min(deficit, evTotal);
     const ratio = (evTotal - cut) / evTotal;
     for (const [k, v] of Object.entries(everyday)) {
-      const next = roundStep(v * ratio, step);
+      const next = roundStep(v * ratio, safeStep);
       trimmedEveryday += v - next;
       everyday[k] = next;
     }
@@ -175,12 +176,11 @@ export function autoBalancePlan(args: {
         .filter(([, v]) => v > 0)
         .sort((a, b) => b[1] - a[1])[0];
       if (!top) break;
-      const take = Math.min(top[1], Math.max(step, Math.ceil(rem / step) * step === rem ? step : step));
-      const actualTake = Math.min(top[1], rem < step ? rem : step);
+      const actualTake = Math.min(top[1], rem < safeStep ? rem : safeStep);
+      if (actualTake <= 0) break;
       everyday[top[0]] = Math.max(0, top[1] - actualTake);
       trimmedEveryday += actualTake;
       rem = committed + savings + sumEv() - totalInflow;
-      if (take <= 0) break;
     }
   }
 

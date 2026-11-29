@@ -88,7 +88,9 @@ export function MonthlyPlan({ budget: b, onOpenInvest }: { budget: Budget; onOpe
     if (c.type === 'fixed' && last < c.limit * 0.7) return { text: `Last cycle needed only ${full(last)}`, ink: C.textMuted, to };
     return null;
   };
-  const planTo = (c: CatView, amount: number) => setLimits({ [c.name]: (amount / settings.income) * 100 });
+  const planTo = (c: CatView, amount: number) => {
+    if (settings.income > 0) setLimits({ [c.name]: (amount / settings.income) * 100 });
+  };
 
   /** Inside a fixed category: what was paid this cycle, by merchant, and the bills still to come. */
   const billsIn = (c: CatView) => {

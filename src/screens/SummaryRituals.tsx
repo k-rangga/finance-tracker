@@ -5,7 +5,8 @@ import { Logo } from '../components/Logo';
 import { categoryByName, SAVINGS_TARGET_PCT } from '../data/categories';
 import { isEverydaySpend, type Budget, type TxView } from '../lib/budget';
 import type { Cycle } from '../lib/cycle';
-import { dayMonth, tidyName, toISO } from '../lib/format';
+import { dayLabel, dayMonth, tidyName, toISO } from '../lib/format';
+import { detectSeason, weatherFromWmo, type SeasonVibe, type WeatherMood } from '../lib/atmosphere';
 import { useSettings } from '../lib/settings';
 import { storage } from '../lib/storage';
 import { haptic } from '../lib/haptics';
@@ -19,63 +20,297 @@ import {
 } from '../lib/wealth';
 
 export type VignetteScene = 'payday' | 'bloom' | 'cozy' | 'rain' | 'steady';
+export type PlantStage = 0 | 1 | 2 | 3 | 4;
 
-/** Determine Maxie's living window scene from your real cycle state. */
+export type ResolvedVignette = {
+  scene: VignetteScene;
+  weather: WeatherMood;
+  season: SeasonVibe;
+  /** 0 = fresh seedling, 1 = sprout, 2 = leafy sapling, 3 = lush canopy, 4 = full bloom. */
+  plantStage: PlantStage;
+  /** True when spending has drifted well past the cycle plan so leaves soften gently. */
+  plantWilted: boolean;
+  /** Warm human-readable label with real weather, time of day, and date (no middle dots). */
+  label: string;
+  sub: string;
+  isChristmas: boolean;
+};
+
+function timeOfDayWord(hour: number): 'morning' | 'afternoon' | 'evening' | 'night' {
+  if (hour >= 5 && hour < 12) return 'morning';
+  if (hour >= 12 && hour < 17) return 'afternoon';
+  if (hour >= 17 && hour < 21) return 'evening';
+  return 'night';
+}
+
+function weatherPhrase(weather: WeatherMood, tod: 'morning' | 'afternoon' | 'evening' | 'night', isChristmas: boolean): string {
+  if (isChristmas) {
+    if (tod === 'morning') return 'Festive morning';
+    if (tod === 'afternoon') return 'Festive afternoon';
+    if (tod === 'evening') return 'Festive evening';
+    return 'Cozy holiday night';
+  }
+  if (weather === 'storm') return tod === 'night' ? 'Stormy night' : `Stormy ${tod}`;
+  if (weather === 'rain') return tod === 'night' ? 'Rainy night' : `Rainy ${tod}`;
+  if (weather === 'sunset') return 'Golden evening';
+  if (weather === 'cloudy') return tod === 'night' ? 'Quiet cloudy night' : `Soft cloudy ${tod}`;
+  if (weather === 'night' || tod === 'night') return 'Clear quiet night';
+  if (tod === 'morning') return 'Bright clear morning';
+  if (tod === 'afternoon') return 'Clear afternoon';
+  return 'Clear evening';
+}
+
+/**
+ * Determine Maxie's living window scene, live date/time label, seasonal hat, and growing plant stage
+ * from your real cycle plan, current clock, and weather.
+ */
 export function resolveVignetteScene({
   cycle,
   budget: b,
   target,
   streak,
   todaySpend,
+  now = new Date(),
+  weather,
+  season,
 }: {
   cycle: Cycle;
   budget: Budget;
   target: number;
   streak: number;
   todaySpend: number;
-}): { scene: VignetteScene; label: string; sub: string } {
+  now?: Date;
+  weather?: WeatherMood;
+  season?: SeasonVibe;
+}): ResolvedVignette {
+  const hour = now.getHours();
+  const tod = timeOfDayWord(hour);
+  const resolvedWeather: WeatherMood = weather ?? weatherFromWmo(null, hour);
+  const resolvedSeason: SeasonVibe = season ?? detectSeason(now, resolvedWeather);
+  const isChristmas = resolvedSeason === 'christmas';
+  const dateText = dayLabel(now);
+
   const left = b.budget - b.spent - b.fixedDue;
+  const elapsed = Math.min(1, cycle.dayN / Math.max(1, cycle.cycleDays));
+  const projRatio = b.budget > 0 ? b.projTotal / b.budget : 0;
+  const goalHit = target > 0 && b.saved >= target;
+  const plantWilted = left < 0 || (b.budget > 0 && projRatio > 1.08);
+
+  // Plant growth follows how steadily your cycle plan is flourishing through the month.
+  let growthScore = elapsed;
+  if (goalHit) growthScore += 0.28;
+  else if (b.budget > 0 && projRatio > 0 && projRatio <= 0.94) growthScore += 0.14;
+  if (streak >= 4) growthScore += 0.1;
+  if (plantWilted) growthScore = Math.max(0.15, growthScore - 0.18);
+
+  const plantStage: PlantStage =
+    goalHit && !plantWilted
+      ? 4
+      : growthScore >= 0.82 && !plantWilted
+        ? 4
+        : growthScore >= 0.58
+          ? 3
+          : growthScore >= 0.34
+            ? 2
+            : growthScore >= 0.14
+              ? 1
+              : 0;
+
+  let scene: VignetteScene = 'steady';
+  let sub = 'Steady skies and comfortable room ahead.';
   if (cycle.dayN === 1) {
-    return { scene: 'payday', label: 'Payday morning', sub: 'Fresh sunlight across a clean cycle.' };
+    scene = 'payday';
+    sub = 'Fresh sunlight across a clean cycle.';
+  } else if (resolvedWeather === 'rain' || resolvedWeather === 'storm' || left < 0) {
+    scene = 'rain';
+    sub = left < 0 ? 'Cozy indoors while we ease things back gently.' : 'Soft rain outside, warm and calm inside.';
+  } else if (goalHit) {
+    scene = 'bloom';
+    sub = `Your windowsill plant is in bloom with ${Math.round(b.savedPct)}% saved.`;
+  } else if (streak >= 3 || todaySpend === 0) {
+    scene = 'cozy';
+    sub = streak >= 3 ? `${streak} calm days in a row.` : 'Quiet zero-spend day so far.';
   }
-  if (left < 0) {
-    return { scene: 'rain', label: 'Quiet rain outside', sub: 'Cozy indoors — easy to pace gently from here.' };
-  }
-  if (target > 0 && b.saved >= target) {
-    return { scene: 'bloom', label: 'Window sill in bloom', sub: `Savings goal reached at ${Math.round(b.savedPct)}%.` };
-  }
-  if (streak >= 3 || todaySpend === 0) {
-    return { scene: 'cozy', label: 'Warm lamp & tea', sub: streak >= 3 ? `${streak} calm days in a row.` : 'Zero spent so far today.' };
-  }
-  return { scene: 'steady', label: 'Clear afternoon', sub: 'Steady clouds and comfortable room ahead.' };
+
+  const lead = cycle.dayN === 1 ? (tod === 'morning' ? 'Payday morning' : `Payday ${tod}`) : weatherPhrase(resolvedWeather, tod, isChristmas);
+  const label = `${lead}, ${dateText}`;
+
+  return {
+    scene,
+    weather: resolvedWeather,
+    season: resolvedSeason,
+    plantStage,
+    plantWilted,
+    label,
+    sub,
+    isChristmas,
+  };
 }
 
-/** Minimalist ceramic/editorial window illustration (180×76 viewBox) adapting cleanly to Light & Dark mode. */
-export function VignetteSvg({ scene }: { scene: VignetteScene }) {
+/** Multi-stage ceramic potted plant that keeps growing smoothly with your cycle plan. */
+function GrowingPlantSvg({ stage, wilted }: { stage: PlantStage; wilted: boolean }) {
+  const leafColor = wilted ? 'var(--amber)' : 'var(--good)';
+  const leafSoft = wilted ? 'color-mix(in srgb, var(--amber) 72%, var(--surface))' : 'color-mix(in srgb, var(--good) 76%, var(--surface))';
+  const droop = wilted ? 4 : 0;
+
+  return (
+    <g aria-hidden="true">
+      {/* Warm terracotta ceramic planter */}
+      <path d="M135 46 H153 L150 57 H138 Z" fill="var(--clay)" opacity="0.92" />
+      <rect x="133.5" y="44.2" width="21" height="2.6" rx="1.2" fill="color-mix(in srgb, var(--clay) 82%, #fff 18%)" />
+      {/* Rich soil mound */}
+      <ellipse cx="144" cy="44.4" rx="7.5" ry="1.3" fill="var(--ink-muted)" opacity="0.45" />
+
+      {/* Stage 0: fresh tiny twin seedling */}
+      {stage === 0 && (
+        <g>
+          <path d={`M144 44 Q144 ${39 + droop * 0.4} 144 ${37 + droop * 0.5}`} fill="none" stroke={leafColor} strokeWidth="1.6" strokeLinecap="round" />
+          <ellipse cx="140.5" cy={37 + droop * 0.6} rx="3.2" ry="1.7" transform={`rotate(${wilted ? 12 : -22} 140.5 ${37 + droop * 0.6})`} fill={leafColor} />
+          <ellipse cx="147.5" cy={36.5 + droop * 0.6} rx="3.2" ry="1.7" transform={`rotate(${wilted ? -12 : 22} 147.5 ${36.5 + droop * 0.6})`} fill={leafSoft} />
+        </g>
+      )}
+
+      {/* Stage 1: tender unfurling sprout */}
+      {stage === 1 && (
+        <g>
+          <path d={`M144 44 Q143.5 36 ${138.5} ${32 + droop * 0.6}`} fill="none" stroke={leafColor} strokeWidth="1.6" strokeLinecap="round" />
+          <path d={`M144 44 Q144.5 35 ${149.5} ${31 + droop * 0.6}`} fill="none" stroke={leafColor} strokeWidth="1.6" strokeLinecap="round" />
+          <ellipse cx="137.5" cy={31.5 + droop * 0.7} rx="4.2" ry="2.1" transform={`rotate(${wilted ? 16 : -24} 137.5 ${31.5 + droop * 0.7})`} fill={leafColor} />
+          <ellipse cx="150.5" cy={30.5 + droop * 0.7} rx="4.2" ry="2.1" transform={`rotate(${wilted ? -16 : 24} 150.5 ${30.5 + droop * 0.7})`} fill={leafSoft} />
+          <ellipse cx="144" cy={34 + droop * 0.5} rx="2.4" ry="3.6" fill={leafColor} opacity="0.88" />
+        </g>
+      )}
+
+      {/* Stage 2: leafy sapling */}
+      {stage === 2 && (
+        <g>
+          <path d={`M144 44 Q143 34 136 ${28 + droop * 0.7}`} fill="none" stroke={leafColor} strokeWidth="1.7" strokeLinecap="round" />
+          <path d={`M144 44 Q145 33 152 ${27 + droop * 0.7}`} fill="none" stroke={leafColor} strokeWidth="1.7" strokeLinecap="round" />
+          <path d={`M144 44 Q144 33 144 ${25 + droop * 0.5}`} fill="none" stroke={leafColor} strokeWidth="1.5" strokeLinecap="round" />
+          <ellipse cx="135" cy={28 + droop * 0.8} rx="4.8" ry="2.4" transform={`rotate(${wilted ? 18 : -26} 135 ${28 + droop * 0.8})`} fill={leafColor} />
+          <ellipse cx="153" cy={27 + droop * 0.8} rx="4.8" ry="2.4" transform={`rotate(${wilted ? -18 : 26} 153 ${27 + droop * 0.8})`} fill={leafColor} />
+          <ellipse cx="139" cy={35 + droop * 0.5} rx="3.8" ry="1.9" transform={`rotate(${wilted ? 12 : -18} 139 ${35 + droop * 0.5})`} fill={leafSoft} />
+          <ellipse cx="149" cy={34.5 + droop * 0.5} rx="3.8" ry="1.9" transform={`rotate(${wilted ? -12 : 18} 149 ${34.5 + droop * 0.5})`} fill={leafSoft} />
+          <ellipse cx="144" cy={24.5 + droop * 0.6} rx="3" ry="4.4" fill={leafSoft} />
+        </g>
+      )}
+
+      {/* Stage 3 & 4: lush botanical canopy (+ warm blossoms at stage 4) */}
+      {stage >= 3 && (
+        <g>
+          <path d={`M144 44 Q142 32 133 ${25 + droop * 0.7}`} fill="none" stroke={leafColor} strokeWidth="1.8" strokeLinecap="round" />
+          <path d={`M144 44 Q146 31 155 ${24 + droop * 0.7}`} fill="none" stroke={leafColor} strokeWidth="1.8" strokeLinecap="round" />
+          <path d={`M144 44 Q144 31 144 ${21 + droop * 0.5}`} fill="none" stroke={leafColor} strokeWidth="1.7" strokeLinecap="round" />
+          {/* Lower foliage */}
+          <ellipse cx="136.5" cy={35 + droop * 0.6} rx="4.6" ry="2.2" transform={`rotate(${wilted ? 16 : -20} 136.5 ${35 + droop * 0.6})`} fill={leafSoft} />
+          <ellipse cx="151.5" cy={34.5 + droop * 0.6} rx="4.6" ry="2.2" transform={`rotate(${wilted ? -16 : 20} 151.5 ${34.5 + droop * 0.6})`} fill={leafSoft} />
+          {/* Mid canopy */}
+          <ellipse cx="132.5" cy={25 + droop * 0.8} rx="5.4" ry="2.7" transform={`rotate(${wilted ? 18 : -28} 132.5 ${25 + droop * 0.8})`} fill={leafColor} />
+          <ellipse cx="155.5" cy={24 + droop * 0.8} rx="5.4" ry="2.7" transform={`rotate(${wilted ? -18 : 28} 155.5 ${24 + droop * 0.8})`} fill={leafColor} />
+          {/* Crown leaves */}
+          <ellipse cx="139.5" cy={21 + droop * 0.5} rx="4.2" ry="2.2" transform={`rotate(${wilted ? 10 : -36} 139.5 ${21 + droop * 0.5})`} fill={leafSoft} />
+          <ellipse cx="148.5" cy={21 + droop * 0.5} rx="4.2" ry="2.2" transform={`rotate(${wilted ? -10 : 36} 148.5 ${21 + droop * 0.5})`} fill={leafSoft} />
+          <ellipse cx="144" cy={19.5 + droop * 0.5} rx="3.1" ry="4.5" fill={leafColor} />
+          {/* Tiny golden buds on stage 3 */}
+          {stage === 3 && !wilted && (
+            <>
+              <circle cx="144" cy="14.5" r="2.1" fill="var(--amber)" opacity="0.88" />
+              <circle cx="137" cy="18.5" r="1.4" fill="var(--amber)" opacity="0.72" />
+            </>
+          )}
+          {/* Warm full blossoms on stage 4 */}
+          {stage === 4 && !wilted && (
+            <g>
+              <circle cx="144" cy="14" r="3.6" fill="var(--amber)" />
+              <circle cx="144" cy="14" r="1.5" fill="var(--surface)" />
+              <circle cx="134.5" cy="20" r="2.4" fill="var(--clay)" opacity="0.92" />
+              <circle cx="134.5" cy="20" r="1" fill="var(--surface)" />
+              <circle cx="153.5" cy="19.5" r="2.4" fill="var(--amber)" opacity="0.92" />
+              <circle cx="153.5" cy="19.5" r="1" fill="var(--surface)" />
+            </g>
+          )}
+        </g>
+      )}
+    </g>
+  );
+}
+
+/** Minimalist ceramic/editorial window illustration (180×76 viewBox) adapting cleanly to weather, clock, Christmas, and plant growth. */
+export function VignetteSvg({
+  scene,
+  weather = 'sunny',
+  plantStage = 2,
+  plantWilted = false,
+  isChristmas = false,
+}: {
+  scene: VignetteScene;
+  weather?: WeatherMood;
+  plantStage?: PlantStage;
+  plantWilted?: boolean;
+  isChristmas?: boolean;
+}) {
+  const isNight = weather === 'night';
+  const isRain = weather === 'rain' || weather === 'storm';
+  const isSunset = weather === 'sunset';
+  const isCloudy = weather === 'cloudy';
+  const showWarmGlow = isNight || isRain || scene === 'cozy';
+
+  const windowSky = isNight
+    ? 'color-mix(in srgb, var(--sky) 24%, var(--surface-200))'
+    : isRain
+      ? 'var(--sky-soft)'
+      : isSunset
+        ? 'color-mix(in srgb, var(--clay) 24%, var(--amber-tint))'
+        : scene === 'payday'
+          ? 'var(--amber-tint)'
+          : scene === 'bloom'
+            ? 'var(--good-soft)'
+            : 'var(--surface)';
+
   return (
     <svg viewBox="0 0 180 76" className={s.vigSvg}>
       {/* Soft room backdrop */}
       <rect x="0" y="0" width="180" height="76" rx="12" fill="var(--bg)" />
+      {/* Subtle warm indoor lantern aura in evening / rain / cozy scenes */}
+      {showWarmGlow && <ellipse cx="105" cy="46" rx="58" ry="26" fill="var(--amber)" opacity="0.08" />}
+
       {/* Arched window */}
-      <path
-        d="M16 58 V28 A26 24 0 0 1 68 28 V58 Z"
-        fill={scene === 'rain' ? 'var(--sky-soft)' : scene === 'payday' ? 'var(--amber-tint)' : scene === 'bloom' ? 'var(--good-soft)' : 'var(--surface)'}
-        stroke="var(--border-strong)"
-        strokeWidth="1.4"
-      />
+      <path d="M16 58 V28 A26 24 0 0 1 68 28 V58 Z" fill={windowSky} stroke="var(--border-strong)" strokeWidth="1.4" />
       {/* Window pane crossbars */}
       <line x1="42" y1="6" x2="42" y2="58" stroke="var(--border)" strokeWidth="1.1" />
       <line x1="16" y1="35" x2="68" y2="35" stroke="var(--border)" strokeWidth="1.1" />
 
-      {/* Outside-window weather by scene */}
-      {scene === 'payday' && (
+      {/* Outside-window live weather & time of day */}
+      {isNight && (
         <g>
-          <circle cx="42" cy="31" r="9.5" fill="var(--amber)" opacity="0.82" />
-          <path d="M42 15v3M28 21l2 2M56 21l-2 2M24 31h3M57 31h3" stroke="var(--amber)" strokeWidth="1.5" strokeLinecap="round" opacity="0.7" />
+          {/* Crescent moon */}
+          <path d="M35 19 A7 7 0 1 0 43 29 A5.4 5.4 0 1 1 35 19 Z" fill="var(--amber)" opacity="0.88" />
+          {/* Gentle vector stars */}
+          <circle cx="53" cy="20" r="1.1" fill="var(--amber)" opacity="0.78" />
+          <circle cx="25" cy="29" r="0.9" fill="var(--amber)" opacity="0.6" />
+          <circle cx="56" cy="41" r="1" fill="var(--amber)" opacity="0.55" />
         </g>
       )}
-      {scene === 'rain' && (
-        <g stroke="var(--sky)" strokeWidth="1.3" strokeLinecap="round" opacity="0.72" className={s.vigRain}>
+      {isSunset && (
+        <g>
+          <circle cx="42" cy="43" r="9.5" fill="var(--clay)" opacity="0.72" />
+          <path d="M22 48 H62" stroke="var(--amber)" strokeWidth="1.3" strokeLinecap="round" opacity="0.65" />
+        </g>
+      )}
+      {!isNight && !isSunset && !isRain && !isCloudy && (
+        <g>
+          <circle cx="42" cy="28" r="8.5" fill="var(--amber)" opacity="0.82" />
+          <path d="M42 14v2.6M29 19l2 2M55 19l-2 2M26 28h2.6M55.4 28h2.6" stroke="var(--amber)" strokeWidth="1.4" strokeLinecap="round" opacity="0.7" />
+        </g>
+      )}
+      {isCloudy && (
+        <g opacity="0.7" className={s.vigDrift}>
+          <path d="M22 25 Q27 19 33 23 Q37 19 42 25 Z" fill="var(--category-9)" opacity="0.52" />
+          <path d="M44 31 Q49 26 54 29 Q58 26 62 31 Z" fill="var(--category-9)" opacity="0.42" />
+        </g>
+      )}
+      {isRain && (
+        <g stroke="var(--sky)" strokeWidth="1.3" strokeLinecap="round" opacity="0.78" className={s.vigRain}>
           <line x1="27" y1="18" x2="23" y2="27" />
           <line x1="39" y1="14" x2="35" y2="24" />
           <line x1="53" y1="19" x2="49" y2="29" />
@@ -83,69 +318,62 @@ export function VignetteSvg({ scene }: { scene: VignetteScene }) {
           <line x1="49" y1="40" x2="45" y2="50" />
         </g>
       )}
-      {(scene === 'steady' || scene === 'bloom' || scene === 'cozy') && (
-        <g opacity="0.65" className={s.vigDrift}>
-          <path d="M24 24 Q28 19 33 23 Q37 19 41 24 Z" fill="var(--category-9)" opacity="0.45" />
-          <path d="M46 29 Q50 25 54 28 Q57 26 60 29 Z" fill="var(--category-9)" opacity="0.35" />
+      {/* Gentle drifting snowflakes in the window during Christmas season */}
+      {isChristmas && (
+        <g fill="#f7f4ec" opacity="0.82">
+          <circle cx="26" cy="21" r="1.2" />
+          <circle cx="51" cy="27" r="1.1" />
+          <circle cx="34" cy="43" r="1.3" />
+          <circle cx="56" cy="47" r="1" />
         </g>
       )}
 
       {/* Windowsill & shelf */}
       <rect x="11" y="57" width="158" height="4" rx="2" fill="var(--border-strong)" opacity="0.65" />
 
-      {/* Right side: cozy lamp + steaming mug (cozy / rain) or blooming botanical pot (bloom / payday / steady) */}
-      {(scene === 'cozy' || scene === 'rain') ? (
-        <g>
-          {/* Warm desk lamp glow */}
-          <ellipse cx="145" cy="40" rx="20" ry="15" fill="var(--amber)" opacity="0.16" />
-          <path d="M137 32 L153 32 L157 42 L133 42 Z" fill="var(--clay)" opacity="0.9" />
-          <line x1="145" y1="42" x2="145" y2="57" stroke="var(--ink-muted)" strokeWidth="1.8" />
-          <line x1="138" y1="57" x2="152" y2="57" stroke="var(--ink-muted)" strokeWidth="2" strokeLinecap="round" />
-          {/* Steaming ceramic mug */}
-          <rect x="114" y="47" width="11" height="10" rx="2.5" fill="var(--surface)" stroke="var(--clay)" strokeWidth="1.4" />
-          <path d="M125 49.5 H127 A2 2 0 0 1 127 54 H125" fill="none" stroke="var(--clay)" strokeWidth="1.3" />
-          <path d="M118 44 Q119.5 41 118 39 M121.5 44 Q123 41 121.5 39" fill="none" stroke="var(--ink-muted)" strokeWidth="1.1" strokeLinecap="round" className={s.bootSteam} />
-        </g>
-      ) : (
-        <g>
-          {/* Ceramic pot + thriving botanical plant */}
-          <path d="M136 46 H152 L149.5 57 H138.5 Z" fill="var(--clay)" opacity="0.88" />
-          <path d="M144 46 Q144 33 136 28 Q143 32 144 38" fill="none" stroke="var(--good)" strokeWidth="1.8" strokeLinecap="round" />
-          <path d="M144 46 Q145 31 153 26 Q147 32 144 38" fill="none" stroke="var(--good)" strokeWidth="1.8" strokeLinecap="round" />
-          <ellipse cx="135" cy="27" rx="4.5" ry="2.4" transform="rotate(-24 135 27)" fill="var(--good)" />
-          <ellipse cx="154" cy="25" rx="4.5" ry="2.4" transform="rotate(24 154 25)" fill="var(--good)" />
-          {scene === 'bloom' && (
-            <>
-              <circle cx="144" cy="22" r="3.4" fill="var(--amber)" />
-              <circle cx="144" cy="22" r="1.4" fill="var(--surface)" />
-            </>
-          )}
+      {/* Cozy steaming mug on the left sill when evening, rain, or calm streak */}
+      {showWarmGlow && (
+        <g aria-hidden="true">
+          <rect x="112" y="48.5" width="9.5" height="8.5" rx="2.2" fill="var(--surface)" stroke="var(--clay)" strokeWidth="1.3" />
+          <path d="M121.5 50.5 H123 A1.7 1.7 0 0 1 123 54.5 H121.5" fill="none" stroke="var(--clay)" strokeWidth="1.2" />
+          <path d="M115.5 46 Q116.8 43.8 115.5 42 M118.4 46 Q119.7 43.8 118.4 42" fill="none" stroke="var(--ink-muted)" strokeWidth="1" strokeLinecap="round" className={s.bootSteam} />
         </g>
       )}
 
+      {/* Always-visible growing potted plant tied to your current cycle plan */}
+      <GrowingPlantSvg stage={plantStage} wilted={plantWilted} />
+
       {/* Calm sitting Siberian Husky Maxie on the windowsill */}
-      <g transform="translate(74 26)">
-        {/* Thick curled husky plume tail (wolf-grey outer, snow-white inner) */}
+      <g transform="translate(72 26)">
+        {/* Thick curled husky plume tail */}
         <path d="M27 29 Q37 26 35 18 Q33 14 28 19" fill="none" stroke="#4F5A67" strokeWidth="4.2" strokeLinecap="round" />
         <path d="M28 28 Q35 25 34 19.5" fill="none" stroke="#F4F0E8" strokeWidth="2" strokeLinecap="round" />
-        {/* Sturdy husky body (wolf-grey mantle + fluffy snow-white chest bib) */}
+        {/* Sturdy husky body */}
         <path d="M11 31 C9.5 22 13 15 20.5 14 C28 15 30 22 28.5 31 Z" fill="#4F5A67" />
         <path d="M15.5 31 C15 24 17 19 20.5 18.5 C24 19 25.5 24 24.5 31 Z" fill="#F4F0E8" />
-        {/* Warm terracotta collar */}
-        <path d="M15 19.5 Q20.5 22 26 19.5" fill="none" stroke="var(--clay)" strokeWidth="2" strokeLinecap="round" />
-        {/* Husky head: closer upright ears, fluffy wolf cheek tufts, white forehead blaze & mask */}
+        {/* Warm terracotta collar (festive evergreen trim in Christmas season) */}
+        <path d="M15 19.5 Q20.5 22 26 19.5" fill="none" stroke={isChristmas ? '#c0463b' : 'var(--clay)'} strokeWidth="2.1" strokeLinecap="round" />
+        {/* Husky head */}
         <path d="M13.5 14 L15 5.5 L19.5 10.5 Q21.5 9.8 23.5 10.5 L28 5.5 L29.5 14 L31 16.5 L28.5 18.2 C27.2 21 24.2 22.2 21.5 22.2 C18.8 22.2 15.8 21 14.5 18.2 L12 16.5 Z" fill="#4F5A67" />
         <path d="M16 8 L15.4 12.2 L18.2 11 Z M27 8 L27.6 12.2 L24.8 11 Z" fill="#F4F0E8" />
         <path d="M21.5 11.4 L22.5 14.6 C24.8 14.2 27.6 15.6 27.6 18.2 C27 20.6 24.4 21.8 21.5 21.8 C18.6 21.8 16 20.6 15.4 18.2 C15.4 15.6 18.2 14.2 20.5 14.6 Z" fill="#F4F0E8" />
         {/* White husky brow pips */}
         <circle cx="18.6" cy="13.5" r="0.85" fill="#F4F0E8" />
         <circle cx="24.4" cy="13.5" r="0.85" fill="#F4F0E8" />
-        {/* Ice-blue eyes & dark dog nose */}
+        {/* Ice-blue eyes & dark nose */}
         <circle cx="18.8" cy="16.2" r="1.15" fill="#7AC7EE" />
         <circle cx="24.2" cy="16.2" r="1.15" fill="#7AC7EE" />
         <circle cx="18.8" cy="16.2" r="0.55" fill="#1F252C" />
         <circle cx="24.2" cy="16.2" r="0.55" fill="#1F252C" />
         <ellipse cx="21.5" cy="18.4" rx="1.5" ry="1.05" fill="#1F252C" />
+        {/* Cozy vector Santa hat during Christmas season (Dec 11–25) */}
+        {isChristmas && (
+          <g>
+            <path d="M14.2 10.6 C15.4 3.4 22.2 0.8 29.8 4.4 C31.4 5.2 31.8 7 30.8 8.4 C28.2 6.8 25.8 7.6 26.8 10.4 Z" fill="#c0463b" />
+            <rect x="13.4" y="9.2" width="15.2" height="3.2" rx="1.6" fill="#f7f4ec" />
+            <circle cx="31.3" cy="8.2" r="2.2" fill="#f7f4ec" />
+          </g>
+        )}
       </g>
     </svg>
   );
@@ -356,7 +584,7 @@ export function CycleStoryModal({
 
   const cards = [
     {
-      kicker: `Day ${cycle.dayN} of ${cycle.cycleDays} · Your Rhythm`,
+      kicker: `Day ${cycle.dayN} of ${cycle.cycleDays}, Your Rhythm`,
       title: stats.zeroDays >= 2 ? `${stats.zeroDays} quiet zero-spend days so far` : 'Finding your cycle rhythm',
       art: <MountainRunSvg />,
       body:
@@ -380,14 +608,14 @@ export function CycleStoryModal({
           ? `${stats.topVar.name} leads your everyday spending at ${full(stats.topVar.spent)} so far.`
           : 'Your everyday patterns will come into focus as transactions roll in.',
       chips: [
-        ...(stats.favSpot ? [{ label: 'Most visited', val: `${stats.favSpot.count}× · ${short(stats.favSpot.total)}` }] : []),
+        ...(stats.favSpot ? [{ label: 'Most visited', val: `${stats.favSpot.count} visits (${short(stats.favSpot.total)})` }] : []),
         ...(stats.topVar ? [{ label: 'Top everyday', val: stats.topVar.name }] : []),
       ],
       interactive: false,
       showFlex: false,
     },
     {
-      kicker: `${cycle.daysLeft + 1} ${cycle.daysLeft === 0 ? 'day' : 'days'} to payday · Your Trajectory`,
+      kicker: `${cycle.daysLeft + 1} ${cycle.daysLeft === 0 ? 'day' : 'days'} to payday, Your Trajectory`,
       title: stats.left >= 0 ? `${short(stats.left)} of breathing room left` : `Slightly above plan by ${short(-stats.left)}`,
       art: <TwilightCampSvg />,
       body:
@@ -541,7 +769,7 @@ export function CycleStoryModal({
 
         {idx === 0 && (
           <span className={`${s.storyHint} ${s.mobileOnly}`} aria-hidden="true">
-            Tap edges or swipe · pull down to close
+            Tap edges or swipe, pull down to close
           </span>
         )}
 

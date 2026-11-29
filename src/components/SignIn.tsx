@@ -4,7 +4,8 @@ import s from '../styles/ui.module.css';
 import { AuthBackdrop, type TreatDrop } from './AuthBackdrop';
 import { reducedMotion } from './Delight';
 import { Logo } from './Logo';
-import { ATMOSPHERE_PRESETS, resolveAtmosphere, type AtmospherePreset, type ResolvedAtmosphere } from '../lib/atmosphere';
+import { type ResolvedAtmosphere } from '../lib/atmosphere';
+import { useLiveAtmosphere } from '../lib/useAtmosphere';
 import { supabase } from '../lib/supabase';
 import { storage } from '../lib/storage';
 
@@ -100,45 +101,7 @@ export function AuthGate({ children, loading }: { children: ReactNode; loading: 
 }
 
 function useHomeAtmosphere() {
-  const [preset, setPreset] = useState<AtmospherePreset>('auto');
-  const [weather, setWeather] = useState<{ weatherCode: number | null; tempC: number | null; isDay: boolean | null }>({
-    weatherCode: null,
-    tempC: null,
-    isDay: null,
-  });
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/weather')
-      .then(r => (r.ok ? r.json() : null))
-      .then((d: { ok?: boolean; weatherCode?: number | null; tempC?: number | null; isDay?: boolean | null } | null) => {
-        if (cancelled || !d?.ok) return;
-        setWeather({
-          weatherCode: typeof d.weatherCode === 'number' ? d.weatherCode : null,
-          tempC: typeof d.tempC === 'number' ? d.tempC : null,
-          isDay: typeof d.isDay === 'boolean' ? d.isDay : null,
-        });
-      })
-      .catch(() => {
-        /* fallback gracefully to local clock atmosphere */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const cyclePreset = () => {
-    setPreset(cur => ATMOSPHERE_PRESETS[(ATMOSPHERE_PRESETS.indexOf(cur) + 1) % ATMOSPHERE_PRESETS.length] ?? 'auto');
-  };
-
-  const atmosphere = resolveAtmosphere({
-    date: new Date(),
-    weatherCode: weather.weatherCode,
-    tempC: weather.tempC,
-    isDay: weather.isDay,
-    preset,
-  });
-
+  const { atmosphere, cyclePreset } = useLiveAtmosphere('auto');
   return { atmosphere, cyclePreset };
 }
 

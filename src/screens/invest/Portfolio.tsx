@@ -1,6 +1,6 @@
 import s from '../../styles/ui.module.css';
 import { Card, CardHead, Dot } from '../../components/ui';
-import { payday, type Cycle } from '../../lib/cycle';
+import { paydaysOffset, type Cycle } from '../../lib/cycle';
 import { dayLabel, dayMonth, diffDays, parseISO, pc, addDays, sum, toISO } from '../../lib/format';
 import { useSettings } from '../../lib/settings';
 import { C } from '../../lib/tokens';
@@ -41,13 +41,13 @@ export function Portfolio({ cycle, P }: { cycle: Cycle; P: PortfolioModel }) {
 
   // Money put into new positions in each of the last six pay cycles, as % of income.
   const trades = [...P.pos.map(p => p.t), ...P.done.map(d => d.t)];
-  const starts = Array.from({ length: 7 }, (_, i) => payday(cycle.start.getFullYear(), cycle.start.getMonth() + i - 5));
+  const starts = paydaysOffset(cycle.start, -5, 7);
   const hist = starts.slice(0, 6).map((from, i) => {
     const idr = sum(trades.filter(t => parseISO(t.d) >= from && parseISO(t.d) < starts[i + 1]).map(t => P.toIdr((t.px * t.q) / levOf(t) + buyFee(t), t.mk)));
     const money = settings.currency === 'USD' ? idr / settings.fxRate : idr;
-    return (money / settings.income) * 100;
+    return settings.income > 0 ? (money / settings.income) * 100 : 0;
   });
-  const cmax = Math.max(...hist, settings.investPct) * 1.15;
+  const cmax = Math.max(...hist, settings.investPct, 1) * 1.15;
   const labels = starts.slice(0, 6).map(dayMonth);
   const cf = monthlyAssetCashflow(settings.assetCashflows ?? [], toISO(cycle.today));
   const portDisp = settings.currency === 'USD' ? P.tot / settings.fxRate : P.tot;

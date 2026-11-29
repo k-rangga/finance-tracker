@@ -28,13 +28,34 @@ export function paydayFor(rule: PaydayRule, y: number, m: number): Date {
 /** Payday in month `m` of year `y`, under your rule. */
 export const payday = (y: number, m: number) => paydayFor(RULE, y, m);
 
+/** Find the nominal pay-month `(y, m)` whose payday opened the cycle containing `date`. */
+function nominalPayMonthFor(rule: PaydayRule, date: Date): { y: number; m: number; date: Date } {
+  const y = date.getFullYear();
+  const m = date.getMonth();
+  for (const k of [1, 0, -1, -2]) {
+    const d = paydayFor(rule, y, m + k);
+    if (d <= date) return { y, m: m + k, date: d };
+  }
+  const fallback = paydayFor(rule, y, m - 2);
+  return { y, m: m - 2, date: fallback };
+}
+
 /** The first payday after `today` under `rule` (for previewing a rule before you save it). */
 export function nextPaydayFor(rule: PaydayRule, today: Date): Date {
-  for (let k = 0; k < 3; k++) {
+  for (let k = -1; k < 3; k++) {
     const d = paydayFor(rule, today.getFullYear(), today.getMonth() + k);
     if (d > today) return d;
   }
   return paydayFor(rule, today.getFullYear(), today.getMonth() + 1);
+}
+
+/** Nominal target date for a payday `date`, so weekend-shift labels stay accurate even across month boundaries. */
+export function paydayShiftInfo(date: Date, rule: PaydayRule = RULE): { targetDay: number; rawDate: Date; shifted: boolean } {
+  const { y, m } = nominalPayMonthFor(rule, date);
+  const last = new Date(y, m + 1, 0).getDate();
+  const targetDay = Math.min(rule.day, last);
+  const rawDate = new Date(y, m, targetDay);
+  return { targetDay, rawDate, shifted: diffDays(rawDate, date) !== 0 };
 }
 
 export type Cycle = {
@@ -58,9 +79,8 @@ export type Cycle = {
 export const weekOf = (offset: number) => Math.min(3, Math.floor(offset / 7));
 
 export function getCycle(today: Date): Cycle {
-  let start = payday(today.getFullYear(), today.getMonth());
-  if (start > today) start = payday(today.getFullYear(), today.getMonth() - 1);
-  const next = payday(start.getFullYear(), start.getMonth() + 1);
+  const { y, m, date: start } = nominalPayMonthFor(RULE, today);
+  const next = paydayFor(RULE, y, m + 1);
   const cycleDays = diffDays(start, next);
   const dayIdx = diffDays(start, today);
   return {
@@ -78,7 +98,13 @@ export function getCycle(today: Date): Cycle {
   };
 }
 
+/** `count` paydays starting at `fromOffset` months relative to the nominal pay-month of `start`. */
+export function paydaysOffset(start: Date, fromOffset: number, count: number): Date[] {
+  const { y, m } = nominalPayMonthFor(RULE, start);
+  return Array.from({ length: count }, (_, k) => paydayFor(RULE, y, m + fromOffset + k));
+}
+
 /** The `count` paydays starting with the one that opened `start`'s cycle. */
 export function paydaysFrom(start: Date, count: number): Date[] {
-  return Array.from({ length: count }, (_, k) => payday(start.getFullYear(), start.getMonth() + k));
+  return paydaysOffset(start, 0, count);
 }
