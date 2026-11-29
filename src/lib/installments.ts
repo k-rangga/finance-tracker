@@ -8,7 +8,7 @@
  *   confirmed by you. Its real charges count as they come; the rest are projected a month apart.
  */
 import { addMonths, isCard, merchantKey, type Bill, type Transaction } from '../data/transactions';
-import { INTEREST_CATEGORY } from '../data/categories';
+import { INSTALLMENTS_CATEGORY } from '../data/categories';
 import type { Cycle } from './cycle';
 import { parseISO, tidyName, toISO } from './format';
 
@@ -143,17 +143,17 @@ export function monthly(p: PlanView) {
 
 /**
  * Installment payments still due in a cycle (after its `today`), as bills: the same amounts and dates as the
- * schedule. The price is due in the plan's category; interest, if any, in Interest & fees.
+ * schedule, all in Installments (a fixed bill), with interest shown on its own line. `for` is what it bought.
  */
 export function planBills(views: PlanView[], cycle: Cycle): Bill[] {
   return views.flatMap(p =>
     p.payments
       .filter(x => x.date > cycle.today && x.date <= cycle.end)
       .flatMap(x => {
-        const base = { date: x.date, title: `${p.title} (${x.n}/${p.months})`, source: 'Installment', left: leftAfter(p, x.date) };
+        const base = { date: x.date, title: `${p.title} (${x.n}/${p.months})`, source: 'Installment', category: INSTALLMENTS_CATEGORY, left: leftAfter(p, x.date) };
         return [
-          { ...base, category: p.category, amount: x.amount - x.interest },
-          ...(x.interest > 0 ? [{ ...base, title: base.title + ' interest', category: INTEREST_CATEGORY, amount: x.interest }] : []),
+          { ...base, amount: x.amount - x.interest },
+          ...(x.interest > 0 ? [{ ...base, title: base.title + ' interest', amount: x.interest }] : []),
         ];
       }),
   );

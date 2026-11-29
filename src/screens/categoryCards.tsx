@@ -13,13 +13,14 @@ import type { CatView, TxView } from '../lib/budget';
 import type { Cycle } from '../lib/cycle';
 import { dayMonth, sum, tidyName, toISO } from '../lib/format';
 import { haptic } from '../lib/haptics';
-import { leftAfter } from '../lib/installments';
+import { monthly, planEnd } from '../lib/installments';
+import type { SubBill } from '../lib/billsList';
 import { useData } from '../lib/data';
 import { useSettings } from '../lib/settings';
 import { useIsPhone } from '../lib/media';
 import { storage } from '../lib/storage';
 import { C } from '../lib/tokens';
-import { TRANSFER_CATEGORY } from '../data/categories';
+import { categoryByName, INSTALLMENTS_CATEGORY, TRANSFER_CATEGORY } from '../data/categories';
 import { merchantKey } from '../data/transactions';
 
 /** One category's numbers for this view (see Categories' makeView). */
@@ -70,10 +71,58 @@ export function MaxieNote({ text, actions }: { text: ReactNode; actions: { label
 }
 
 /** Paid / Due 28 Nov / Overdue since 20 Nov / Not paid yet, as a small tag. */
+/** A green "paid" tag with a check icon: the money is already in your spending. */
+export const PaidTag = ({ children }: { children: ReactNode }) => (
+  <span className={s.mxTag} data-tone="success" style={{ gap: 4 }}>
+    <Icon d={IC.check} size={11} strokeWidth={2.6} />
+    {children}
+  </span>
+);
+
+/**
+ * A bill's status, saying whether it's counted: a paid one is in your spending; a due one is "set aside", taken
+ * off what you have left to spend until it's paid, so the money's there when it comes.
+ */
 export function StatusTag({ status, due }: { status: 'paid' | 'due' | 'overdue' | 'none'; due?: Date }) {
-  if (status === 'paid') return <span className={s.mxTag} data-tone="success">Paid</span>;
+  if (status === 'paid') return <PaidTag>Paid</PaidTag>;
   if (status === 'overdue') return <span className={s.mxTag} data-tone="danger">{due ? `Overdue since ${dayMonth(due)}` : 'Overdue'}</span>;
-  return <span className={s.mxTag}>{status === 'due' && due ? `Due ${dayMonth(due)}` : 'Not paid yet'}</span>;
+  return <span className={s.mxTag}>{status === 'due' && due ? `Set aside for ${dayMonth(due)}` : 'No due date'}</span>;
+}
+
+/** A subscription billed in a fixed category, as a row of the Bills list. */
+export function SubscriptionBillRow({ x, onOpen }: { x: SubBill; onOpen?: () => void }) {
+  const { full, short } = useSettings();
+  const phone = useIsPhone();
+  const next = x.due[0]?.date;
+  const tag =
+    x.state === 'late' ? (
+      <span className={s.mxTag} data-tone="danger">
+        Missed {x.lateSince ? dayMonth(x.lateSince) : 'its date'}, not set aside
+      </span>
+    ) : x.state === 'held' ? (
+      <span className={s.mxTag}>Set aside for {next ? dayMonth(next) : 'soon'}</span>
+    ) : (
+      <PaidTag>Paid {x.chargedOn ? dayMonth(x.chargedOn) : ''}</PaidTag>
+    );
+  return (
+    <div className={s.mxBill}>
+      <button type="button" className={s.mxHead} onClick={onOpen} disabled={!onOpen} style={{ cursor: onOpen ? 'pointer' : 'default' }}>
+        <span className={s.mxIcon} style={{ background: categoryByName(x.category)?.tint ?? 'var(--surface-200)', color: 'var(--ink)' }}>
+          <Icon d={IC.repeat} size={19} />
+        </span>
+        <span className={s.mxTitles} style={{ gap: 4 }}>
+          <span className={s.mxLabel}>{x.name}</span>
+          <span className={s.mxMeta}>
+            {tag}
+            {x.charged > 0 && x.due.length > 0 && <span className={s.mxNoteText}>{short(x.charged)} paid so far</span>}
+          </span>
+        </span>
+        <span className={s.mxBillAmt} data-unpaid={x.state !== 'paid' || undefined}>
+          {(phone ? short : full)(x.state === 'late' ? x.price : x.amount)}
+        </span>
+      </button>
+    </div>
+  );
 }
 
 /** The top three places (merchants) in a list of spending, with how many times and how much. */
@@ -373,7 +422,7 @@ export function BudgetCard({
       <div className={s.mxMetaFoot}>
         <span className={s.mxMetaLeft}>
           {lim > 0
-            ? `${short(cur)} of ${short(lim)} · ${pctUsed}%${r.held && r.held >= 1 ? ` · ${short(r.held)} bills due set aside` : ''}`
+            ? `${short(cur)} of ${short(lim)} · ${pctUsed}%${r.held && r.held >= 1 ? `, ${short(r.held)} set aside` : ''}`
             : c.name === 'Buffer'
               ? mine.length > 0
                 ? `${mine.length} to sort`
@@ -664,7 +713,7 @@ export function BillItem({
   return (
     <div className={s.mxBill} data-open={open || undefined}>
       <button type="button" className={s.mxHead} aria-expanded={open} onClick={onToggle}>
-        <span className={s.mxIcon} style={{ background: 'var(--surface-200)', color: 'var(--ink)' }}>
+        <span className={s.mxIcon} style={{ background: c.tint ?? 'var(--surface-200)', color: 'var(--ink)' }}>
           <Icon d={c.icon} size={19} />
         </span>
         <span className={s.mxTitles} style={{ gap: 4 }}>
@@ -779,65 +828,101 @@ export function InstallmentsGroup({ cycle, open, onToggle }: { cycle: Cycle; ope
   const { full, short } = useSettings();
   const phone = useIsPhone();
   const { views, openSchedule } = usePlans();
+  const [showPaid, setShowPaid] = useState(false);
   const rows = views
     .map(p => ({ p, pay: p.payments.find(x => x.date >= cycle.start && x.date <= cycle.end) }))
     .filter((x): x is { p: (typeof views)[number]; pay: NonNullable<(typeof x)['pay']> } => !!x.pay)
     .sort((a, b) => a.pay.date.getTime() - b.pay.date.getTime());
   if (!rows.length) return null;
   const paid = rows.filter(x => x.pay.date <= cycle.today);
-  const nextDue = rows.find(x => x.pay.date > cycle.today);
+  const coming = rows.filter(x => x.pay.date > cycle.today);
+  const nextUp = coming[0];
   const total = sum(rows.map(x => x.pay.amount));
+  // Plans whose last payment is within about two months: the happy news of money freed up soon.
+  const soon = new Date(cycle.today.getTime() + 62 * 864e5);
+  const ending = views
+    .map(p => ({ p, end: planEnd(p), perMonth: monthly(p) }))
+    .filter(x => x.end && x.end > cycle.today && x.end <= soon)
+    .sort((a, b) => a.end!.getTime() - b.end!.getTime());
+  const line = (p: (typeof views)[number], pay: (typeof rows)[number]['pay'], isPaid: boolean) => (
+    <li key={p.key + pay.n}>
+      <button type="button" className={s.mxItemBtn} onClick={() => openSchedule(p.key)}>
+        <span className={s.mxTitles}>
+          <span className={s.mxItemName}>{p.title}</span>
+          <span className={s.mxNoteText}>
+            For {p.category}, {pay.n} of {p.months}
+            {pay.interest > 0 ? `, incl. ${short(pay.interest)} interest` : ''}
+          </span>
+        </span>
+        <StatusTag status={isPaid ? 'paid' : 'due'} due={pay.date} />
+        <span className={s.mxBillAmt} data-unpaid={!isPaid || undefined}>
+          {full(pay.amount)}
+        </span>
+      </button>
+    </li>
+  );
   return (
     <div className={s.mxBill} data-open={open || undefined}>
       <button type="button" className={s.mxHead} aria-expanded={open} onClick={onToggle}>
-        <span className={s.mxIcon} style={{ background: 'var(--surface-200)', color: 'var(--ink)' }}>
+        <span className={s.mxIcon} style={{ background: categoryByName(INSTALLMENTS_CATEGORY)?.tint ?? 'var(--surface-200)', color: 'var(--ink)' }}>
           <Icon d={IC.card} size={19} />
         </span>
         <span className={s.mxTitles} style={{ gap: 4 }}>
-          <span className={s.mxLabel}>Installments</span>
+          <span className={s.mxLabel}>
+            {rows.length} {rows.length === 1 ? 'plan' : 'plans'} this cycle
+          </span>
           <span className={s.mxMeta}>
-            <StatusTag status={nextDue ? 'due' : 'paid'} due={nextDue?.pay.date} />
-            <span className={s.mxNoteText}>
-              {paid.length} of {rows.length} paid · counted in {[...new Set(rows.map(x => x.p.category))].join(', ')}
-            </span>
+            {nextUp ? (
+              <span className={s.mxTag}>
+                Next: {tidyName(nextUp.p.title)}, {dayMonth(nextUp.pay.date)}
+              </span>
+            ) : (
+              <PaidTag>All paid</PaidTag>
+            )}
           </span>
         </span>
-        <span className={s.mxBillAmt} data-unpaid={!!nextDue || undefined}>
+        <span className={s.mxBillAmt} data-unpaid={!!nextUp || undefined}>
           {(phone ? short : full)(total)}
         </span>
         <Icon d={IC.chevDown} size={18} color={C.textMuted} style={{ flex: 'none', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease-out' }} />
       </button>
       {open && (
         <div className={s.mxBillBody}>
-          <ul className={s.mxItems}>
-            {rows.map(({ p, pay }) => {
-              const isPaid = pay.date <= cycle.today;
-              return (
-                <li key={p.key}>
-                  <button type="button" className={s.mxItemBtn} onClick={() => openSchedule(p.key)}>
-                    <span className={s.mxTitles}>
-                      <span className={s.mxItemName}>{p.title}</span>
-                      <span className={s.mxNoteText}>
-                        {p.category}, {p.account}, {pay.n} of {p.months}, {isPaid ? 'paid' : 'due'} {dayMonth(pay.date)}, {full(leftAfter(p, pay.date))} left
-                      </span>
+          {coming.length > 0 && (
+            <>
+              <span className={s.mxSectionLabel}>Coming next</span>
+              <ul className={s.mxItems}>{coming.map(({ p, pay }) => line(p, pay, false))}</ul>
+            </>
+          )}
+          {ending.length > 0 && (
+            <>
+              <span className={s.mxSectionLabel}>Ending soon</span>
+              <ul className={s.mxItems}>
+                {ending.map(({ p, end, perMonth }) => (
+                  <li key={'end-' + p.key} className={s.mxNoteText} style={{ padding: '6px 0', display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    <Icon d={IC.sparkle} size={14} color={C.good} style={{ flex: 'none', marginTop: 3 }} />
+                    <span>
+                      <strong>{tidyName(p.title)}</strong> ends {dayMonth(end!)}, freeing <strong>{full(perMonth)}</strong> a month
                     </span>
-                    <StatusTag status={isPaid ? 'paid' : 'due'} due={pay.date} />
-                    <span className={s.mxBillAmt} data-unpaid={!isPaid || undefined}>
-                      {full(pay.amount)}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <span className={s.mxCompare}>Each payment counts in its own category. Tap one for its full schedule.</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {paid.length > 0 && (
+            <button type="button" className={s.textBtnSm} style={{ alignSelf: 'flex-start' }} aria-expanded={showPaid} onClick={() => setShowPaid(v => !v)}>
+              {showPaid ? 'Hide paid' : `Show paid (${paid.length})`}
+            </button>
+          )}
+          {showPaid && <ul className={s.mxItems}>{paid.map(({ p, pay }) => line(p, pay, true))}</ul>}
+          <span className={s.mxCompare}>Counted once, here in Bills. Tap one for its schedule.</span>
         </div>
       )}
     </div>
   );
 }
 
-/** Paid and planned for the Installments group this cycle, for the Fixed bills total. */
+/** This cycle's installment payments: what's paid so far and what the cycle holds. */
 export function useInstallmentTotals(cycle: Cycle) {
   const { views } = usePlans();
   const pays = views.flatMap(p => p.payments.filter(x => x.date >= cycle.start && x.date <= cycle.end));

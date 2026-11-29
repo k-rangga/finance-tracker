@@ -418,8 +418,20 @@ export function chatContext({
         ...(w.restOfWeekend ? { restOfWeekend: win(w.restOfWeekend) } : {}),
         restOfWeekThroughSunday: win(w.restOfWeek),
         untilPayday: { days: w.untilPayday.days, remaining: r(w.untilPayday.remaining) },
-        ...(w.weekendDays.length
-          ? { thisWeekend: w.weekendDays.map(d => ({ day: d.day, past: d.past, everydaySpent: r(d.everydaySpent), ...(d.cap != null ? { cap: r(d.cap) } : {}) })) }
+        ...(w.weekend
+          ? {
+              thisWeekend: {
+                days: w.weekend.days.map(d => ({ day: d.day, past: d.past, everydaySpent: r(d.everydaySpent), ...(d.cap != null ? { cap: r(d.cap) } : {}) })),
+                weekendCapTotal: r(w.weekend.totalCap),
+                weekendSpentTotal: r(w.weekend.totalSpent),
+                ...(w.weekend.saturdayLeftover != null
+                  ? {
+                      saturdayLeftover: r(w.weekend.saturdayLeftover),
+                      todayCapChangeFromSaturday: r(w.weekend.todayCapChangeFromSaturday ?? 0),
+                    }
+                  : {}),
+              },
+            }
           : {}),
       };
     })(),

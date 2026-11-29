@@ -279,6 +279,42 @@ export const BillRing = ({ paid, total, size = 40 }: { paid: number; total: numb
   );
 };
 
+/** The same ring for money: how much of a plan is used, with the percentage in the middle. */
+export const SpendRing = ({ spent, plan, size = 48 }: { spent: number; plan: number; size?: number }) => {
+  if (plan <= 0) return null;
+  const r = 16;
+  const circ = 2 * Math.PI * r;
+  // A sliver of spending still shows as a visible arc, not a dot.
+  const raw = Math.max(0, Math.min(1, spent / plan));
+  const frac = spent > 0 ? Math.max(0.04, raw) : 0;
+  const over = spent > plan;
+  const color = over ? 'var(--danger)' : raw >= 0.85 ? 'var(--amber)' : 'var(--clay)';
+  return (
+    <span className={s.fbRingWrap} style={{ width: size, height: size }} aria-hidden="true">
+      <svg width={size} height={size} viewBox="0 0 40 40" style={{ transform: 'rotate(-90deg)', display: 'block' }}>
+        {/* A warm disc behind it and a track in the ring's own colour, so it reads even at 0%. */}
+        <circle cx="20" cy="20" r="19" fill={`color-mix(in srgb, ${color} 10%, transparent)`} />
+        <circle cx="20" cy="20" r={r} fill="none" stroke={`color-mix(in srgb, ${color} 26%, transparent)`} strokeWidth="4" />
+        <circle
+          cx="20"
+          cy="20"
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          strokeDashoffset={circ * (1 - frac)}
+          style={{ transition: 'stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+        />
+      </svg>
+      <span className={s.fbRingCenter} style={{ fontSize: 12, color: over ? 'var(--danger)' : 'var(--ink)' }}>
+        {Math.round((spent / plan) * 100)}%
+      </span>
+    </span>
+  );
+};
+
 /** Consecutive quiet (zero-spend) days ending today within the cycle for a category; null when untouched all cycle. */
 export function quietDaysFor(mine: TxView[], today: Date, cycleStart: Date): number | null {
   if (mine.length === 0) return null;

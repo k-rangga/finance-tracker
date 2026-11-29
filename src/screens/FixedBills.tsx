@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import s from '../styles/ui.module.css';
 import { Checkbox } from '../components/ui';
 import { IC, Icon } from '../components/Icon';
@@ -13,6 +13,7 @@ import { haptic } from '../lib/haptics';
 import { C } from '../lib/tokens';
 import { CATEGORIES, categoryByName, categoryLabel, INVESTMENT_CATEGORY, SAVINGS_CATEGORY, TRANSFER_CATEGORY } from '../data/categories';
 import { merchantKey, type Transaction } from '../data/transactions';
+import { sameMerchant } from '../lib/billsList';
 import { useSwipeRight } from './categoriesExtras';
 import {
   billDraftFromTx,
@@ -43,6 +44,10 @@ type Props = {
   onClearExternalTx?: () => void;
   onShowTransactions: (cat: string) => void;
   onToast: (t: { text: string; undo?: () => void }) => void;
+  /** A heading shown above the tracked bills (when the list is grouped). */
+  spendingLabel?: ReactNode;
+  /** More rows and groups shown after the tracked bills and before recurring transfers. */
+  afterSpending?: ReactNode;
 };
 
 const EVERY_LABELS: Record<BillEvery, string> = {
@@ -76,6 +81,8 @@ export function FixedBillsList({
   onClearExternalTx,
   onShowTransactions,
   onToast,
+  spendingLabel,
+  afterSpending,
 }: Props) {
   const { settings, update, full, short } = useSettings();
   const { subscriptions, setOverride } = useData();
@@ -121,6 +128,12 @@ export function FixedBillsList({
   };
 
   const addBill = (b: Omit<FixedBill, 'id'>, linkedSource?: TxView | null) => {
+    // Already a subscription? Then it's set aside there; tracking it here too would count it twice.
+    const twin = Object.values(subscriptions).find(x => x.status !== 'cancelled' && sameMerchant(x.merchant || x.name, b.merchant || b.name));
+    if (twin) {
+      onToast({ text: `${b.name} is already in Subscriptions as ${twin.name}, so it's counted there. No double-dipping!` });
+      return;
+    }
     const created: FixedBill = { ...b, id: newBillId() };
     const beforeBills = bills;
     const beforeCycles = settings.fixedBillCycles;
@@ -470,7 +483,9 @@ export function FixedBillsList({
         </div>
       )}
 
+      {spendingLabel}
       {spendingRows.map(renderRow)}
+      {afterSpending}
 
       {transferRows.length > 0 && (
         <>
@@ -563,13 +578,13 @@ function FixedBillRow({
       if (matchedTx) {
         return (
           <span className={`${s.mxTag} ${s.fbCheckPop}`} data-tone="success">
-            <Icon d={IC.check} size={11} strokeWidth={2.6} /> Verified · {dayMonth(matchedTx.date)}
+            <Icon d={IC.check} size={11} strokeWidth={2.6} /> Paid {dayMonth(matchedTx.date)}
           </span>
         );
       }
       return (
         <span className={`${s.mxTag} ${s.fbCheckPop}`} data-tone="success">
-          <Icon d={IC.check} size={11} strokeWidth={2.6} /> Paid (manual)
+          <Icon d={IC.check} size={11} strokeWidth={2.6} /> Ticked as paid
         </span>
       );
     }
@@ -582,7 +597,7 @@ function FixedBillRow({
     }
     if (status === 'skipped') return <span className={s.mxTag}>Skipped this cycle</span>;
     if (status === 'inactive') return <span className={s.mxTag}>{bill.paused ? 'Paused' : 'Not due this cycle'}</span>;
-    return <span className={s.mxTag}>Due {dueDate ? dayMonth(dueDate) : ordinal(bill.dueDay)}</span>;
+    return <span className={s.mxTag}>Set aside for {dueDate ? dayMonth(dueDate) : ordinal(bill.dueDay)}</span>;
   })();
 
   const varianceNote =

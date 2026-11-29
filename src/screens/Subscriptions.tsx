@@ -11,6 +11,8 @@ import { C } from '../lib/tokens';
 import { iconChip, type Budget } from '../lib/budget';
 import { addEvery, EVERY, everyLabel, perMonth, suggestSubscriptions, type Every, type SubState, type Subscription, type Suggestion } from '../lib/subscriptions';
 import type { Transaction } from '../data/transactions';
+import { sameMerchant } from '../lib/billsList';
+import type { FixedBill, FixedBillStatus } from '../lib/fixedBills';
 
 type Props = {
   budget: Budget;
@@ -18,7 +20,12 @@ type Props = {
   /** Every transaction loaded, to suggest subscriptions from. */
   txs: Transaction[];
   catOf: (t: Transaction) => string;
+  /** Fixed bills you track: ones in Subscriptions show here too, so this list has everything you pay on repeat. */
+  fixedBillStatuses?: FixedBillStatus[];
 };
+
+/** A tracked bill's cost per month (quarterly and yearly ones spread out). */
+const billPerMonth = (b: FixedBill) => (b.every === 'year' ? b.amount / 12 : b.every === 'quarter' ? b.amount / 3 : b.amount);
 
 export const newSubId = () => 'sub_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const newId = () => 'sub_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -28,7 +35,7 @@ const per = (e: Every) => ({ month: '/ month', year: '/ year', week: '/ week' })
  * Everything you pay for on repeat, by next billing date: what it costs a month and a year, which ones need a look
  * (a charge that didn't come, a new price), and likely ones found in your charges to add with a tap.
  */
-export function Subscriptions({ budget: b, states, txs, catOf }: Props) {
+export function Subscriptions({ budget: b, states, txs, catOf, fixedBillStatuses = [] }: Props) {
   const { full, settings, update } = useSettings();
   const { subscriptions: subs, setSubscription, notes } = useData();
   const setLimits = useSetLimits();
@@ -36,14 +43,21 @@ export function Subscriptions({ budget: b, states, txs, catOf }: Props) {
   const [showCancelled, setShowCancelled] = useState(false);
   const today = useMemo(startOfToday, []);
 
-  const suggestions = useMemo(() => suggestSubscriptions(txs, subs, settings.notSubscriptions, catOf, today, t => notes[t.id]), [txs, subs, settings.notSubscriptions, catOf, today, notes]);
+  // Bills you track in Subscriptions (like X): listed here too, but counted once, as the bill.
+  const asBills = fixedBillStatuses.filter(x => x.bill.category === 'Subscriptions' && !x.bill.paused);
+  const isTrackedBill = (name: string) => (settings.fixedBills ?? []).find(x => !x.paused && sameMerchant(x.merchant || x.name, name));
+  const suggestions = useMemo(
+    () => suggestSubscriptions(txs, subs, settings.notSubscriptions, catOf, today, t => notes[t.id]).filter(x => !isTrackedBill(x.merchant || x.name)),
+    // isTrackedBill reads settings.fixedBills.
+    [txs, subs, settings.notSubscriptions, settings.fixedBills, catOf, today, notes],
+  );
   const entries = Object.entries(subs);
   const live = entries.filter(([, x]) => x.status !== 'cancelled');
   const cancelled = entries.filter(([, x]) => x.status === 'cancelled');
   // Ones that need a look first, then by the next billing date.
   const order = (id: string) => (states[id]?.state === 'late' ? -1e12 : (states[id]?.next?.getTime() ?? 0));
   live.sort(([a], [z]) => order(a) - order(z));
-  const monthly = sum(live.map(([, x]) => perMonth(x)));
+  const monthly = sum(live.map(([, x]) => perMonth(x))) + sum(asBills.map(x => billPerMonth(x.bill)));
   const saving = sum(cancelled.map(([, x]) => perMonth(x)));
 
   // The Subscriptions limit, matched to what they actually cost, when it's off by more than a little.
@@ -62,7 +76,9 @@ export function Subscriptions({ budget: b, states, txs, catOf }: Props) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <h2 className={s.h2}>Subscriptions</h2>
           <span className={s.caption}>
-            {live.length ? `${full(monthly)} a month, ${full(monthly * 12)} a year, ${live.length} active` : 'What you pay for on repeat, and when each bills'}
+            {live.length + asBills.length
+              ? `${full(monthly)} a month, ${full(monthly * 12)} a year, ${live.length + asBills.length} active`
+              : 'What you pay for on repeat, and when each bills'}
           </span>
         </div>
         <button type="button" className={s.btnOutlineSm} style={{ flex: 'none' }} onClick={() => setEditing({ id: newId() })}>
@@ -104,7 +120,31 @@ export function Subscriptions({ budget: b, states, txs, catOf }: Props) {
         </div>
       )}
 
-      {live.length === 0 && suggestions.length === 0 && (
+      {asBills.length > 0 && (
+        <div className={s.subList}>
+          {asBills.map(x => (
+            <div key={x.bill.id} className={s.subRow}>
+              <div className={s.subRowMain} style={{ cursor: 'default' }}>
+                <IconChip d={IC.calendar} bg={iconChip('Subscriptions').bg} ink={iconChip('Subscriptions').ink} size={34} iconSize={15} />
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, marginRight: 'auto' }}>
+                  <span className={s.ellipsis} style={{ fontSize: 15, fontWeight: 600 }}>
+                    {x.bill.name}
+                  </span>
+                  <span className={s.ellipsis} style={{ fontSize: 13, color: C.textMuted }}>
+                    {full(x.bill.amount)} {x.bill.every === 'month' ? '/ month' : x.bill.every === 'year' ? '/ year' : '/ quarter'}, tracked as a bill
+                  </span>
+                </span>
+                <span style={{ fontSize: 12, fontWeight: 600, flex: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, color: x.status === 'paid' ? C.good : C.textMuted }}>
+                  {x.status === 'paid' && <Icon d={IC.check} size={12} strokeWidth={2.6} />}
+                  {x.status === 'paid' ? `Paid${x.matchedTx ? ' ' + dayMonth(x.matchedTx.date) : ''}` : x.dueDate ? `Due ${dayMonth(x.dueDate)}` : ''}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {live.length === 0 && asBills.length === 0 && suggestions.length === 0 && (
         <span style={{ fontSize: 14, color: C.textMuted }}>No subscriptions yet. Add one, or they'll be suggested here once their charges come in.</span>
       )}
 
@@ -143,6 +183,7 @@ export function Subscriptions({ budget: b, states, txs, catOf }: Props) {
           <SubscriptionDialog
             sub={editing.sub}
             accounts={[...new Set(txs.map(t => t.account).filter(Boolean))].sort()}
+            trackedAs={name => isTrackedBill(name)?.name ?? null}
             onSave={x => {
               setSubscription(editing.id, x);
               setEditing(null);
@@ -222,12 +263,15 @@ function SubscriptionDialog({
   onSave,
   onDelete,
   onClose,
+  trackedAs,
 }: {
   sub?: Subscription;
   accounts: string[];
   onSave: (x: Subscription) => void;
   onDelete?: () => void;
   onClose: () => void;
+  /** The tracked bill with this merchant, if there is one (adding it here too would count it twice). */
+  trackedAs?: (merchant: string) => string | null;
 }) {
   const { settings } = useSettings();
   const idr = settings.currency === 'IDR';
@@ -241,7 +285,8 @@ function SubscriptionDialog({
   const [account, setAccount] = useState(sub?.account ?? '');
   const [status, setStatus] = useState<Subscription['status']>(sub?.status ?? 'active');
   const value = parse(amount);
-  const valid = name.trim() && value > 0 && Number.isFinite(value) && /^\d{4}-\d{2}-\d{2}$/.test(next);
+  const twin = !sub && trackedAs ? trackedAs(merchant.trim() || name.trim()) : null;
+  const valid = name.trim() && value > 0 && Number.isFinite(value) && /^\d{4}-\d{2}-\d{2}$/.test(next) && !twin;
   const listId = 'sub-accounts';
 
   return (
@@ -292,6 +337,11 @@ function SubscriptionDialog({
       <span style={{ fontSize: 13, color: C.textMuted }}>
         Charges whose receipt name contains this are matched to it, and each one moves the billing date on by a {every}.
       </span>
+      {twin && (
+        <span style={{ fontSize: 13, color: C.amberInk }}>
+          You already track this as the bill “{twin}”, so it's counted there. Adding it here too would set it aside twice, and once is plenty.
+        </span>
+      )}
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
         {onDelete && (
           <button type="button" className={s.btnGhost} onClick={onDelete} style={{ marginRight: 'auto', color: C.redInk }}>

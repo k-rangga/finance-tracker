@@ -565,7 +565,7 @@ export function NextCycle({ cycle, next, budget, known }: Props) {
         <h2 className={s.h2}>What's already promised</h2>
         <div className={s.planLines}>
           <Line label="Total inflow" value={full(totalInflow)} strong note={extrasTotal > 0 ? `Base ${short(baseIncome)} + ${short(extrasTotal)} extra` : undefined} />
-          <Line label="Fixed bills" value={'− ' + full(fixedTotal)} />
+          <Line label="Bills" value={'− ' + full(fixedTotal)} />
           {nextFixedBills.length > 0 && (
             <>
               <span className={s.planSubHead}>Tracked fixed bills</span>

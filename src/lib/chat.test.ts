@@ -23,6 +23,8 @@ import {
 } from './chat';
 import { categoryMath } from './categoryMath';
 import { chargesBySub, subscriptionBills, subState, type Subscription } from './subscriptions';
+import { spendWindows } from './budget';
+import { subscriptionBillRows } from './billsList';
 import { applyCategorySettings, categoryByName } from '../data/categories';
 import { parseWhatIfPrompt } from './whatIf';
 
@@ -345,13 +347,18 @@ test('spendWindows: rest of weekend and week are computed forward from today, wi
   assert.equal(w.restOfWeekend!.budget, sat.todayBudget.activeTodayCap + sat.todayBudget.weekendCap);
   assert.equal(w.restOfWeekend!.remaining, w.restOfWeekend!.budget - 60_000);
   assert.equal(w.restOfWeekThroughSunday.days, 2);
-  assert.deepEqual(w.thisWeekend!.map(d => d.day), ['Saturday', 'Sunday']);
+  assert.deepEqual(w.thisWeekend!.days.map(d => d.day), ['Saturday', 'Sunday']);
 
   const sun = run(new Date(2026, 10, 29, 10, 0, 0), [makeTx('a', '2026-11-28', 60_000, 'Tuku', 'Dining')]);
   // Sunday: only today is left; Saturday shows as past with what was spent, and isn't added on top.
   assert.equal(sun.spendWindows.restOfWeekend!.days, 1);
   assert.equal(sun.spendWindows.restOfWeekend!.remaining, sun.todayBudget.remainingSafeSpendToday);
-  assert.deepEqual(sun.spendWindows.thisWeekend![0], { day: 'Saturday', past: true, everydaySpent: 60_000 });
+  const satRow = sun.spendWindows.thisWeekend!.days[0];
+  assert.equal(satRow.day, 'Saturday');
+  assert.equal(satRow.past, true);
+  assert.equal(satRow.everydaySpent, 60_000);
+  // Saturday's cap is worked out too, so the weekend can be shown whole.
+  assert.ok((satRow.cap ?? 0) > 0);
 
   const wed = run(new Date(2026, 10, 25, 15, 0, 0), []);
   assert.equal(wed.spendWindows.restOfWeekend, undefined);
@@ -417,6 +424,65 @@ test("this cycle's plan applies to your own categories too", () => {
   assert.equal(categoryByName('Gifts')?.limitPct, 2.58);
   assert.equal(categoryByName('Dining')?.limitPct, 7.9);
   applyCategorySettings([]);
+});
+
+test('installments count once, in Installments: never as Shopping spending', () => {
+  const now = new Date(2026, 10, 29, 10, 0, 0);
+  const cycle = getCycle(now);
+  const prevCycle = getCycle(addDays(cycle.start, -1));
+  const pay: Transaction = { ...makeTx('t~2', '2026-11-27', 306_705, 'Tokopedia (2/6)', 'Shopping'), account: 'CC BCA', type: 'expense', plan: { of: 't', month: 2, months: 6, part: 'price', for: 'Shopping' } };
+  const due = { date: new Date(2026, 11, 21), title: 'Saturdays (2/3)', category: 'Installments', amount: 568_500, source: 'Installment' };
+  const b = computeBudget({ cycle, prevCycle, transactions: [pay], prevTransactions: [], bills: [due], recat: {}, links: {}, shares: {}, warnAt: 80, income: baseSettings.income });
+  const shop = b.cats.find(c => c.name === 'Shopping')!;
+  const inst = b.cats.find(c => c.name === 'Installments')!;
+  assert.equal(shop.spent, 0);
+  assert.equal(shop.due, 0);
+  assert.equal(inst.spent, 306_705);
+  assert.equal(inst.limit, 306_705 + 568_500);
+  assert.equal(inst.type, 'fixed');
+});
+
+test("Sunday: Saturday's cap is worked out, and its leftover only nudges today's cap", () => {
+  const sunday = new Date(2026, 10, 29, 11, 0, 0);
+  const cycle = getCycle(sunday);
+  const prevCycle = getCycle(addDays(cycle.start, -1));
+  const txs = [makeTx('s1', '2026-11-28', 94_168, 'Sate', 'Take out'), makeTx('d1', '2026-11-29', 186_888, 'Aeon', 'Groceries')];
+  const b = computeBudget({ cycle, prevCycle, transactions: txs, prevTransactions: makePrevWeekendWeightedTxs(), bills: [], recat: {}, links: {}, shares: {}, warnAt: 80, income: baseSettings.income });
+  const w = spendWindows(b, cycle);
+  const sat = w.weekend!.days.find(d => d.day === 'Saturday')!;
+  const sun = w.weekend!.days.find(d => d.day === 'Sunday')!;
+  assert.equal(sat.past, true);
+  assert.ok(sat.cap! > sat.everydaySpent);
+  assert.equal(w.weekend!.totalSpent, 94_168 + 186_888);
+  assert.ok(Math.abs(w.weekend!.totalCap - (sat.cap! + sun.cap!)) < 1);
+  // Saturday came in under, so today's cap is a little higher, by much less than the whole leftover.
+  assert.ok(w.weekend!.todayCapChangeFromSaturday! > 0);
+  assert.ok(w.weekend!.todayCapChangeFromSaturday! < w.weekend!.saturdayLeftover! / 5);
+  const ctx = chatContext({ cycle, budget: b, settings: baseSettings, notes: {}, withNotes: false, now: sunday });
+  assert.equal(ctx.spendWindows.thisWeekend?.weekendSpentTotal, 94_168 + 186_888);
+});
+
+test('Bills list: subscriptions in a fixed category say paid, set aside or late', () => {
+  const now = new Date(2026, 10, 29, 10, 0, 0);
+  const cycle = getCycle(now);
+  const subs: Record<string, Subscription> = {
+    claude: { name: 'Claude', merchant: 'claude', amount: 349_000, every: 'month', next: '2026-12-06', account: 'CC BCA', status: 'active' },
+    icloud: { name: 'iCloud', merchant: 'apple', amount: 199_000, every: 'month', next: '2026-11-26', account: 'CC BCA', status: 'active' },
+    tel: { name: 'Telkomsel', merchant: 'telkomsel', amount: 133_200, every: 'month', next: '2026-11-17', account: 'CC BCA', status: 'active' },
+    grab: { name: 'Grab ride pass', merchant: 'grab pass', amount: 24_000, every: 'month', next: '2026-12-10', account: 'CC BCA', status: 'active' },
+  };
+  const paid = { ...makeTx('a', '2026-11-26', 199_000, 'Apple', 'Subscriptions'), type: 'expense' as const };
+  const charges = chargesBySub(subs, [paid]);
+  const states = Object.fromEntries(Object.entries(subs).map(([id, x]) => [id, subState(x, charges.get(id) ?? [], now)]));
+  const cat: Record<string, string> = { claude: 'Subscriptions', icloud: 'Subscriptions', tel: 'Utilities', grab: 'Transport' };
+  const rows = subscriptionBillRows(subs, states, charges, cycle, id => cat[id]);
+  const by = Object.fromEntries(rows.map(r => [r.id, r]));
+  assert.equal(by.claude.state, 'held');
+  assert.equal(by.icloud.state, 'paid');
+  assert.equal(by.icloud.chargeIds[0], 'a');
+  assert.equal(by.tel.state, 'late');
+  // An everyday-category subscription is set aside in that category, not listed as a bill.
+  assert.equal(by.grab, undefined);
 });
 
 console.log(`\nall passed (${passed})`);

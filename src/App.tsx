@@ -19,6 +19,7 @@ import { InstallmentsAhead } from './screens/InstallmentsAhead';
 import { PlansProvider, ScheduleModal } from './components/Plans';
 import { detectInstallments, matchTracked, planBills, planViews, trackFound, withTrackedPlans } from './lib/installments';
 import { cycleKey, matchCosts, nextCycleOf, plannedCostBills } from './lib/cyclePlans';
+import { subscriptionBillRows } from './lib/billsList';
 import { fixedBillCategoryLimits, fixedBillDueItems, matchFixedBills } from './lib/fixedBills';
 import { Summary } from './screens/Summary';
 import { Categories } from './screens/Categories';
@@ -173,6 +174,15 @@ export default function App() {
   const fixedBillStatuses = useMemo(
     () => matchFixedBills(settings.fixedBills ?? [], cycleTxViews, cycle, settings.fixedBillCycles?.[toISO(cycle.start)]),
     [settings.fixedBills, settings.fixedBillCycles, cycleTxViews, cycle],
+  );
+  /** Subscriptions billed in a fixed category, as rows of the Bills list (paid, set aside, or late). */
+  const subBills = useMemo(
+    () =>
+      subscriptionBillRows(subscriptions, subStates, subCharges, cycle, id => {
+        const last = subCharges.get(id)?.[0];
+        return last ? catOf(last) : 'Subscriptions';
+      }),
+    [subscriptions, subStates, subCharges, cycle, catOf],
   );
   const bills = useMemo(() => {
     const cycleId = toISO(cycle.start);
@@ -721,6 +731,7 @@ export default function App() {
                 allTxs={allTxs}
                 allRaw={all}
                 fixedBillStatuses={fixedBillStatuses}
+                subBills={subBills}
                 catOf={catOf}
                 open={openCat}
                 setOpen={setOpenCat}
@@ -747,7 +758,7 @@ export default function App() {
                 nextKnown={nextKnown}
               >
                 <InstallmentsAhead cycle={cycle} monthlyAssetAdded={wealth.monthlyAssetAdded} />
-                <Subscriptions budget={budget} states={subStates} txs={all} catOf={catOf} />
+                <Subscriptions budget={budget} states={subStates} txs={all} catOf={catOf} fixedBillStatuses={fixedBillStatuses} />
               </SavingsPlan>
             )}
             {tab === 'invest' && <Invest cycle={cycle} wealth={wealth} budget={budget} impulse={impulse} />}

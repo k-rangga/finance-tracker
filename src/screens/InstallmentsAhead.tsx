@@ -80,7 +80,7 @@ export function InstallmentsAhead({ cycle, monthlyAssetAdded = 0 }: { cycle: Cyc
           ))}
       </div>
       <span style={{ fontSize: 13, color: C.textMuted }}>
-        Already promised: each cycle&apos;s amount is planned for you under Fixed bills → Installments.
+        Already promised: each cycle&apos;s amount is planned for you under Bills → Installments, and counted once there.
         {thisCycleDebt > 0 && (
           <>
             {' '}

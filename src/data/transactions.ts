@@ -62,9 +62,9 @@ export function billDue(statement: Date, dueDay: number): Date {
 
 /**
  * The monthly payments of each installment plan, as transactions on their statement dates (on the same card), so
- * each counts in the cycle it's billed. Each payment keeps the purchase's category (after your fixes, from `cat`),
- * so a phone bought in installments is still Shopping; a payment above its share of the price is split into the
- * price, in that category, and interest, in Interest & fees. The category's plan grows by what's due (budget.ts).
+ * each counts in the cycle it's billed. A payment above its share of the price is split into the price and
+ * interest. Payments count in Installments, a fixed bill (see effectiveCategory in budget.ts); `plan.for` keeps the
+ * purchase's category (after your fixes, from `cat`), so a phone bought in installments is still "for Shopping".
  */
 export function installmentPayments(purchases: Transaction[], plans: Record<string, InstallmentPlan>, cat: (t: Transaction) => string): Transaction[] {
   return purchases.flatMap(t => {

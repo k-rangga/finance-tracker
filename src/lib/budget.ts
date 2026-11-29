@@ -1,4 +1,4 @@
-import { CATEGORIES, CC_PAYMENT_CATEGORY, categoryByName, INCOME_CATEGORY, INSTALLMENT_CATEGORY, INVESTMENT_CATEGORY, SAVINGS_CATEGORY, SAVINGS_TARGET_PCT, TRANSFER_CATEGORY, type Category } from '../data/categories';
+import { CATEGORIES, CC_PAYMENT_CATEGORY, categoryByName, INCOME_CATEGORY, INSTALLMENT_CATEGORY, INSTALLMENTS_CATEGORY, INVESTMENT_CATEGORY, SAVINGS_CATEGORY, SAVINGS_TARGET_PCT, TRANSFER_CATEGORY, type Category } from '../data/categories';
 import { isCard, type Bill, type CardCycle, type Transaction } from '../data/transactions';
 import { weekOf, type Cycle } from './cycle';
 import { sum } from './format';
@@ -220,6 +220,9 @@ export function isOwnAccountName(title: string, ownNames: string[]): boolean {
 
 function effectiveCategory(t: Transaction, recat: Record<string, string>, ownNames: string[]): string {
   if (t.category === CC_PAYMENT_CATEGORY) return t.category;
+  // An installment payment is a fixed bill: it lives in Installments (its plan keeps what it bought in `plan.for`),
+  // so it never shows up a second time as everyday spending in Shopping or Maintenance.
+  if (t.plan) return INSTALLMENTS_CATEGORY;
   if (t.id in recat) return recat[t.id];
   if (
     ownNames.length > 0 &&
@@ -433,7 +436,16 @@ export type TodayRoom = {
   /** cap − everydaySpent, never below 0. */
   remaining: number;
   billsPaidToday: { name: string; amount: number }[];
+  /** Everyday money left when today began (what the caps are worked out from). */
+  leftAtStart: number;
 };
+
+/** A day's cap from what was left that morning: the weekend or weekday share, or one flat amount. */
+function capFor(leftAtStart: number, days: number, dow: number, weekendRatio: number) {
+  const split = weekendSafeSplit(leftAtStart, days, dow, weekendRatio);
+  const flat = Math.max(0, leftAtStart / Math.max(1, days));
+  return split ? (dow === 0 || dow === 6 ? split.weekendSafe : split.weekdaySafe) : flat;
+}
 
 /**
  * Today's everyday room. Bills are planned money: paying one moves it from "bills still due" to "spent" with no
@@ -461,6 +473,7 @@ export function todayRoom(b: Budget, cycle: Cycle): TodayRoom {
     everydaySpent,
     remaining: Math.max(0, cap - everydaySpent),
     billsPaidToday,
+    leftAtStart,
   };
 }
 
@@ -468,8 +481,8 @@ export type SpendWindow = { days: number; budget: number; everydaySpent: number;
 
 /**
  * Everyday room over the windows people ask about, all worked out here so Maxie never adds numbers up herself.
- * Unspent money from earlier days already rolls into today's cap (caps are recomputed from what's left each
- * morning), so "rest of" windows run from today forward and never add a past day's leftover on top.
+ * Caps are recomputed from what's left each morning, so a past day's unspent money is spread over every day still
+ * to come (today gets only its share). "Rest of" windows run from today forward and never add it on top again.
  */
 export function spendWindows(b: Budget, cycle: Cycle) {
   const room = todayRoom(b, cycle);
@@ -488,25 +501,46 @@ export function spendWindows(b: Budget, cycle: Cycle) {
   const dow = cycle.today.getDay();
   const toSunday = dow === 0 ? 0 : 7 - dow;
   const everydayOn = (offset: number) => sum(b.txs.filter(t => t.offset === offset && isEverydaySpend(t)).map(t => t.net));
+  // On Sunday, Saturday's cap as it was that morning: today's starting money plus what Saturday spent, over one
+  // more day. (Close, not exact: a bill that turned up since would have changed it a little.)
+  const satOffset = cycle.dayIdx - 1;
+  const satCap = dow === 0 && satOffset >= 0 ? capFor(room.leftAtStart + everydayOn(satOffset), daysLeft + 1, 6, b.proj.weekendRatio) : null;
   // This weekend, day by day: Saturday and Sunday that fall in this cycle.
   const weekendDays =
     dow === 0 || dow === 6
       ? (dow === 6 ? [0, 1] : [-1, 0])
           .map(d => cycle.dayIdx + d)
           .filter(o => o >= 0 && o < cycle.cycleDays)
-          .map(o => ({
-            day: cycle.dateOf(o).getDay() === 6 ? 'Saturday' : 'Sunday',
-            past: o < cycle.dayIdx,
-            everydaySpent: everydayOn(o),
-            ...(o >= cycle.dayIdx ? { cap: o === cycle.dayIdx ? room.cap : capOn(o) } : {}),
-          }))
+          .map(o => {
+            const past = o < cycle.dayIdx;
+            const cap = past ? satCap : o === cycle.dayIdx ? room.cap : capOn(o);
+            return { day: cycle.dateOf(o).getDay() === 6 ? 'Saturday' : 'Sunday', past, everydaySpent: everydayOn(o), ...(cap != null ? { cap } : {}) };
+          })
       : [];
+  // Saturday's unspent room isn't added to Sunday: it's spread over every day left, so today gets a small share.
+  const satDay = weekendDays.find(d => d.past);
+  const satLeftover = satDay?.cap != null ? satDay.cap - satDay.everydaySpent : null;
+  const weekend = weekendDays.length
+    ? {
+        days: weekendDays,
+        totalCap: sum(weekendDays.map(d => d.cap ?? 0)),
+        totalSpent: sum(weekendDays.map(d => d.everydaySpent)),
+        ...(satLeftover != null
+          ? {
+              saturdayLeftover: satLeftover,
+              // How much Saturday's leftover (or overspend) moved today's cap, against spending exactly its cap.
+              todayCapChangeFromSaturday: room.cap - capFor(room.leftAtStart - satLeftover, daysLeft, dow, b.proj.weekendRatio),
+            }
+          : {}),
+      }
+    : null;
   return {
     today: forward(cycle.dayIdx),
     restOfWeekend: dow === 6 ? forward(cycle.dayIdx + 1) : dow === 0 ? forward(cycle.dayIdx) : null,
     restOfWeek: forward(cycle.dayIdx + toSunday),
     untilPayday: { days: daysLeft, remaining: Math.max(0, b.budget - b.spent - b.fixedDue) },
     weekendDays,
+    weekend,
   };
 }
 

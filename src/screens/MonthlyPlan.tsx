@@ -162,7 +162,7 @@ export function MonthlyPlan({ budget: b, onOpenInvest }: { budget: Budget; onOpe
   const [hoverSeg, setHoverSeg] = useState<string | null>(null);
   const segs: { key: string; label: string; group?: string; ink: string; pct: number }[] = [
     { key: 'Savings', label: 'Savings', group: 'Savings', ink: SAVE_INK, pct: SAVINGS_TARGET_PCT },
-    { key: 'Fixed bills', label: 'Fixed bills', group: 'Fixed bills', ink: FIXED_INK, pct: fixedPct },
+    { key: 'Fixed bills', label: 'Bills', group: 'Fixed bills', ink: FIXED_INK, pct: fixedPct },
     { key: 'Everyday', label: 'Everyday', group: 'Everyday spending', ink: VAR_INK, pct: varPct },
     ...(notPlanned > 0.05 ? [{ key: 'Not planned', label: 'Not planned', ink: C.divider, pct: notPlanned }] : []),
   ].filter(x => x.pct > 0);
@@ -255,7 +255,7 @@ export function MonthlyPlan({ budget: b, onOpenInvest }: { budget: Budget; onOpe
 
         <Row
           level={0}
-          name="Fixed bills"
+          name="Bills"
           pctText={pct(fixedPct)}
           plan={full(ofIncome(fixedPct))}
           last={full(sum(fixed.map(lastOf)))}

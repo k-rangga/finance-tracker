@@ -50,14 +50,15 @@ const kept = withTrackedPlans([phone, ...bank], tracked, matched);
 const views = planViews(generated, [phone], tracked, matched, today);
 const all = [...kept, ...generated];
 
-test('payments keep the purchase category; interest goes to Interest & fees', () => {
+test('payments remember what they bought; bills still due are all in Installments', () => {
   assert.ok(generated.every(t => t.category === 'Shopping'));
   const withInterest = installmentPayments([phone], { p1: { start: '2026-09-18', amounts: Array(12).fill(1_050_000) } }, t => t.category);
   assert.ok(withInterest.filter(t => t.plan!.part === 'price').every(t => t.category === 'Shopping'));
   assert.ok(withInterest.filter(t => t.plan!.part === 'interest').every(t => t.category === 'Interest & fees'));
   const v = planViews(withInterest, [phone], [], new Map(), today);
   const bills = planBills(v, next);
-  assert.deepEqual(bills.map(b => b.category).sort(), ['Interest & fees', 'Shopping']);
+  assert.deepEqual(bills.map(b => b.category), ['Installments', 'Installments']);
+  assert.ok(withInterest.every(t => t.plan!.for === 'Shopping'));
 });
 
 test('a confirmed bank plan marks its charges as payments 3 and 4 of 6', () => {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import s from '../styles/ui.module.css';
 import { FoundInstallments } from '../components/Plans';
-import { BillItem, BudgetCard, InstallmentsGroup, useInstallmentTotals } from './categoryCards';
+import { BillItem, BudgetCard, InstallmentsGroup, SubscriptionBillRow, useInstallmentTotals } from './categoryCards';
 import { Badge, Toast } from '../components/ui';
 import { Select } from '../components/Select';
 import { Celebrate } from '../components/Delight';
@@ -14,10 +14,12 @@ import { useSettings } from '../lib/settings';
 import { useIsPhone } from '../lib/media';
 import { C } from '../lib/tokens';
 import { useSetLimits } from '../lib/limits';
-import { isTransferBillCategory, type FixedBillStatus } from '../lib/fixedBills';
+import { fixedBillCategoryLimits, isTransferBillCategory, type FixedBillStatus } from '../lib/fixedBills';
+import type { SubBill } from '../lib/billsList';
 import { merchantKey, type Transaction } from '../data/transactions';
 import {
   BillRing,
+  SpendRing,
   ChallengeBox,
   challengeState,
   CupIcon,
@@ -48,6 +50,8 @@ type Props = {
   allRaw: Transaction[];
   /** Individual fixed bills with verification statuses for this cycle. */
   fixedBillStatuses: FixedBillStatus[];
+  /** Subscriptions billed in a fixed category, as rows of the Bills list. */
+  subBills: SubBill[];
   catOf: (t: Transaction) => string;
   open: string | null;
   setOpen: (n: string | null) => void;
@@ -80,7 +84,7 @@ const makeView = (mode: Mode, wi: number, warnAt: number, txs: TxView[]) => (c: 
   return { c, cur, last, lim, held, used, st, mine, scale: Math.max(lim, cur, 1) };
 };
 
-export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, catOf, open, setOpen, onShowTransactions, onEditCategory, onNewCategory, onAskMaxie }: Props) {
+export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, subBills, catOf, open, setOpen, onShowTransactions, onEditCategory, onNewCategory, onAskMaxie }: Props) {
   const { settings, update, full, short, ofIncome } = useSettings();
   const phone = useIsPhone();
   const fit = phone ? short : full;
@@ -119,25 +123,25 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
   const usedAll = variable.filter(r => r.cur > 0 || r.st.key !== 'ok');
   const unused = variable.filter(r => !usedAll.includes(r));
   const fixedAll = mode === 'cycle' ? budget.cats.filter(c => c.type === 'fixed').map(view) : [];
-  /** Categories already covered by individual FixedBill items don't also show as legacy category buckets. */
-  const managedFixedCats = new Set((settings.fixedBills ?? []).filter(b => !b.paused).map(b => b.category));
-  /** A legacy fixed category shows once it has an amount, a payment or a bill coming (unless covered by individual bills). */
-  const isSet = (r: Row) => !managedFixedCats.has(r.c.name) && (r.lim > 0 || r.cur > 0 || budget.bills.some(b => b.category === r.c.name));
-  // Installments are a group of plans (InstallmentsGroup), their payments counted in their own categories.
-  const fixed = fixedAll.filter(r => isSet(r) && !r.c.auto);
   /**
-   * Other bills in a category your individual fixed bills track (Claude and Canva in Subscriptions, where X is
-   * tracked): they're part of the plan and held back, so they show here too, as the rest of that category.
+   * The Bills list shows each tracked fixed bill and each subscription on its own row; a fixed category's own row
+   * is whatever's left of it beyond those (rent with no tracked bill, a % plan for utilities), so nothing shows twice.
    */
+  const trackedAmt = fixedBillCategoryLimits(fixedBillStatuses);
   const trackedTxIds = new Set(fixedBillStatuses.flatMap(x => (x.matchedTx ? [x.matchedTx.id] : [])));
-  const fixedExtra = fixedAll
-    .filter(r => managedFixedCats.has(r.c.name) && !r.c.auto)
+  const fixed = fixedAll
+    .filter(r => !r.c.auto)
     .flatMap(r => {
-      const mine = r.mine.filter(t => !trackedTxIds.has(t.id));
+      const subs = subBills.filter(x => x.category === r.c.name);
+      const subTxIds = new Set(subs.flatMap(x => x.chargeIds));
+      const mine = r.mine.filter(t => !trackedTxIds.has(t.id) && !subTxIds.has(t.id));
       const cur = sum(mine.map(t => t.net));
-      const dueRest = budget.bills.filter(b => b.category === r.c.name && b.source !== 'Fixed bill');
-      const lim = cur + sum(dueRest.map(b => b.amount));
-      return lim >= 1 ? [{ ...r, cur, lim, mine, dueRest }] : [];
+      const due = budget.bills.filter(b => b.category === r.c.name && b.source !== 'Fixed bill' && b.source !== 'Subscription');
+      const lim = Math.max(0, r.lim - (trackedAmt[r.c.name] ?? 0) - sum(subs.map(x => x.amount)));
+      // Only a category with nothing else in it can have its plan edited here (otherwise the plan follows its bills).
+      const pure = !trackedAmt[r.c.name] && !subs.length;
+      if (lim < 1 && cur < 1 && !due.length) return [];
+      return [{ ...r, lim, cur, mine, due, pure }];
     });
   /** A fixed bill's monthly amount, as its limit (% of income); 0 hides it again. */
   const setAmount = (name: string, amount: number, before: number) => {
@@ -393,14 +397,35 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
         <section className={s.catSection}>
           <SectionHead
             title={mode === 'cycle' ? 'Everyday spending' : `Everyday, week ${wi + 1}`}
-            right={
-              varLimit > 0 ? (
-                <span style={{ color: varSpent > varLimit ? C.redInk : C.textMuted }}>
-                  {varSpent > varLimit ? `${fit(varSpent - varLimit)} over` : `${fit(varLimit - varSpent)} left`}
-                </span>
-              ) : undefined
-            }
           />
+          {varLimit > 0 && (
+            <div className={s.fbRingSummary}>
+              <SpendRing spent={varSpent} plan={varLimit} />
+              <div className={s.fbRingBody}>
+                <div className={s.evStats}>
+                  <div className={s.evStat}>
+                    <span className={s.evStatLabel}>Already spent</span>
+                    <span className={s.evStatValue}>{fit(varSpent)}</span>
+                  </div>
+                  <div className={s.evStat} data-align="end">
+                    <span className={s.evStatLabel}>{varSpent > varLimit ? 'Over plan' : 'Left to spend'}</span>
+                    <span className={s.evStatValue} data-tone={varSpent > varLimit ? 'over' : 'good'}>
+                      {fit(Math.abs(varLimit - varSpent))}
+                    </span>
+                  </div>
+                </div>
+                <div className={s.fbProgressBar} aria-hidden="true">
+                  <div
+                    className={s.fbProgressFill}
+                    style={{
+                      width: `${Math.min(100, (varSpent / varLimit) * 100)}%`,
+                      background: varSpent > varLimit ? 'var(--danger)' : varSpent >= varLimit * 0.85 ? 'var(--amber)' : 'var(--clay)',
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
           {variable.length > 0 && (
             <div className={s.catToolbar} data-own-gestures>
               <div className={s.catFilterPills} role="tablist" aria-label="Filter categories">
@@ -517,18 +542,17 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
           const activeSpending = spendingIndiv.filter(x => x.status !== 'inactive' && x.status !== 'skipped');
           const paidSpending = activeSpending.filter(x => x.status === 'paid');
           const overdueCount = activeSpending.filter(x => x.status === 'overdue').length;
-          const indivPaidAmt = sum(paidSpending.map(x => x.actual));
-          const indivTotalAmt = sum(activeSpending.map(x => (x.status === 'paid' ? Math.max(x.actual, x.expected) : x.expected)));
-          const extraPaid = (r: (typeof fixedExtra)[number]) => r.dueRest.length === 0;
-          const paidCount = paidSpending.length + fixed.filter(isPaid).length + fixedExtra.filter(extraPaid).length;
-          const totalItems = activeSpending.length + fixed.length + fixedExtra.length;
-          const allBillsPaid =
-            totalItems > 0 && paidSpending.length === activeSpending.length && fixed.every(isPaid) && fixedExtra.every(extraPaid) && inst.paid >= inst.planned;
-          const hasAny = fixedBillStatuses.length > 0 || fixed.length > 0 || fixedExtra.length > 0 || inst.planned > 0;
-          // The same total as the fixed part of the plan. Installments are listed below but counted in their own
-          // categories (Shopping, Maintenance…), so they're not added here a second time.
-          const totalPaidAmt = indivPaidAmt + sum(fixed.filter(isPaid).map(r => r.cur || r.lim)) + sum(fixedExtra.map(r => r.cur));
-          const totalPlannedAmt = indivTotalAmt + sum(fixed.map(r => Math.max(r.lim, r.cur))) + sum(fixedExtra.map(r => r.lim));
+          const instCount = inst.planned > 0 ? 1 : 0;
+          const instPaid = instCount > 0 && inst.paid >= inst.planned;
+          const subsPaid = subBills.filter(x => x.state === 'paid');
+          const paidCount = paidSpending.length + fixed.filter(isPaid).length + subsPaid.length + (instPaid ? 1 : 0);
+          const totalItems = activeSpending.length + fixed.length + subBills.length + instCount;
+          const allBillsPaid = totalItems > 0 && paidCount === totalItems;
+          const hasAny = fixedBillStatuses.length > 0 || fixed.length > 0 || subBills.length > 0 || inst.planned > 0;
+          // Exactly the bills part of your plan: every fixed category (installments included), paid and still due.
+          const fixedCats = budget.cats.filter(c => c.type === 'fixed' && c.limit >= 1);
+          const totalPaidAmt = sum(fixedCats.map(c => c.spent));
+          const totalPlannedAmt = sum(fixedCats.map(c => c.limit));
           const progressPct = totalPlannedAmt > 0 ? Math.min(100, (totalPaidAmt / totalPlannedAmt) * 100) : 0;
 
           const legacyFiltered =
@@ -537,13 +561,35 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
               : billOrder(fixed, budget, isPaid).filter(r =>
                   billFilter === 'unpaid' ? !isPaid(r) : billFilter === 'paid' ? isPaid(r) : true,
                 );
-          const showBillFilters = fixedBillStatuses.length + fixed.length >= 2;
+          const showBillFilters = fixedBillStatuses.length + fixed.length + subBills.length >= 2;
+          const showInst = instCount > 0 && (billFilter === 'all' || (billFilter === 'unpaid' && !instPaid) || (billFilter === 'paid' && instPaid));
+          // The list in three groups (bills, subscriptions, installments), each with what it costs this cycle.
+          const groupHead = (label: string, amount: number) => (
+            <div className={`${s.fbGroupLabel} ${s.fbGroupHead}`}>
+              <span>{label}</span>
+              <span>{fit(amount)}</span>
+            </div>
+          );
+          const trackedShown =
+            billFilter === 'all'
+              ? spendingIndiv
+              : activeSpending.filter(x => (billFilter === 'unpaid' ? x.status !== 'paid' : billFilter === 'paid' ? x.status === 'paid' : false));
+          const billsRowsShown = trackedShown.length + legacyFiltered.length > 0;
+          const billsTotal =
+            sum(activeSpending.map(x => (x.status === 'paid' ? Math.max(x.actual, x.expected) : x.expected))) + sum(fixed.map(r => Math.max(r.lim, r.cur)));
+          const subsTotal = sum(subBills.filter(x => x.state !== 'late').map(x => x.amount));
+          const groupTotals = [
+            { label: 'Bills', amount: billsTotal },
+            { label: 'Subscriptions', amount: subsTotal },
+            { label: 'Installments', amount: inst.planned },
+          ].filter(g => g.amount >= 1);
+          const subsShown = billFilter === 'transfers' ? [] : subBills.filter(x => (billFilter === 'unpaid' ? x.state !== 'paid' : billFilter === 'paid' ? x.state === 'paid' : true));
           const nudgeStep = settings.currency === 'USD' ? 25 : 100_000;
 
           return (
             <section className={s.catSection}>
               <SectionHead
-                title="Fixed bills"
+                title="Bills"
                 right={
                   <button
                     type="button"
@@ -565,7 +611,7 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
                     <div className={s.fbRingTop}>
                       <div className={s.fbRingTitleRow}>
                         <span className={s.fbRingTitle} data-done={allBillsPaid || undefined}>
-                          {allBillsPaid ? 'All bills paid' : `${paidCount} of ${totalItems} ${totalItems === 1 ? 'bill' : 'bills'} paid`}
+                          {allBillsPaid ? 'All bills paid, nice one!' : `${paidCount} of ${totalItems} paid`}
                         </span>
                         {!allBillsPaid && overdueCount > 0 && (
                           <span className={s.fbOverduePill}>{overdueCount} overdue</span>
@@ -588,12 +634,23 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
                   </div>
                 </div>
               )}
+              {totalPlannedAmt > 0 && (
+                <p className={s.fbRecon}>
+                  {groupTotals.map((g, i) => (
+                    <span key={g.label}>
+                      {i > 0 ? ' + ' : ''}
+                      {g.label} {short(g.amount)}
+                    </span>
+                  ))}{' '}
+                  = <strong>{fit(totalPlannedAmt)}</strong>, your plan&apos;s bills. Set aside means it&apos;s already off what you have left.
+                </p>
+              )}
               {showBillFilters && (
                 <div className={s.catFilterPills} role="tablist" aria-label="Filter fixed bills">
                   {(
                     [
-                      { key: 'all', label: 'All', count: fixedBillStatuses.length + fixed.length },
-                      { key: 'unpaid', label: 'Unpaid', count: activeSpending.filter(x => x.status !== 'paid').length + fixed.filter(r => !isPaid(r)).length },
+                      { key: 'all', label: 'All', count: fixedBillStatuses.length + fixed.length + subBills.length + instCount },
+                      { key: 'unpaid', label: 'Unpaid', count: activeSpending.filter(x => x.status !== 'paid').length + fixed.filter(r => !isPaid(r)).length + subBills.length - subsPaid.length + (instCount && !instPaid ? 1 : 0) },
                       { key: 'paid', label: 'Paid', count: paidCount },
                       ...(transferIndiv.length > 0 ? [{ key: 'transfers' as const, label: 'Transfers', count: transferIndiv.length }] : []),
                     ] as { key: FixedBillFilter; label: string; count: number }[]
@@ -641,64 +698,60 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
                   onClearExternalTx={() => setTrackTx(null)}
                   onShowTransactions={onShowTransactions}
                   onToast={setToast}
-                />
-                {legacyFiltered.map(r => (
-                  <BillItem
-                    key={r.c.name}
-                    r={r}
-                    cycle={cycle}
-                    due={budget.bills.filter(x => x.category === r.c.name).sort((x, y) => x.date.getTime() - y.date.getTime())}
-                    open={open === r.c.name}
-                    onToggle={() => toggle(r.c.name)}
-                    marked={marked.has(r.c.name)}
-                    onMark={() => toggleMarked(r.c.name)}
-                    onAmount={amount => setAmount(r.c.name, amount, r.lim)}
-                    onTrackTx={tx => setTrackTx(tx)}
-                    renderEditor={close => (
-                      <AmountEditor
-                        key={r.lim}
-                        autoFocus={false}
-                        label={`Monthly plan (${settings.currency})`}
-                        initial={r.lim}
-                        removeLabel="Clear plan"
-                        helper="Clearing hides this category from Fixed bills until a charge lands."
-                        presets={[
-                          ...(r.cur > 0 ? [{ label: `Match paid (${short(r.cur)})`, value: Math.round(r.cur) }] : []),
-                          ...(r.last > 0 && Math.abs(r.last - r.cur) >= 1 ? [{ label: `Last cycle (${short(r.last)})`, value: Math.round(r.last) }] : []),
-                          ...(r.lim > nudgeStep ? [{ label: `−${short(nudgeStep)}`, value: Math.max(0, r.lim - nudgeStep) }] : []),
-                          ...(r.lim > 0 ? [{ label: `+${short(nudgeStep)}`, value: r.lim + nudgeStep }] : []),
-                        ]}
-                        onSave={amount => {
-                          setAmount(r.c.name, amount, r.lim);
-                          close();
-                        }}
-                        onCancel={close}
-                        onRemove={() => {
-                          setAmount(r.c.name, 0, r.lim);
-                          close();
-                        }}
-                      />
-                    )}
-                    onShowTransactions={onShowTransactions}
-                  />
-                ))}
-                {billFilter !== 'transfers' &&
-                  fixedExtra
-                    .filter(r => (billFilter === 'unpaid' ? !extraPaid(r) : billFilter === 'paid' ? extraPaid(r) : true))
-                    .map(r => (
+                  spendingLabel={billsRowsShown ? groupHead('Bills', billsTotal) : null}
+                  afterSpending={
+                    <>
+                    {legacyFiltered.map(r => (
                       <BillItem
-                        key={'rest-' + r.c.name}
+                        key={r.c.name}
                         r={r}
                         cycle={cycle}
-                        due={r.dueRest.sort((x, y) => x.date.getTime() - y.date.getTime())}
-                        open={open === 'rest-' + r.c.name}
-                        onToggle={() => toggle('rest-' + r.c.name)}
-                        marked={false}
-                        onAmount={() => {}}
+                        due={[...r.due].sort((x, y) => x.date.getTime() - y.date.getTime())}
+                        open={open === r.c.name}
+                        onToggle={() => toggle(r.c.name)}
+                        marked={marked.has(r.c.name)}
+                        onMark={() => toggleMarked(r.c.name)}
+                        onAmount={amount => setAmount(r.c.name, amount, r.lim)}
+                        onTrackTx={tx => setTrackTx(tx)}
+                        renderEditor={!r.pure ? undefined : close => (
+                          <AmountEditor
+                            key={r.lim}
+                            autoFocus={false}
+                            label={`Monthly plan (${settings.currency})`}
+                            initial={r.lim}
+                            removeLabel="Clear plan"
+                            helper="Clearing hides this category from Bills until a charge lands."
+                            presets={[
+                              ...(r.cur > 0 ? [{ label: `Match paid (${short(r.cur)})`, value: Math.round(r.cur) }] : []),
+                              ...(r.last > 0 && Math.abs(r.last - r.cur) >= 1 ? [{ label: `Last cycle (${short(r.last)})`, value: Math.round(r.last) }] : []),
+                              ...(r.lim > nudgeStep ? [{ label: `−${short(nudgeStep)}`, value: Math.max(0, r.lim - nudgeStep) }] : []),
+                              ...(r.lim > 0 ? [{ label: `+${short(nudgeStep)}`, value: r.lim + nudgeStep }] : []),
+                            ]}
+                            onSave={amount => {
+                              setAmount(r.c.name, amount, r.lim);
+                              close();
+                            }}
+                            onCancel={close}
+                            onRemove={() => {
+                              setAmount(r.c.name, 0, r.lim);
+                              close();
+                            }}
+                          />
+                        )}
                         onShowTransactions={onShowTransactions}
                       />
                     ))}
-                {billFilter !== 'transfers' && <InstallmentsGroup cycle={cycle} open={instOpen} onToggle={() => setInstOpen(!instOpen)} />}
+                    {subsShown.length > 0 && groupHead('Subscriptions', subsTotal)}
+                    {subsShown.map(x => (
+                      <SubscriptionBillRow key={x.id} x={x} />
+                    ))}
+                    {showInst && groupHead('Installments', inst.planned)}
+                    {showInst && (
+                      <InstallmentsGroup cycle={cycle} open={instOpen} onToggle={() => setInstOpen(!instOpen)} />
+                    )}
+                    </>
+                  }
+                />
               </div>
             </section>
           );
@@ -710,7 +763,7 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
           return (
             <button type="button" className={s.fbWeekStrip} onClick={() => setMode('cycle')}>
               <span>
-                Fixed bills are monthly{totalWeek > 0 ? ` · ${paidWeek} of ${totalWeek} paid this cycle` : ''}
+                Bills are monthly{totalWeek > 0 ? `: ${paidWeek} of ${totalWeek} paid this cycle` : ''}
               </span>
               <span style={{ color: C.clayInk, fontWeight: 600 }}>Switch to Cycle →</span>
             </button>
@@ -771,7 +824,7 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
 }
 
 /** Fixed bills sorted for a checklist: due soonest first, then not seen yet, then paid. */
-function billOrder(rows: Row[], b: Budget, isPaid: (r: Row) => boolean) {
+function billOrder<R extends Row>(rows: R[], b: Budget, isPaid: (r: Row) => boolean): R[] {
   const due = (r: Row) => b.bills.filter(x => x.category === r.c.name).sort((x, y) => x.date.getTime() - y.date.getTime())[0];
   const key = (r: Row) => (isPaid(r) ? 2 : due(r) ? 0 : 1);
   return [...rows].sort((x, y) => key(x) - key(y) || (due(x)?.date.getTime() ?? 0) - (due(y)?.date.getTime() ?? 0) || x.c.name.localeCompare(y.c.name));
