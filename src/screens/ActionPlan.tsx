@@ -31,7 +31,8 @@ export function ActionPlan({ cycle, budget: b, onShowTransactions }: { cycle: Cy
   const setLimits = useSetLimits();
   const status = cycleStatus(cycle, b, full, short);
   const vari = b.cats.filter(c => c.type === 'variable');
-  const room = (c: CatView) => c.limit - c.spent;
+  // Room after the bills still due here (an installment on the 21st isn't spare).
+  const room = (c: CatView) => c.remaining;
   const see = (c: CatView) => ({ label: `See ${c.name}`, run: () => onShowTransactions(c.name) });
 
   const steps: Step[] = [];

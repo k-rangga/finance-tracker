@@ -156,7 +156,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     // "next cycle") overrides the regular amounts while it runs.
     const curPlan = merged.cyclePlans?.[currentCycleKey()];
     const thisCycle = curPlan?.limits ?? {};
-    applyCategorySettings(merged.customCategories, { ...merged, limitOverrides: { ...merged.limitOverrides, ...thisCycle } });
+    applyCategorySettings(merged.customCategories, { ...merged, cycleLimits: thisCycle });
     const activeSavingsPct =
       curPlan?.savings != null && merged.income > 0 ? Math.round((curPlan.savings / merged.income) * 1e6) / 1e4 : merged.savingsPct;
     setSavingsTarget(activeSavingsPct);

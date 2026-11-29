@@ -161,17 +161,25 @@ export function toCategory(c: CustomCategory): Category {
  * Your changes to built-in categories, as saved in settings. `fixedStart: 'empty'` (accounts made after fixed
  * bills became opt-in): built-in fixed bills start at 0 until you set them, instead of a guessed share of income.
  */
-export type BuiltInOverrides = { limitOverrides?: Record<string, number>; colorOverrides?: Record<string, string>; fixedStart?: 'empty' };
+export type BuiltInOverrides = {
+  limitOverrides?: Record<string, number>;
+  colorOverrides?: Record<string, string>;
+  fixedStart?: 'empty';
+  /** This cycle's own plan (% of income), for every category, built in or yours. */
+  cycleLimits?: Record<string, number>;
+};
 
 /** Called whenever settings load or change (see SettingsProvider). */
-export function applyCategorySettings(custom: CustomCategory[] = [], { limitOverrides = {}, colorOverrides = {}, fixedStart }: BuiltInOverrides = {}) {
+export function applyCategorySettings(custom: CustomCategory[] = [], { limitOverrides = {}, colorOverrides = {}, fixedStart, cycleLimits = {} }: BuiltInOverrides = {}) {
   const builtIn = BUILT_IN.map(c => {
     const hue = hueOf(colorOverrides[c.name]);
     const start = fixedStart === 'empty' && c.type === 'fixed' && !c.auto ? 0 : c.limitPct;
-    return { ...c, ...(hue ?? {}), limitPct: limitOverrides[c.name] ?? start, defaultLimitPct: start };
+    return { ...c, ...(hue ?? {}), limitPct: cycleLimits[c.name] ?? limitOverrides[c.name] ?? start, defaultLimitPct: start };
   });
   // A category you made before it became built in (e.g. your own "Cafe") is now the built-in one.
-  CATEGORIES = [...builtIn, ...custom.filter(c => !isBuiltIn(c.name)).map(toCategory)];
+  // This cycle's plan applies to your own categories too (it used to reach only the built-in ones).
+  const mine = custom.filter(c => !isBuiltIn(c.name)).map(c => toCategory(cycleLimits[c.name] != null ? { ...c, limitPct: cycleLimits[c.name] } : c));
+  CATEGORIES = [...builtIn, ...mine];
 }
 
 /** Names a new category can't take. */

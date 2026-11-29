@@ -471,7 +471,9 @@ export function chatContext({
       limit: r(c.limit),
       spent: r(c.spent),
       lastCycleBySameDay: r(c.lastSameDays),
-      ...(c.type === 'variable' ? { left: r(Math.max(0, c.limit - c.spent)), perDayLeft: r(Math.max(0, c.limit - c.spent) / Math.max(1, cycle.daysLeft + 1)) } : {}),
+      ...(c.due >= 1 ? { billsStillDue: r(c.due) } : {}),
+      // What's left to spend after its bills still due (installments, subscriptions charged here).
+      ...(c.type === 'variable' ? { left: r(Math.max(0, c.remaining)), perDayLeft: r(Math.max(0, c.remaining) / Math.max(1, cycle.daysLeft + 1)) } : {}),
       ...(settings.subcategories[c.name]?.length ? { subs: settings.subcategories[c.name] } : {}),
     })),
     bills: b.bills.map(x => ({ title: tidyName(x.title), category: x.category, amount: r(x.amount), date: toISO(x.date) })),

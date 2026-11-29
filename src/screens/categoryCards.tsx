@@ -23,7 +23,7 @@ import { TRANSFER_CATEGORY } from '../data/categories';
 import { merchantKey } from '../data/transactions';
 
 /** One category's numbers for this view (see Categories' makeView). */
-export type CardRow = { c: CatView; cur: number; last: number; lim: number; mine: TxView[]; st?: { key: 'over' | 'near' | 'ok'; ink: string; bar: string } };
+export type CardRow = { c: CatView; cur: number; last: number; lim: number; /** Bills still due here, set aside from `lim`. */ held?: number; mine: TxView[]; st?: { key: 'over' | 'near' | 'ok'; ink: string; bar: string } };
 
 const DAY_LETTER = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const DAY_NAME = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -373,7 +373,7 @@ export function BudgetCard({
       <div className={s.mxMetaFoot}>
         <span className={s.mxMetaLeft}>
           {lim > 0
-            ? `${short(cur)} of ${short(lim)} · ${pctUsed}%`
+            ? `${short(cur)} of ${short(lim)} · ${pctUsed}%${r.held && r.held >= 1 ? ` · ${short(r.held)} bills due set aside` : ''}`
             : c.name === 'Buffer'
               ? mine.length > 0
                 ? `${mine.length} to sort`
@@ -585,7 +585,8 @@ export function BillItem({
   open: boolean;
   onToggle: () => void;
   marked: boolean;
-  onMark: () => void;
+  /** Tick it off by hand; without it there's no "Mark as paid" (its bills clear as their charges come in). */
+  onMark?: () => void;
   onAmount: (amount: number) => void;
   /** The "Monthly plan" amount editor (legacy inline prop). */
   editor?: ReactNode;
@@ -692,17 +693,19 @@ export function BillItem({
               <span style={{ fontSize: 12, color: C.textMuted }}>Paid this cycle</span>
               <span style={{ fontSize: 15, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: cur > 0 ? C.good : C.textMuted }}>{cur > 0 ? full(cur) : '—'}</span>
             </div>
-            <button
-              type="button"
-              className={s.btnOutlineSm}
-              style={{ marginLeft: 'auto' }}
-              onClick={() => setEditingPlan(v => !v)}
-            >
-              {editingPlan ? 'Done' : lim > 0 ? 'Edit plan' : 'Set monthly plan'}
-            </button>
+            {(renderEditor || editor) && (
+              <button
+                type="button"
+                className={s.btnOutlineSm}
+                style={{ marginLeft: 'auto' }}
+                onClick={() => setEditingPlan(v => !v)}
+              >
+                {editingPlan ? 'Done' : lim > 0 ? 'Edit plan' : 'Set monthly plan'}
+              </button>
+            )}
           </div>
           {editingPlan && (renderEditor ? renderEditor(() => setEditingPlan(false)) : editor)}
-          {cur === 0 && (
+          {cur === 0 && onMark && (
             <button
               type="button"
               className={s.btnOutlineSm}
@@ -795,7 +798,7 @@ export function InstallmentsGroup({ cycle, open, onToggle }: { cycle: Cycle; ope
           <span className={s.mxMeta}>
             <StatusTag status={nextDue ? 'due' : 'paid'} due={nextDue?.pay.date} />
             <span className={s.mxNoteText}>
-              {paid.length} of {rows.length} paid this cycle
+              {paid.length} of {rows.length} paid · counted in {[...new Set(rows.map(x => x.p.category))].join(', ')}
             </span>
           </span>
         </span>

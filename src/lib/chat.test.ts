@@ -22,6 +22,8 @@ import {
   type ChatMessage,
 } from './chat';
 import { categoryMath } from './categoryMath';
+import { chargesBySub, subscriptionBills, subState, type Subscription } from './subscriptions';
+import { applyCategorySettings, categoryByName } from '../data/categories';
 import { parseWhatIfPrompt } from './whatIf';
 
 let passed = 0;
@@ -354,6 +356,67 @@ test('spendWindows: rest of weekend and week are computed forward from today, wi
   const wed = run(new Date(2026, 10, 25, 15, 0, 0), []);
   assert.equal(wed.spendWindows.restOfWeekend, undefined);
   assert.equal(wed.spendWindows.restOfWeekThroughSunday.days, 5);
+});
+
+test('every "left" agrees: bills still due are set aside in their own category, and fixed plans cover all their bills', () => {
+  const now = new Date(2026, 10, 29, 10, 0, 0);
+  const cycle = getCycle(now);
+  const prevCycle = getCycle(addDays(cycle.start, -1));
+  const bills = [
+    // An installment due later this cycle, counted in Shopping.
+    { date: new Date(2026, 11, 21), title: 'Saturdays (2/3)', category: 'Shopping', amount: 568_500, source: 'Installment' },
+    // Subscriptions due in a fixed category whose plan is only the tracked X bill.
+    { date: new Date(2026, 11, 6), title: 'Claude', category: 'Subscriptions', amount: 349_000, source: 'Subscription' },
+    { date: new Date(2026, 11, 7), title: 'Canva', category: 'Subscriptions', amount: 95_000, source: 'Subscription' },
+  ];
+  const b = computeBudget({
+    cycle,
+    prevCycle,
+    transactions: [makeTx('x', '2026-11-29', 282_523, 'X', 'Subscriptions'), makeTx('s', '2026-11-26', 100_000, 'Uniqlo', 'Shopping')],
+    prevTransactions: [],
+    bills,
+    recat: {},
+    links: {},
+    shares: {},
+    warnAt: 80,
+    income: baseSettings.income,
+    fixedBillLimits: { Subscriptions: 282_523 },
+  });
+  const shop = b.cats.find(c => c.name === 'Shopping')!;
+  const subs = b.cats.find(c => c.name === 'Subscriptions')!;
+  // Shopping's plan includes the installment, and what's left of it doesn't.
+  assert.equal(shop.due, 568_500);
+  assert.equal(Math.round(shop.remaining), Math.round(shop.limit - 100_000 - 568_500));
+  // Subscriptions plans X plus what's still due, so the Plan total covers every bill held back.
+  assert.equal(subs.limit, 282_523 + 349_000 + 95_000);
+  assert.equal(subs.remaining, 0);
+  // The cycle's "left" is the sum of every category's left: Summary, Categories and Maxie say the same.
+  const cycleLeft = b.budget - b.spent - b.fixedDue;
+  const catsLeft = b.cats.reduce((a, c) => a + c.remaining, 0);
+  assert.ok(Math.abs(cycleLeft - catsLeft) < 1);
+});
+
+test('subscriptions: a month name in the bank line still matches, and a bill due today is held back', () => {
+  const now = new Date(2026, 10, 29, 10, 0, 0);
+  const cycle = getCycle(now);
+  const sub: Subscription = { name: 'Telkomsel', merchant: 'atpy telkmsl okt', amount: 133_200, every: 'month', next: '2026-11-17', account: 'CC BCA', status: 'active' };
+  const charge = { ...makeTx('t', '2026-11-12', 134_754, 'Atpy Telkmsl Nov 0812', 'Phone & internet'), account: 'CC BCA', type: 'expense' as const };
+  const found = chargesBySub({ tel: sub }, [charge]).get('tel') ?? [];
+  assert.equal(found.length, 1);
+  const st = subState(sub, found, now);
+  assert.equal(st.state, 'ok');
+  assert.equal(st.next?.getDate(), 12);
+  const today: Subscription = { ...sub, name: 'MyRepublic', merchant: 'autopay', amount: 372_950, next: '2026-11-29' };
+  const due = subscriptionBills({ my: today }, { my: subState(today, [], now) }, cycle, () => 'Phone & internet');
+  assert.equal(due.length, 1);
+  assert.equal(due[0].amount, 372_950);
+});
+
+test("this cycle's plan applies to your own categories too", () => {
+  applyCategorySettings([{ name: 'Gifts', type: 'variable', icon: 'gift', color: '#c9a227', limitPct: 2 }], { cycleLimits: { Gifts: 2.58, Dining: 7.9 } });
+  assert.equal(categoryByName('Gifts')?.limitPct, 2.58);
+  assert.equal(categoryByName('Dining')?.limitPct, 7.9);
+  applyCategorySettings([]);
 });
 
 console.log(`\nall passed (${passed})`);

@@ -749,7 +749,7 @@ export function simulateWhatIf(
       [...vars].sort((a, z) => z.limit - a.limit)[0];
     const trimPct = Math.max(5, Math.min(100, Math.round(spec.trimPct)));
     const catName = chosen?.name ?? 'Dining';
-    const remCatBudget = chosen ? Math.max(0, chosen.limit - chosen.spent) : 0;
+    const remCatBudget = chosen ? Math.max(0, chosen.remaining) : 0;
     const baseProjectedCat = chosen ? Math.max(chosen.spent, chosen.limit) : 0;
     const saved = Math.round((remCatBudget > 0 ? remCatBudget : baseProjectedCat * 0.3) * (trimPct / 100));
     const projectedTotal = Math.max(Math.round(budget.spent + billsStillDue), currentTotal - saved);

@@ -11,6 +11,8 @@ export type CategoryMathRow = {
   name: string;
   limit: number;
   spent: number;
+  /** Bills still due in this category (set aside from `left`). */
+  billsDue?: number;
   /** What's left in the category before anything hypothetical. */
   left: number;
   /** `left` spread over the days to payday (today included). */
@@ -116,8 +118,9 @@ export function categoryMath(question: string, budget: Budget, cycle: Cycle, cur
   const rows: CategoryMathRow[] = names.flatMap(name => {
     const c = budget.cats.find(x => x.name === name);
     if (!c) return [];
-    const left = Math.max(0, c.limit - c.spent);
-    const row: CategoryMathRow = { name, limit: Math.round(c.limit), spent: Math.round(c.spent), left: Math.round(left), perDay: Math.round(left / days) };
+    // Left after the bills still due here (an installment due later this cycle is already spoken for).
+    const left = Math.max(0, c.remaining);
+    const row: CategoryMathRow = { name, limit: Math.round(c.limit), spent: Math.round(c.spent), ...(c.due >= 1 ? { billsDue: Math.round(c.due) } : {}), left: Math.round(left), perDay: Math.round(left / days) };
     // A purchase belongs to the first category named; occasions share whatever is left after it.
     const isFirst = name === names[0];
     const pool = purchase != null && isFirst ? left - purchase : left;

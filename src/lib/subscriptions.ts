@@ -45,14 +45,19 @@ const PRICE_SLACK = 0.3;
  * the one with the nearest amount gets it. A charge far from every price there is a different subscription billed
  * through the same merchant (Claude and iCloud both via Apple), so it's left for suggestions.
  */
+/** Month names (English and Indonesian) that bank lines put in a charge ("ATPY TELKMSL NOV"): not part of the merchant. */
+const MONTH_WORD =
+  /(?<=^| )(?:jan|january|januari|feb|february|februari|mar|march|maret|apr|april|mei|may|jun|june|juni|jul|july|juli|agu|agt|ags|aug|august|agustus|sep|sept|september|okt|oct|october|oktober|nov|november|des|dec|december|desember)(?= |$)/g;
+const subKey = (title: string) => merchantKey(title).replace(MONTH_WORD, ' ').replace(/\s+/g, ' ').trim();
+
 export function chargesBySub(subs: Record<string, Subscription>, txs: Transaction[]): Map<string, Transaction[]> {
   const list = Object.entries(subs)
-    .map(([id, s]) => ({ id, key: merchantKey(s.merchant), amount: s.amount }))
+    .map(([id, s]) => ({ id, key: subKey(s.merchant), amount: s.amount }))
     .filter(x => x.key);
   const out = new Map<string, Transaction[]>();
   for (const t of txs) {
     if (!isCharge(t)) continue;
-    const name = ` ${merchantKey(t.title)} `;
+    const name = ` ${subKey(t.title)} `;
     const hits = list.filter(x => name.includes(` ${x.key} `) && Math.abs(t.amount - x.amount) <= Math.max(1, x.amount * PRICE_SLACK));
     if (!hits.length) continue;
     const best = hits.reduce((a, b) => (Math.abs(b.amount - t.amount) < Math.abs(a.amount - t.amount) ? b : a));
@@ -106,8 +111,12 @@ export function subscriptionBills(subs: Record<string, Subscription>, states: Re
     const st = states[id];
     // Missed its last date: until a charge comes or you change it, don't plan for more.
     if (!st?.next || st.state === 'late') continue;
-    for (let d = st.next; d <= cycle.end; d = addEvery(d, s.every))
-      if (d > cycle.today) out.push({ date: d, title: s.name, category: catOf(id), amount: s.amount, source: 'Subscription' });
+    for (let d = st.next; d <= cycle.end; d = addEvery(d, s.every)) {
+      if (d < cycle.start) continue;
+      // Due today, or a day or two ago and not charged yet (cards post late): still to pay, so it's held back today.
+      const date = d < cycle.today ? cycle.today : d;
+      out.push({ date, title: s.name, category: catOf(id), amount: s.amount, source: 'Subscription' });
+    }
   }
   return out;
 }

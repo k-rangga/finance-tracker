@@ -69,11 +69,15 @@ const makeView = (mode: Mode, wi: number, warnAt: number, txs: TxView[]) => (c: 
   const isCycle = mode === 'cycle';
   const cur = isCycle ? c.spent : c.cur[wi];
   const last = isCycle ? c.lastSameDays : wi > 0 ? c.cur[wi - 1] : c.prev[3];
-  const lim = isCycle ? c.limit : c.limit / 4;
+  // An everyday category's plan for spending is what's left once its bills still due are set aside (an
+  // installment due on the 21st, a subscription charged here), so "left" here matches the cycle's "left".
+  const heldAll = c.type === 'variable' ? c.due : 0;
+  const held = isCycle ? heldAll : heldAll / 4;
+  const lim = Math.max(0, (isCycle ? c.limit : c.limit / 4) - held);
   const used = lim ? (cur / lim) * 100 : 0;
   const st = isCycle ? c.status : categoryStatus(used, c, warnAt);
   const mine = txs.filter(t => t.cat === c.name && !t.isIncome && !t.isTransfer && (isCycle || t.week === wi));
-  return { c, cur, last, lim, used, st, mine, scale: Math.max(lim, cur, 1) };
+  return { c, cur, last, lim, held, used, st, mine, scale: Math.max(lim, cur, 1) };
 };
 
 export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, catOf, open, setOpen, onShowTransactions, onEditCategory, onNewCategory, onAskMaxie }: Props) {
@@ -121,6 +125,20 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
   const isSet = (r: Row) => !managedFixedCats.has(r.c.name) && (r.lim > 0 || r.cur > 0 || budget.bills.some(b => b.category === r.c.name));
   // Installments are a group of plans (InstallmentsGroup), their payments counted in their own categories.
   const fixed = fixedAll.filter(r => isSet(r) && !r.c.auto);
+  /**
+   * Other bills in a category your individual fixed bills track (Claude and Canva in Subscriptions, where X is
+   * tracked): they're part of the plan and held back, so they show here too, as the rest of that category.
+   */
+  const trackedTxIds = new Set(fixedBillStatuses.flatMap(x => (x.matchedTx ? [x.matchedTx.id] : [])));
+  const fixedExtra = fixedAll
+    .filter(r => managedFixedCats.has(r.c.name) && !r.c.auto)
+    .flatMap(r => {
+      const mine = r.mine.filter(t => !trackedTxIds.has(t.id));
+      const cur = sum(mine.map(t => t.net));
+      const dueRest = budget.bills.filter(b => b.category === r.c.name && b.source !== 'Fixed bill');
+      const lim = cur + sum(dueRest.map(b => b.amount));
+      return lim >= 1 ? [{ ...r, cur, lim, mine, dueRest }] : [];
+    });
   /** A fixed bill's monthly amount, as its limit (% of income); 0 hides it again. */
   const setAmount = (name: string, amount: number, before: number) => {
     setLimits({ [name]: settings.income > 0 ? (amount / settings.income) * 100 : 0 });
@@ -501,12 +519,16 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
           const overdueCount = activeSpending.filter(x => x.status === 'overdue').length;
           const indivPaidAmt = sum(paidSpending.map(x => x.actual));
           const indivTotalAmt = sum(activeSpending.map(x => (x.status === 'paid' ? Math.max(x.actual, x.expected) : x.expected)));
-          const paidCount = paidSpending.length + fixed.filter(isPaid).length;
-          const totalItems = activeSpending.length + fixed.length;
-          const allBillsPaid = totalItems > 0 && paidSpending.length === activeSpending.length && fixed.every(isPaid) && inst.paid >= inst.planned;
-          const hasAny = fixedBillStatuses.length > 0 || fixed.length > 0 || inst.planned > 0;
-          const totalPaidAmt = indivPaidAmt + sum(fixed.filter(isPaid).map(r => r.cur || r.lim)) + inst.paid;
-          const totalPlannedAmt = indivTotalAmt + sum(fixed.map(r => Math.max(r.lim, r.cur))) + inst.planned;
+          const extraPaid = (r: (typeof fixedExtra)[number]) => r.dueRest.length === 0;
+          const paidCount = paidSpending.length + fixed.filter(isPaid).length + fixedExtra.filter(extraPaid).length;
+          const totalItems = activeSpending.length + fixed.length + fixedExtra.length;
+          const allBillsPaid =
+            totalItems > 0 && paidSpending.length === activeSpending.length && fixed.every(isPaid) && fixedExtra.every(extraPaid) && inst.paid >= inst.planned;
+          const hasAny = fixedBillStatuses.length > 0 || fixed.length > 0 || fixedExtra.length > 0 || inst.planned > 0;
+          // The same total as the fixed part of the plan. Installments are listed below but counted in their own
+          // categories (Shopping, Maintenance…), so they're not added here a second time.
+          const totalPaidAmt = indivPaidAmt + sum(fixed.filter(isPaid).map(r => r.cur || r.lim)) + sum(fixedExtra.map(r => r.cur));
+          const totalPlannedAmt = indivTotalAmt + sum(fixed.map(r => Math.max(r.lim, r.cur))) + sum(fixedExtra.map(r => r.lim));
           const progressPct = totalPlannedAmt > 0 ? Math.min(100, (totalPaidAmt / totalPlannedAmt) * 100) : 0;
 
           const legacyFiltered =
@@ -660,6 +682,22 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
                     onShowTransactions={onShowTransactions}
                   />
                 ))}
+                {billFilter !== 'transfers' &&
+                  fixedExtra
+                    .filter(r => (billFilter === 'unpaid' ? !extraPaid(r) : billFilter === 'paid' ? extraPaid(r) : true))
+                    .map(r => (
+                      <BillItem
+                        key={'rest-' + r.c.name}
+                        r={r}
+                        cycle={cycle}
+                        due={r.dueRest.sort((x, y) => x.date.getTime() - y.date.getTime())}
+                        open={open === 'rest-' + r.c.name}
+                        onToggle={() => toggle('rest-' + r.c.name)}
+                        marked={false}
+                        onAmount={() => {}}
+                        onShowTransactions={onShowTransactions}
+                      />
+                    ))}
                 {billFilter !== 'transfers' && <InstallmentsGroup cycle={cycle} open={instOpen} onToggle={() => setInstOpen(!instOpen)} />}
               </div>
             </section>

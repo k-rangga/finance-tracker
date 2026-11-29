@@ -87,7 +87,10 @@ export type CatView = Category & {
   spent: number;
   /** Last cycle's spend over the same number of days. */
   lastSameDays: number;
+  /** Plan left after what's spent and the bills still due here (installments, subscriptions, planned costs). */
   remaining: number;
+  /** Bills still due this cycle in this category: already part of `limit` for installments and planned costs. */
+  due: number;
   used: number;
   status: Status;
   /** A fixed bill with no monthly plan: its limit is just what it cost this cycle (paid plus still due). */
@@ -328,12 +331,19 @@ export function computeBudget(args: {
     // Installments: otherwise paying it reads as overspending and the totals on Summary, Categories and the
     // projection stop agreeing with the Fixed bills list.
     const unplannedFixed = c.type === 'fixed' && planned_ <= 0;
-    const limit = c.auto || unplannedFixed ? spent + dueHere : planned_;
-    const used = limit ? (spent / limit) * 100 : 0;
+    // A fixed category always plans at least what its bills cost this cycle (paid plus still due), so a
+    // subscription or bill found in it is part of the plan and the Plan total covers every bill held back.
+    const limit = c.auto || unplannedFixed ? spent + dueHere : c.type === 'fixed' ? Math.max(planned_, spent + dueHere) : planned_;
+    // Bills still due are spoken for: what's left of an everyday category is after them (an installment due on
+    // the 21st isn't room for shopping today).
+    // Measured against the plan left for spending once they're set aside, like the category card shows it.
+    // (A fixed bill not paid yet is just waiting, not a warning, so fixed categories count what's paid.)
+    const free = c.type === 'variable' ? limit - dueHere : limit;
+    const used = free > 0 ? (spent / free) * 100 : spent > 0 || (free < 0 && dueHere > 0) ? 100 : 0;
     const lastSameDays = sum(prev.slice(0, cycle.weekIdx)) + prev[cycle.weekIdx] * weekFrac;
-    // An auto or fixed-bill-driven plan reads as its share of income too, so the plan's percentages add up.
-    const limitPct = c.auto || unplannedFixed || (fixedAmt > 0 && c.type === 'fixed') ? (income ? (limit / income) * 100 : 0) : c.limitPct;
-    return { ...c, limitPct, limit, cur, prev, spent, lastSameDays, remaining: limit - spent, used, status: categoryStatus(used, c, warnAt), ...(unplannedFixed && !c.auto ? { unplanned: true } : {}) };
+    // An auto or bill-driven fixed plan reads as its share of income too, so the plan's percentages add up.
+    const limitPct = c.auto || c.type === 'fixed' ? (income ? (limit / income) * 100 : 0) : c.limitPct;
+    return { ...c, limitPct, limit, cur, prev, spent, lastSameDays, remaining: limit - spent - dueHere, due: dueHere, used, status: categoryStatus(used, c, warnAt), ...(unplannedFixed && !c.auto ? { unplanned: true } : {}) };
   });
 
   const fixedSpent = sum(cats.filter(c => c.type === 'fixed').map(c => c.spent));
