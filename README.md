@@ -2,26 +2,25 @@
 
 Tracks spending per pay cycle (customizable payday, default 25th moved to Friday when it falls on a weekend), compares it to category budgets, shows a savings plan and keeps an investment journal. Transactions are imported from receipts in one Gmail label.
 
-It supports two backends using the same React UI:
-- **Vercel + Supabase** (`api/`, `server/`, `supabase/`): hosted web app with email + PIN sign-in, Google OAuth for Gmail/Drive, and scheduled sync via `api/cron.ts` (see [docs/vercel-setup.md](docs/vercel-setup.md)).
-- **Google Apps Script web app** (`apps-script/`): single-file `Index.html` backed by a Google Sheet in your Drive.
+It runs on **Vercel + Supabase** (`api/`, `server/`, `supabase/`): a hosted web app with email + PIN sign-in, Google OAuth for Gmail/Drive, and an hourly sync via `api/cron.ts` (see [docs/vercel-setup.md](docs/vercel-setup.md)).
+
+The server code lives in `apps-script/*.js`. It started as a Google Apps Script web app backed by a Google Sheet; that deployment is retired, and `server/engine.ts` now runs the same files on Vercel with Supabase in place of the Sheet. The Apps Script project and its Sheet remain in Drive as an archive (`.clasp.json`, `Export.js` copied the data to Supabase).
 
 ## Files
 
 | Path | What it is |
 |---|---|
-| `src/` | React + TypeScript UI (Vite, CSS modules). Talks to Apps Script or `/api/rpc` (`src/lib/gas.ts`). |
+| `src/` | React + TypeScript UI (Vite, CSS modules). Talks to `/api/rpc` (`src/lib/gas.ts`). |
 | `api/` & `server/` | Vercel API endpoints (`/api/rpc`, `/api/cron`, `/api/google/callback`) and Supabase/Google engine. |
-| `apps-script/Code.js` | `doGet`, and `api(action, payload)` — the Apps Script entry point |
-| `apps-script/Sheets.js` | Spreadsheet storage (tabs below), plain-text cells, script lock on writes |
-| `apps-script/Gmail.js` | Label list, chosen label, sync, scheduled trigger |
+| `apps-script/Code.js` | `api(action, payload)`: every server action |
+| `apps-script/Sheets.js` | Table definitions and storage calls (backed by Supabase on Vercel, see `server/store.ts`) |
+| `apps-script/Gmail.js` | Label list, chosen label, sync |
 | `apps-script/Parse.js` | Turns a receipt email into amount, currency, category, source and merchant |
-| `apps-script/Index.html` | **Generated** by `npm run build` — don't edit by hand |
-| `apps-script/appsscript.json` | Manifest: runs as the owner, access only the owner |
+| `apps-script/Gemini.js` | Ask Maxie and the other Gemini calls |
 
 ## Data
 
-In Apps Script mode, data lives in spreadsheet **"Personal Spending Tracker — data"** in your Drive (`SPREADSHEET_ID` script property). In Vercel mode, the equivalent tables live in Supabase (`supabase/schema.sql`).
+Data lives in Supabase (`supabase/schema.sql`), one table per tab of the original spreadsheet:
 
 | Tab | Columns |
 |---|---|
@@ -30,11 +29,11 @@ In Apps Script mode, data lives in spreadsheet **"Personal Spending Tracker — 
 | `trades` | the investment journal (one row per entry, exit fields filled when closed) |
 | `snapshots` | day, value, contributed — one portfolio value per day for the Progress chart |
 
-Settings, the latest prices and the Gmail sync status are stored in properties (`settings`, `prices`, `gmail`).
+Settings, the latest prices and the Gmail sync status are stored in `props` (`settings`, `prices`, `gmail`).
 
 ## Gmail sync
 
-Choose the label in the app (header chip → Gmail sync). Choosing it imports the last 62 days immediately; **Sync now** imports new mail immediately; automatic sync runs every 2 hours in Asia/Jakarta time (00:00–22:00 WIB). Mail is only read (`gmail.readonly`).
+Choose the label in the app (header chip → Gmail sync). Choosing it imports the last 62 days immediately; **Sync now** imports new mail immediately; automatic sync runs from the hourly `api/cron.ts` job, at the usual sync hours in Asia/Jakarta time. Mail is only read (`gmail.readonly`).
 
 ## Develop and deploy
 
@@ -44,11 +43,9 @@ npm run dev        # local UI with a browser-storage stand-in for the server (no
 npm run typecheck  # TypeScript check for UI and server
 npm test           # parse/dedupe, server engine, and installment plan tests
 npm run build:web  # Vercel production build
-npm run push       # build Index.html and clasp push (uses `clasp login --user personal`)
-npm run deploy     # push + update the Apps Script web app deployment (same URL)
 ```
 
-First run (Apps Script): open the script in the editor, run `setup`, and approve the permissions (Advanced → Go to project, since it's your own unverified script). That creates the spreadsheet and trigger. Then open the web app URL.
+Release: push to `main`. Vercel builds and deploys production automatically.
 
 - **Logo:** inline SVG Siberian husky mark in `src/components/Logo.tsx`.
 - **Settings** (sidebar → Settings): name, city, Maxie language, income, payday, currency, warning threshold, savings/invest %, market caps, USD rate.

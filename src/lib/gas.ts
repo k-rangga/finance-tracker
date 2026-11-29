@@ -1,40 +1,14 @@
 /**
- * Calls the Apps Script server (`api(action, payload)` in apps-script/Code.js) through google.script.run.
- * Outside Apps Script (plain `npm run dev`) a small browser-storage stand-in answers instead, so the UI can be worked on locally.
+ * Calls the server: `/api/rpc` on Vercel, which runs the actions in apps-script/Code.js (see server/engine.ts).
+ * In plain `npm run dev` a small browser-storage stand-in answers instead, so the UI can be worked on locally.
+ * (The Google-hosted Apps Script web app was retired; the apps-script/*.js files are still the server code.)
  */
 
 import { onVercel, rpc } from './supabase';
 
-type ScriptRun = {
-  withSuccessHandler(fn: (r: unknown) => void): ScriptRun;
-  withFailureHandler(fn: (e: Error) => void): ScriptRun;
-  api(action: string, payload: unknown): void;
-};
-
-declare global {
-  interface Window {
-    google?: { script?: { run: ScriptRun } };
-  }
-}
-
-export const inAppsScript = () => !!window.google?.script?.run;
-
-/** Editor URL of the Apps Script project (where new permissions are approved by running `setup`). */
-export const SCRIPT_EDITOR_URL = 'https://script.google.com/d/1cc9XbesHR8YwZagOgEeqrwIli9SIn4jXUwPu0ak-uSFWZ8pAaoTZFZ0m/edit';
-
-/** Google's "You do not have permission to call …" means a newly added scope hasn't been approved yet. */
-export const needsAuthorization = (msg: string) => /do not have permission to call|authorization is required|required permissions/i.test(msg);
-
 export function run<T>(action: string, payload: unknown = {}): Promise<T> {
-  // The Vercel version: the same actions, answered by /api/rpc.
   if (onVercel) return rpc<T>(action, payload);
-  const gs = window.google?.script?.run;
-  if (!gs) return devApi(action, payload) as Promise<T>;
-  return new Promise((resolve, reject) => {
-    gs.withSuccessHandler(r => resolve(r as T))
-      .withFailureHandler(e => reject(new Error(String(e?.message ?? e).replace(/^Error:\s*/, ''))))
-      .api(action, payload);
-  });
+  return devApi(action, payload) as Promise<T>;
 }
 
 // ---------------------------------------------------------------- local stand-in
