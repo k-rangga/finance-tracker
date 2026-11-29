@@ -411,6 +411,27 @@ try {
   }
 }
 
+// A card bill paid through Tokopedia names the card in the body: Tokopedia Card, not the BCA default.
+{
+  try {
+    const body = 'Halo Rangga,\nSelamat, pembayaran tagihan Kartu Kredit Anda BERHASIL\nNo. Invoice\nIVR/20261125/XXVI/XI/3268093850\nTanggal\n25 Nov 2026 19:11\nBank\nTokopedia Card\nNomor Kartu Kredit\n4359-72**-****-2108\nNama\nKALAKA\nJumlah Pembayaran\nRp2.783.864';
+    const p = parse('Pembayaran Tagihan Kartu Kredit Berhasil', 'Tokopedia <noreply@tokopedia.com>', body);
+    assert.equal(p.category, 'CC Payment');
+    assert.equal(p.to_account, 'CC Tokopedia');
+    assert.equal(p.amount, 2783864);
+    const mandiri = parse('Pembayaran Tagihan Kartu Kredit Berhasil', 'Tokopedia <noreply@tokopedia.com>', body.replace('Tokopedia Card', 'Bank Mandiri'));
+    assert.equal(mandiri.to_account, 'CC Mandiri');
+    const unknown = parse('Pembayaran Tagihan Kartu Kredit Berhasil', 'Tokopedia <noreply@tokopedia.com>', body.replace('Bank\nTokopedia Card\n', ''));
+    assert.equal(unknown.to_account, 'CC ••2108');
+    const alert = parse('Transaksi Tokopedia Card', 'BNI <bni@bni.co.id>', 'Transaksi kartu kredit Tokopedia Card Anda\nMerchant : Kopi Tuku\nJumlah : Rp38.000');
+    assert.ok(!alert || alert.account !== 'CC BCA', 'a co-branded card alert is not filed under BCA');
+    console.log('ok   card bill payments name the card from the email body (co-brand, bank, or last 4 digits)');
+  } catch (e) {
+    failed++;
+    console.log('FAIL card issuer —', e.message);
+  }
+}
+
 // Failed / declined transactions are kept but marked, so the app files them under removed.
 {
   const isFailed = vm.runInContext('isFailed_', ctx);

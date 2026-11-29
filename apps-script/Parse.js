@@ -97,6 +97,11 @@ function parseReceipt(e) {
   const category = p.category || categoryOf_(p.kind, hay);
   // Headers and title only: bank email footers often mention credit cards.
   const acc = accounts_({ kind: p.kind || 'spend', category: category, source: source, account: p.account, to_account: p.to_account }, subject + '\n' + from + '\n' + (p.title || ''));
+  // A card bill payment names its card in the body ("Bank : Tokopedia Card"): that beats a guess from the headers.
+  if (acc.category === CC_PAYMENT && !p.to_account) {
+    const issuer = cardIssuer_(text);
+    if (issuer) acc.to_account = issuer;
+  }
   const title = clip_(p.title || titleFrom_(subject, from), 60);
   return {
     ...(isFailed_(subject, text) ? { status: 'failed' } : {}),
@@ -160,11 +165,40 @@ function parseCardStatement_(subject, from, text) {
 
 // ---------------------------------------------------------------- accounts
 
-/** 'CC BCA' from the issuer named in the email (BCA when none is). */
+/** Co-branded cards named after a partner rather than the bank ("Tokopedia Card", "Traveloka Card"). */
+const CO_BRAND = /\b(tokopedia|traveloka|shopee|blibli|bukalapak|lazada|garuda|lotte|kaskus|grab|gojek|astra|pertamina)\s*(?:card|kartu kredit|credit card)\b/i;
+
+const cardName_ = name => 'CC ' + (name.length <= 4 ? name.toUpperCase() : name.charAt(0).toUpperCase() + name.slice(1).toLowerCase());
+
+/** 'CC BCA' from the issuer named in the email (BCA when none is); a co-branded card by its brand ('CC Tokopedia'). */
 function cardAccount_(hay) {
+  const co = String(hay || '').match(CO_BRAND);
+  if (co) return cardName_(co[1]);
   const m = String(hay || '').match(CARD_BANK);
-  const bank = m ? m[1] : 'BCA';
-  return 'CC ' + (bank.length <= 4 ? bank.toUpperCase() : bank.charAt(0).toUpperCase() + bank.slice(1).toLowerCase());
+  return cardName_(m ? m[1] : 'BCA');
+}
+
+/**
+ * The card a bill payment went to, from the email's own fields: "Bank : Tokopedia Card", "Penerbit : BNI",
+ * a co-branded card name, or else the card's last four digits ("CC ••2108"). Null when the email doesn't say.
+ * Only labelled fields are read, since email footers often mention other banks.
+ */
+function cardIssuer_(text) {
+  const t = String(text || '');
+  const label = labelled_(t, ['bank penerbit', 'penerbit kartu', 'penerbit', 'nama bank', 'bank tujuan', 'issuer', 'issuing bank', 'bank', 'kartu kredit']);
+  if (label) {
+    const co = (label + ' card').match(CO_BRAND);
+    if (co) return cardName_(co[1]);
+    const b = label.match(CARD_BANK);
+    if (b) return cardName_(b[1]);
+    const word = label.replace(/\b(card|kartu|kredit|credit|bank|tbk|pt)\b/gi, ' ').trim().split(/\s+/)[0];
+    if (word && /^[a-z]{3,15}$/i.test(word)) return cardName_(word);
+  }
+  const co = t.slice(0, 2000).match(CO_BRAND);
+  if (co) return cardName_(co[1]);
+  const num = labelled_(t, ['nomor kartu kredit', 'no. kartu kredit', 'nomor kartu', 'no kartu', 'card number', 'credit card number']);
+  const last4 = (num.match(/(\d{4})\s*$/) || [])[1];
+  return last4 ? 'CC ••' + last4 : null;
 }
 
 /**
@@ -452,7 +486,7 @@ function parseTokopedia_(subject, from, text) {
   ).trim();
   const amt =
     money_(labelled_(text, ['total pembayaran', 'total bayar', 'total tagihan', 'total belanja', 'total harga', 'total'])) ||
-    money_(labelled_(text, ['rp tag pln', 'jumlah tagihan', 'tagihan', 'nominal', 'harga']));
+    money_(labelled_(text, ['rp tag pln', 'jumlah pembayaran', 'jumlah tagihan', 'tagihan', 'nominal', 'harga']));
   if (!amt) return null;
   const who = labelled_(text, ['nama pelanggan', 'nama']);
   const invoice = (text.match(/\b(?:IVR|INV)\/[A-Z0-9/]+/i) || [])[0] || '';
@@ -460,7 +494,7 @@ function parseTokopedia_(subject, from, text) {
   const base = { amount: amt.amount, currency: amt.currency, source: 'Marketplace email', ref: invoice ? 'tokopedia:' + invoice.toUpperCase() : '', title: detail ? 'Tokopedia | ' + detail : 'Tokopedia' };
   const hay = what + ' ' + labelled_(text, ['struk pembayaran', 'produk', 'nama produk']) + ' ' + (text.match(/struk pembayaran[^\n]*/i) || [''])[0];
   if (/kartu kredit|credit card/i.test(hay))
-    return Object.assign(base, { kind: 'transfer', category: CC_PAYMENT, account: 'Bank', to_account: cardAccount_(hay) });
+    return Object.assign(base, { kind: 'transfer', category: CC_PAYMENT, account: 'Bank', to_account: cardIssuer_(text) || cardAccount_(hay) });
   const cat = categoryOfName_(hay);
   return Object.assign(base, { kind: 'spend', category: cat === 'Buffer' ? 'Shopping' : cat });
 }

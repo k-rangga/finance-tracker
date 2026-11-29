@@ -454,6 +454,52 @@ export function todayRoom(b: Budget, cycle: Cycle): TodayRoom {
   };
 }
 
+export type SpendWindow = { days: number; budget: number; everydaySpent: number; remaining: number };
+
+/**
+ * Everyday room over the windows people ask about, all worked out here so Maxie never adds numbers up herself.
+ * Unspent money from earlier days already rolls into today's cap (caps are recomputed from what's left each
+ * morning), so "rest of" windows run from today forward and never add a past day's leftover on top.
+ */
+export function spendWindows(b: Budget, cycle: Cycle) {
+  const room = todayRoom(b, cycle);
+  const daysLeft = Math.max(1, cycle.daysLeft + 1);
+  const capOn = (offset: number) => {
+    const dow = cycle.dateOf(offset).getDay();
+    return dow === 0 || dow === 6 ? room.weekendCap : room.weekdayCap;
+  };
+  /** Today (its remaining room) plus the full cap of each later day up to `lastOffset`, within this cycle. */
+  const forward = (lastOffset: number): SpendWindow => {
+    const last = Math.min(lastOffset, cycle.dayIdx + daysLeft - 1);
+    let budget = room.cap;
+    for (let o = cycle.dayIdx + 1; o <= last; o++) budget += capOn(o);
+    return { days: last - cycle.dayIdx + 1, budget, everydaySpent: room.everydaySpent, remaining: Math.max(0, budget - room.everydaySpent) };
+  };
+  const dow = cycle.today.getDay();
+  const toSunday = dow === 0 ? 0 : 7 - dow;
+  const everydayOn = (offset: number) => sum(b.txs.filter(t => t.offset === offset && isEverydaySpend(t)).map(t => t.net));
+  // This weekend, day by day: Saturday and Sunday that fall in this cycle.
+  const weekendDays =
+    dow === 0 || dow === 6
+      ? (dow === 6 ? [0, 1] : [-1, 0])
+          .map(d => cycle.dayIdx + d)
+          .filter(o => o >= 0 && o < cycle.cycleDays)
+          .map(o => ({
+            day: cycle.dateOf(o).getDay() === 6 ? 'Saturday' : 'Sunday',
+            past: o < cycle.dayIdx,
+            everydaySpent: everydayOn(o),
+            ...(o >= cycle.dayIdx ? { cap: o === cycle.dayIdx ? room.cap : capOn(o) } : {}),
+          }))
+      : [];
+  return {
+    today: forward(cycle.dayIdx),
+    restOfWeekend: dow === 6 ? forward(cycle.dayIdx + 1) : dow === 0 ? forward(cycle.dayIdx) : null,
+    restOfWeek: forward(cycle.dayIdx + toSunday),
+    untilPayday: { days: daysLeft, remaining: Math.max(0, b.budget - b.spent - b.fixedDue) },
+    weekendDays,
+  };
+}
+
 /**
  * What a transaction adds to a day's total: incomes count in, expenses count out at their net (after
  * reimbursements and your share). Transfers, card payments, investments and paid-back incomes count 0.

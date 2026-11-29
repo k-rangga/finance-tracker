@@ -24,7 +24,7 @@ import { UpcomingBills } from '../components/UpcomingBills';
 import { C } from '../lib/tokens';
 import { CATEGORIES, catFilter, categoryByName, categoryLabel, CC_PAYMENT_CATEGORY, OTHER_CATEGORIES, parseCatFilter } from '../data/categories';
 import { isCard, merchantKey, type Bill } from '../data/transactions';
-import { guessCard, knownCards } from '../lib/cards';
+import { CARD_BANKS, cardName, guessCard, knownCards } from '../lib/cards';
 import type { Subscription } from '../lib/subscriptions';
 import { useApplyAll } from './applyScope';
 import { useGuesses, type Guess } from '../lib/guesses';
@@ -1016,6 +1016,7 @@ type RowProps = {
 
 function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, onShare, onRemove, onPlan, onUnplan, alreadyRecurring, onMakeRecurring, onNewCategory, expenses, popover, setPopover, compact, usualAccount, onNotice }: RowProps) {
   const { installments, notes, setNote, receipts, attachReceipt, removeReceipt, txRows, cardStatements } = useData();
+  const [moreCards, setMoreCards] = useState(false);
   /** The installment plan this row is (a purchase you split) or pays into (a monthly payment), from the one schedule. */
   const { views: plans, openSchedule, untrack } = usePlans();
   const receipt = receipts[receiptTxId(t)];
@@ -1041,6 +1042,10 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
   const cardChoices = knownCards(txRows, settings.cards, cardStatements);
   const cardGuess = guessCard(t.title, cardChoices);
   const cardOrder = cardGuess ? [cardGuess, ...cardChoices.filter(c => c !== cardGuess)] : cardChoices;
+  // Cards not seen yet, for a payment to a card the app doesn't know (e.g. a new co-branded card).
+  const otherCards = CARD_BANKS.map(cardName).filter(n => !cardChoices.includes(n));
+  /** The importer already filed this as a card payment (then you can only change which card). */
+  const importedAsCardPayment = txRows.find(r => r.id === t.id)?.category === CC_PAYMENT_CATEGORY;
   const setCardPayment = (card: string | null) => {
     const next = { ...(settings.ccPayments ?? {}) };
     if (card) next[t.id] = card;
@@ -1127,11 +1132,12 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
         ] as Item[])
       : [['Attach receipt…', () => filePick.current?.click()] as Item]),
     // A bank transfer that paid a credit card bill: pick the card (guessed from the bank in its name).
-    ...(markedCard
-      ? [['Not a card payment', () => setCardPayment(null)] as Item]
-      : !t.isIncome && !t.isCcPayment && !isCard(t.account) && !t.plan && !t.isInstallment
+    ...(t.isCcPayment
+      ? [['Change card…', () => setPopover('card')] as Item]
+      : !t.isIncome && !isCard(t.account) && !t.plan && !t.isInstallment
         ? [['Paid a credit card…', () => setPopover('card')] as Item]
         : []),
+    ...(markedCard ? [[importedAsCardPayment ? 'Use the detected card' : 'Not a card payment', () => setCardPayment(null)] as Item] : []),
     // A monthly payment is part of its plan; it's removed by making the purchase one purchase again.
     ...(t.plan ? [] : [['Remove transaction', onRemove] as Item]),
   ];
@@ -1226,7 +1232,7 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
           />
         )}
         {popover === 'card' && (
-          <MoreMenu title="Which card did this pay?" onClose={() => setPopover(null)}>
+          <MoreMenu title="Which card did this pay?" onClose={() => (setPopover(null), setMoreCards(false))}>
             {cardChoices.length === 0 && (
               <span style={{ padding: '8px 14px', fontSize: 13, color: C.textMuted }}>No cards yet. Add one in Settings, under Connections.</span>
             )}
@@ -1244,10 +1250,36 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
               >
                 <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, whiteSpace: 'nowrap' }}>
                   {name}
-                  {name === cardGuess ? <span style={{ fontSize: 12, fontWeight: 500, color: C.textMuted }}>Matches the bank name</span> : null}
+                  {name === t.toAccount && t.isCcPayment ? (
+                    <span style={{ fontSize: 12, fontWeight: 500, color: C.textMuted }}>Current</span>
+                  ) : name === cardGuess ? (
+                    <span style={{ fontSize: 12, fontWeight: 500, color: C.textMuted }}>Matches the bank name</span>
+                  ) : null}
                 </span>
               </button>
             ))}
+            {moreCards ? (
+              otherCards.map(name => (
+                <button
+                  key={name}
+                  type="button"
+                  role="menuitem"
+                  className={s.pickRow}
+                  style={{ fontSize: 14, fontWeight: 600, color: C.text }}
+                  onClick={() => {
+                    setCardPayment(name);
+                    setPopover(null);
+                    setMoreCards(false);
+                  }}
+                >
+                  {name}
+                </button>
+              ))
+            ) : (
+              <button type="button" role="menuitem" className={s.pickRow} style={{ fontSize: 14, fontWeight: 500, color: C.textMuted }} onClick={() => setMoreCards(true)}>
+                Another card…
+              </button>
+            )}
           </MoreMenu>
         )}
         {popover === 'share' && (

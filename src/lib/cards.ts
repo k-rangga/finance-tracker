@@ -6,7 +6,11 @@ import type { CardStatement, TxRow } from '../data/transactions';
 import type { CardDates } from './settings';
 
 /** Card issuers as the importer names them ("CC BCA", "CC Mandiri"…), for adding a card by hand. */
-export const CARD_BANKS = ['BCA', 'Mandiri', 'BNI', 'BRI', 'CIMB', 'Permata', 'OCBC', 'Danamon', 'UOB', 'HSBC', 'Citi', 'Jenius', 'Mega'] as const;
+export const CARD_BANKS = [
+  'BCA', 'Mandiri', 'BNI', 'BRI', 'CIMB', 'Permata', 'OCBC', 'Danamon', 'UOB', 'HSBC', 'Citi', 'Jenius', 'Mega',
+  // Co-branded cards, named after the partner as the importer does (see CO_BRAND in apps-script/Parse.js).
+  'Tokopedia', 'Traveloka', 'Shopee', 'Blibli', 'Garuda', 'Lotte',
+] as const;
 
 export const cardName = (bank: string) => 'CC ' + (bank.length <= 4 ? bank.toUpperCase() : bank.charAt(0).toUpperCase() + bank.slice(1).toLowerCase());
 
@@ -41,6 +45,12 @@ const BANK_WORDS: Array<[RegExp, string]> = [
   [/\bciti(?:bank)?\b/i, 'Citi'],
   [/\bjenius\b|\bbtpn\b/i, 'Jenius'],
   [/\bmega\b/i, 'Mega'],
+  [/\btokopedia\b/i, 'Tokopedia'],
+  [/\btraveloka\b/i, 'Traveloka'],
+  [/\bshopee\b/i, 'Shopee'],
+  [/\bblibli\b/i, 'Blibli'],
+  [/\bgaruda\b/i, 'Garuda'],
+  [/\blotte\b/i, 'Lotte'],
 ];
 
 /**

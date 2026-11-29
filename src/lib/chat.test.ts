@@ -329,4 +329,31 @@ test('a fixed bill paid today never eats into today\'s everyday room, and Sunday
   assert.equal(lunch.remainingSafeSpendToday, before.activeTodayCap - 90_000);
 });
 
+test('spendWindows: rest of weekend and week are computed forward from today, without double-counting Saturday', () => {
+  const run = (now: Date, txs: Transaction[]) => {
+    const cycle = getCycle(now);
+    const prevCycle = getCycle(addDays(cycle.start, -1));
+    const budget = computeBudget({ cycle, prevCycle, transactions: txs, prevTransactions: makePrevWeekendWeightedTxs(), bills: [], recat: {}, links: {}, shares: {}, warnAt: 80, income: baseSettings.income });
+    return chatContext({ cycle, budget, settings: baseSettings, notes: {}, withNotes: false, now });
+  };
+  const sat = run(new Date(2026, 10, 28, 10, 0, 0), [makeTx('a', '2026-11-28', 60_000, 'Tuku', 'Dining')]);
+  const w = sat.spendWindows;
+  // Saturday: today's cap + Sunday's cap, less today's everyday spend.
+  assert.equal(w.restOfWeekend!.days, 2);
+  assert.equal(w.restOfWeekend!.budget, sat.todayBudget.activeTodayCap + sat.todayBudget.weekendCap);
+  assert.equal(w.restOfWeekend!.remaining, w.restOfWeekend!.budget - 60_000);
+  assert.equal(w.restOfWeekThroughSunday.days, 2);
+  assert.deepEqual(w.thisWeekend!.map(d => d.day), ['Saturday', 'Sunday']);
+
+  const sun = run(new Date(2026, 10, 29, 10, 0, 0), [makeTx('a', '2026-11-28', 60_000, 'Tuku', 'Dining')]);
+  // Sunday: only today is left; Saturday shows as past with what was spent, and isn't added on top.
+  assert.equal(sun.spendWindows.restOfWeekend!.days, 1);
+  assert.equal(sun.spendWindows.restOfWeekend!.remaining, sun.todayBudget.remainingSafeSpendToday);
+  assert.deepEqual(sun.spendWindows.thisWeekend![0], { day: 'Saturday', past: true, everydaySpent: 60_000 });
+
+  const wed = run(new Date(2026, 10, 25, 15, 0, 0), []);
+  assert.equal(wed.spendWindows.restOfWeekend, undefined);
+  assert.equal(wed.spendWindows.restOfWeekThroughSunday.days, 5);
+});
+
 console.log(`\nall passed (${passed})`);

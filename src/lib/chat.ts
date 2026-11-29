@@ -1,5 +1,5 @@
 import { run } from './gas';
-import { todayRoom, type Budget } from './budget';
+import { spendWindows, todayRoom, type Budget } from './budget';
 import type { Cycle } from './cycle';
 import type { Settings } from './settings';
 import { tidyName, toISO } from './format';
@@ -410,6 +410,19 @@ export function chatContext({
       fixedBillsPaidToday: room.billsPaidToday.map(x => ({ name: tidyName(x.name), amount: r(x.amount) })),
       upcomingUnpaidBillsTotal: r(b.fixedDue),
     },
+    // Everyday room by window (bills excluded), computed in code: quote these, never add or subtract them.
+    spendWindows: (() => {
+      const w = spendWindows(b, cycle);
+      const win = (x: { days: number; budget: number; everydaySpent: number; remaining: number }) => ({ days: x.days, budget: r(x.budget), everydaySpentToday: r(x.everydaySpent), remaining: r(x.remaining) });
+      return {
+        ...(w.restOfWeekend ? { restOfWeekend: win(w.restOfWeekend) } : {}),
+        restOfWeekThroughSunday: win(w.restOfWeek),
+        untilPayday: { days: w.untilPayday.days, remaining: r(w.untilPayday.remaining) },
+        ...(w.weekendDays.length
+          ? { thisWeekend: w.weekendDays.map(d => ({ day: d.day, past: d.past, everydaySpent: r(d.everydaySpent), ...(d.cap != null ? { cap: r(d.cap) } : {}) })) }
+          : {}),
+      };
+    })(),
     cycle: {
       start: toISO(cycle.start),
       end: toISO(cycle.dateOf(cycle.cycleDays - 1)),
