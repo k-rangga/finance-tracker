@@ -8,7 +8,7 @@ import { MaxieNote } from './categoryCards';
 import { storage } from '../lib/storage';
 import { Celebrate, useCountUp } from '../components/Delight';
 import { cycleKey, hasPlan, nextCycleOf } from '../lib/cyclePlans';
-import { changeBadge, type Budget, type TxView } from '../lib/budget';
+import { changeBadge, isEverydaySpend, type Budget, type TxView } from '../lib/budget';
 import type { Cycle } from '../lib/cycle';
 import { billLandingDay, paceInsight, weekendSafeSplit } from '../lib/pace';
 import { addDays, dayLabel, dayMonth, sum, tidyName, toISO } from '../lib/format';
@@ -167,7 +167,7 @@ function smoothStreakDays(cycle: Cycle, b: Budget): number {
   if (dailyTarget <= 0 || cycle.dayIdx < 3) return 0;
   const byDay = new Array<number>(cycle.dayIdx).fill(0);
   for (const t of b.txs) {
-    if (t.offset >= 0 && t.offset < cycle.dayIdx && !t.isIncome && !t.isTransfer && categoryByName(t.cat)?.type === 'variable') {
+    if (t.offset >= 0 && t.offset < cycle.dayIdx && isEverydaySpend(t)) {
       byDay[t.offset] += t.net;
     }
   }
@@ -242,12 +242,11 @@ function MaxieGreeting({
         : 'Good evening';
   const salutation = `${baseSalutation}${name ? `, ${name}` : ''}!`;
   const left = b.budget - b.spent - b.fixedDue;
-  const todaySpend = sum(
-    b.txs.filter(t => t.offset === cycle.dayIdx && categoryByName(t.cat) && !t.isIncome && !t.isTransfer).map(t => t.net),
-  );
+  // Everyday spending only: paying a bill doesn't break a zero-spend day.
+  const todaySpend = sum(b.txs.filter(t => t.offset === cycle.dayIdx && isEverydaySpend(t)).map(t => t.net));
   const yesterdaySpend =
     cycle.dayIdx > 0
-      ? sum(b.txs.filter(t => t.offset === cycle.dayIdx - 1 && categoryByName(t.cat) && !t.isIncome && !t.isTransfer).map(t => t.net))
+      ? sum(b.txs.filter(t => t.offset === cycle.dayIdx - 1 && isEverydaySpend(t)).map(t => t.net))
       : null;
   const yesterdayPledged = cycle.dayIdx > 0 && storage.get<boolean>(`moneyTracker.zeroPledge.${toISO(addDays(cycle.today, -1))}`, false);
   const keptYesterday = yesterdayPledged && yesterdaySpend === 0;
@@ -971,8 +970,8 @@ function Tiles({ budget: b, onSavings, onBills }: { budget: Budget; onSavings: (
   );
 }
 
-/** Bills sit at the bottom of a day's bar in a quiet slate, everyday spending in clay above it. */
-const FIXED_BAR = 'var(--category-9)';
+/** Bills sit at the bottom of a day's bar in a lighter terracotta, everyday spending in full clay above it. */
+const FIXED_BAR = 'color-mix(in srgb, var(--category-1) 55%, white)';
 function dayBarFill(total: number, fixed: number) {
   if (fixed <= 0) return 'var(--category-1)';
   if (fixed >= total) return FIXED_BAR;
@@ -992,23 +991,28 @@ function DailyBars({ cycle, budget: b, onOpenDay }: { cycle: Cycle; budget: Budg
   const [picked, setPicked] = useState<number | null>(null);
   const [scope, setScope] = useState<'all' | 'variable'>('all');
   const days = cycle.cycleDays;
-  // Bills (fixed categories) and everyday (variable) spending per day, so one big bill day doesn't read as overspending.
+  // Bills (fixed categories, installment payments, tracked bills) and everyday spending per day, so a bill day doesn't read as overspending.
   const fixedDay = new Array<number>(days).fill(0);
   const varDay = new Array<number>(days).fill(0);
   const catsByDay: Record<string, number>[] = Array.from({ length: days }, () => ({}));
+  const everydayCats: Record<string, number>[] = Array.from({ length: days }, () => ({}));
   for (const t of b.txs) {
     const cat = categoryByName(t.cat);
     if (t.offset >= 0 && t.offset < days && cat && !t.isIncome && !t.isTransfer) {
-      if (cat.type === 'fixed') fixedDay[t.offset] += t.net;
-      else varDay[t.offset] += t.net;
-      if (scope === 'all' || cat.type === 'variable') catsByDay[t.offset][t.cat] = (catsByDay[t.offset][t.cat] ?? 0) + t.net;
+      if (t.isBill) fixedDay[t.offset] += t.net;
+      else {
+        varDay[t.offset] += t.net;
+        everydayCats[t.offset][t.cat] = (everydayCats[t.offset][t.cat] ?? 0) + t.net;
+      }
+      if (scope === 'all' || !t.isBill) catsByDay[t.offset][t.cat] = (catsByDay[t.offset][t.cat] ?? 0) + t.net;
     }
   }
   const hasFixed = fixedDay.slice(0, cycle.dayIdx + 1).some(v => v > 0);
   const activeScope = hasFixed ? scope : 'all';
   const perDay = activeScope === 'variable' ? varDay : varDay.map((v, i) => v + fixedDay[i]);
   const sofar = perDay.slice(0, cycle.dayIdx + 1);
-  const zeroDays = sofar.filter(v => v === 0).length;
+  // Zero-spend means no everyday spending, whichever view: a bill-only day still counts.
+  const zeroDays = varDay.slice(0, cycle.dayIdx + 1).filter(v => v === 0).length;
   const total = sum(sofar);
   const fixedTotal = sum(fixedDay.slice(0, cycle.dayIdx + 1));
   // The average line always follows everyday spending: bills are planned, so they shouldn't lift the daily pace.
@@ -1042,7 +1046,7 @@ function DailyBars({ cycle, budget: b, onOpenDay }: { cycle: Cycle; budget: Budg
   const spike = varSofar[spikeIdx] > avg * 2.5 && cycle.dayN >= 5 ? spikeIdx : null;
   const spikeText = (() => {
     if (spike == null) return '';
-    const cats = Object.entries(catsByDay[spike]).filter(([c]) => categoryByName(c)?.type === 'variable').sort((x, y) => y[1] - x[1]).slice(0, 2).map(([c]) => c);
+    const cats = Object.entries(everydayCats[spike]).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([c]) => c);
     return `${dayMonth(cycle.dateOf(spike))}: ${cats.length === 2 ? `${cats[0]} and ${cats[1].toLowerCase()}` : cats[0]}, ${short(varSofar[spike])}`;
   })();
   const shown = hover != null && hover < sofar.length ? hover : picked != null && picked < sofar.length ? picked : null;
@@ -1651,7 +1655,7 @@ export function usualDay(cycle: Cycle, b: Budget) {
   const from = Math.max(0, cycle.dayIdx - 7);
   if (cycle.dayIdx <= from) return null;
   const days = new Array<number>(cycle.dayIdx - from).fill(0);
-  for (const t of b.txs) if (t.offset >= from && t.offset < cycle.dayIdx && categoryByName(t.cat)?.type === 'variable') days[t.offset - from] += t.net;
+  for (const t of b.txs) if (t.offset >= from && t.offset < cycle.dayIdx && isEverydaySpend(t)) days[t.offset - from] += t.net;
   days.sort((x, y) => x - y);
   const m = days.length >> 1;
   return days.length % 2 ? days[m] : (days[m - 1] + days[m]) / 2;

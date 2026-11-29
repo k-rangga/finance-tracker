@@ -303,6 +303,7 @@ export function buildCalendarMonth({
   const needle = (searchQ ?? '').trim().toLowerCase();
   const txsByDay = new Map<string, TxView[]>();
   const spendByDay = new Map<string, number>();
+  const everydayByDay = new Map<string, number>();
   let anyTxInMonth = false;
   for (const t of allTxs) {
     const iso = toISO(t.date);
@@ -319,6 +320,7 @@ export function buildCalendarMonth({
     if (t.date.getFullYear() === year && t.date.getMonth() === month) anyTxInMonth = true;
     if (!t.isIncome && !t.isTransfer && categoryByName(t.cat)) {
       spendByDay.set(iso, (spendByDay.get(iso) ?? 0) + t.net);
+      if (!t.isBill) everydayByDay.set(iso, (everydayByDay.get(iso) ?? 0) + t.net);
     }
   }
 
@@ -334,7 +336,8 @@ export function buildCalendarMonth({
     const events = eventsByDay.get(iso) ?? [];
     const txs = txsByDay.get(iso) ?? [];
     // Mark quiet zero-spend days on past days in months that have recorded activity (and not before earliest tx).
-    const zeroSpend = inMonth && isPast && anyTxInMonth && spend <= 0 && !filterCat?.cat && !needle;
+    // Zero-spend means no everyday spending, as on Summary: a day you only paid a bill still counts.
+    const zeroSpend = inMonth && isPast && anyTxInMonth && (everydayByDay.get(iso) ?? 0) <= 0 && !filterCat?.cat && !needle;
     days.push({ iso, date, inMonth, isToday, isPast, spend, txs, events, zeroSpend });
   }
 

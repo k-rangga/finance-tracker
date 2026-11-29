@@ -26,7 +26,7 @@ import {
 } from '../lib/chat';
 import { normalizeWhatIfSpec, parseWhatIfPrompt, simulateWhatIf } from '../lib/whatIf';
 import { categoryMath, type CategoryMath } from '../lib/categoryMath';
-import type { Budget, TxView } from '../lib/budget';
+import { todayRoom, type Budget, type TxView } from '../lib/budget';
 import type { Cycle } from '../lib/cycle';
 import type { FixedBillStatus } from '../lib/fixedBills';
 import { useData } from '../lib/data';
@@ -1058,21 +1058,34 @@ function ReplyWidget({
 
   if (/afford|treat|buy|jajan|belanja|beli|spend|ruang aman/i.test(question)) {
     const left = b.budget - b.spent - b.fixedDue;
-    const wk = weekendSafeSplit(left, cycle.daysLeft + 1, cycle.today.getDay(), b.proj.weekendRatio);
+    const room = todayRoom(b, cycle);
     const spare = Math.max(0, b.budget - b.projTotal);
+    // The cap that applies today is highlighted, so it's clear which one the numbers use. Bills never count here.
+    const active = (kind: 'weekday' | 'weekend') => room.capKind === kind;
     return (
       <div className={s.chatWidget}>
         <span className={s.chatWidgetEyebrow}>{isId ? 'Ruang aman belanja' : 'Comfortable spending room'}</span>
         <div className={s.chatWidgetStats}>
           <span>
-            <span className={s.caption}>{isId ? 'Aman/hari' : 'Safe / day'}</span>
-            <strong>{short(b.safeDay)}</strong>
+            <span className={s.caption}>{isId ? 'Sisa hari ini' : 'Left today'}</span>
+            <strong style={{ color: C.good }}>{short(room.remaining)}</strong>
           </span>
-          {wk && (
+          {room.capKind === 'flat' ? (
             <span>
-              <span className={s.caption}>{isId ? 'Akhir pekan' : 'Weekends'}</span>
-              <strong>{short(wk.weekendSafe)}</strong>
+              <span className={s.caption}>{isId ? 'Aman/hari' : 'Safe / day'}</span>
+              <strong>{short(room.cap)}</strong>
             </span>
+          ) : (
+            <>
+              <span data-active={active('weekday') || undefined}>
+                <span className={s.caption}>{isId ? 'Hari kerja' : 'Weekdays'}{active('weekday') ? (isId ? ' · hari ini' : ' · today') : ''}</span>
+                <strong style={{ opacity: active('weekday') ? 1 : 0.6 }}>{short(room.weekdayCap)}</strong>
+              </span>
+              <span data-active={active('weekend') || undefined}>
+                <span className={s.caption}>{isId ? 'Akhir pekan' : 'Weekends'}{active('weekend') ? (isId ? ' · hari ini' : ' · today') : ''}</span>
+                <strong style={{ opacity: active('weekend') ? 1 : 0.6 }}>{short(room.weekendCap)}</strong>
+              </span>
+            </>
           )}
           <span>
             <span className={s.caption}>{spare > 0 ? (isId ? 'Proyeksi sisa' : 'Projected spare') : isId ? 'Sisa rencana' : 'Left in plan'}</span>

@@ -53,7 +53,8 @@ export function buildBootHint({
   const daysSoFar = Math.min(cycle.dayIdx + 1, cycle.cycleDays);
   const spendByDay = new Array<number>(daysSoFar).fill(0);
   for (const t of b.txs) {
-    if (t.offset >= 0 && t.offset < daysSoFar && !t.isIncome && !t.isTransfer && categoryByName(t.cat)) {
+    // Everyday spending only: a day you only paid a bill is still a zero-spend day.
+    if (t.offset >= 0 && t.offset < daysSoFar && !t.isIncome && !t.isTransfer && !t.isBill && categoryByName(t.cat)) {
       spendByDay[t.offset] += t.net;
     }
   }

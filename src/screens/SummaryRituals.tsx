@@ -3,7 +3,7 @@ import s from '../styles/ui.module.css';
 import { IC, Icon } from '../components/Icon';
 import { Logo } from '../components/Logo';
 import { categoryByName, SAVINGS_TARGET_PCT } from '../data/categories';
-import type { Budget, TxView } from '../lib/budget';
+import { isEverydaySpend, type Budget, type TxView } from '../lib/budget';
 import type { Cycle } from '../lib/cycle';
 import { dayMonth, tidyName, toISO } from '../lib/format';
 import { useSettings } from '../lib/settings';
@@ -192,7 +192,7 @@ export function CycleStoryModal({
 
   // Yesterday's biggest everyday spend (or latest everyday spend if yesterday was zero).
   const targetTx: TxView | null = useMemo(() => {
-    const varSpend = b.txs.filter(t => !t.isIncome && !t.isTransfer && categoryByName(t.cat)?.type === 'variable' && t.net > 0);
+    const varSpend = b.txs.filter(t => isEverydaySpend(t) && t.net > 0);
     const yesterday = varSpend.filter(t => t.offset === cycle.dayIdx - 1).sort((a, z) => z.net - a.net)[0];
     if (yesterday) return yesterday;
     return varSpend[0] ?? null;
@@ -269,7 +269,7 @@ export function CycleStoryModal({
       if (t.isIncome || t.isTransfer || t.net <= 0) continue;
       if (t.offset >= 0 && t.offset < daysSoFar && categoryByName(t.cat)) {
         byDay[t.offset] += t.net;
-        if (categoryByName(t.cat)?.type === 'variable') varByDay[t.offset] += t.net;
+        if (isEverydaySpend(t)) varByDay[t.offset] += t.net;
       }
       const nm = tidyName(t.title);
       const cur = merch.get(nm);
@@ -293,7 +293,7 @@ export function CycleStoryModal({
     }
     const wdAvg = wdDays > 0 ? wdSum / wdDays : 0;
     const weAvg = weDays > 0 ? weSum / weDays : 0;
-    const zeroDays = byDay.filter(v => v <= 0).length;
+    const zeroDays = varByDay.filter(v => v <= 0).length;
     // Busiest day by everyday spending: rent landing on payday isn't a "busy" day.
     const peakIdx = varByDay.reduce((m, v, i) => (v > varByDay[m] ? i : m), 0);
     const favSpot = [...merch.values()].sort((a, z) => z.count - a.count || z.total - a.total)[0];

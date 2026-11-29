@@ -314,7 +314,9 @@ export default function App() {
       const plannedCosts: Record<string, number> = {};
       for (const c of settings.cyclePlans?.[cycleKey(cycle)]?.costs ?? []) plannedCosts[c.category] = (plannedCosts[c.category] ?? 0) + c.amount;
       const fixedBillLimits = fixedBillCategoryLimits(fixedBillStatuses);
-      return computeBudget({ transactions, prevTransactions, prevCycle, bills, recat, links, shares, subs, ownNames, cycle, income: settings.income, warnAt: settings.warnAt, plannedCosts, fixedBillLimits, history: paceHistory });
+      // Charges matched to a tracked fixed bill are bills, even in an everyday category.
+      const billTxIds = new Set(fixedBillStatuses.flatMap(x => (x.matchedTx ? [x.matchedTx.id] : [])));
+      return computeBudget({ transactions, prevTransactions, prevCycle, bills, recat, links, shares, subs, ownNames, cycle, income: settings.income, warnAt: settings.warnAt, plannedCosts, fixedBillLimits, history: paceHistory, billTxIds });
     },
     [transactions, prevTransactions, prevCycle, paceHistory, bills, fixedBillStatuses, recat, links, shares, subs, ownNames, cycle, settings.income, settings.warnAt, settings.cyclePlans, settings.savingsPct, settings.customCategories, settings.limitOverrides, settings.colorOverrides],
   );

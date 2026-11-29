@@ -2,7 +2,7 @@ import { CATEGORIES, CC_PAYMENT_CATEGORY, categoryByName, INCOME_CATEGORY, INSTA
 import { isCard, type Bill, type CardCycle, type Transaction } from '../data/transactions';
 import { weekOf, type Cycle } from './cycle';
 import { sum } from './format';
-import { projectCycleSpend, type PaceResult } from './pace';
+import { projectCycleSpend, weekendSafeSplit, type PaceResult } from './pace';
 import { C } from './tokens';
 
 export type StatusKey = 'over' | 'near' | 'ok';
@@ -45,6 +45,11 @@ export type TxView = Transaction & {
   /** A purchase paid in installments: not spending itself; its monthly payments are. */
   isInstallment: boolean;
   isCcPayment: boolean;
+  /**
+   * Planned money, not everyday spending: a payment in a fixed category, an installment payment, or a charge
+   * matched to one of your tracked fixed bills. Bills are set aside in the plan, so they never eat into a day's room.
+   */
+  isBill: boolean;
   /** Salary is never a reimbursement. */
   isSalary: boolean;
   /** Income only: the expense this pays you back for. */
@@ -232,7 +237,7 @@ function effectiveCategory(t: Transaction, recat: Record<string, string>, ownNam
 export function txViews(
   transactions: Transaction[],
   context: Transaction[],
-  { recat, links, shares, cycle, subs = {}, ownNames = [] }: { recat: Record<string, string>; links: Record<string, string>; shares: Record<string, number>; cycle: Cycle; subs?: Record<string, string>; ownNames?: string[] },
+  { recat, links, shares, cycle, subs = {}, ownNames = [], billTxIds }: { recat: Record<string, string>; links: Record<string, string>; shares: Record<string, number>; cycle: Cycle; subs?: Record<string, string>; ownNames?: string[]; billTxIds?: Set<string> },
 ) {
   const { valid, back } = reimbursements(context, recat, links);
   const shareOf = (t: Transaction) => (shares[t.id] == null ? undefined : Math.round(shares[t.id] * t.amount * 100) / 100);
@@ -259,6 +264,7 @@ export function txViews(
         isInvestment: cat === INVESTMENT_CATEGORY,
         isSavings: cat === SAVINGS_CATEGORY,
         isCcPayment,
+        isBill: categoryByName(cat)?.type === 'fixed' || !!t.plan || !!billTxIds?.has(t.id),
         isSalary: isSalary(t),
         reimbursesId: valid.get(t.id),
         reimbursed: back.get(t.id)?.amount ?? 0,
@@ -295,11 +301,13 @@ export function computeBudget(args: {
   fixedBillLimits?: Record<string, number>;
   /** Up to 3 past cycles (most recent first) for the projection's rhythm; defaults to just the previous cycle. */
   history?: { transactions: Transaction[]; cycle: Cycle }[];
+  /** Transactions matched to a tracked fixed bill (see matchFixedBills): bills, even in an everyday category. */
+  billTxIds?: Set<string>;
 }): Budget {
-  const { transactions, prevTransactions, prevCycle, bills, recat, links, shares, subs, ownNames = [], cycle, income, warnAt, plannedCosts = {}, fixedBillLimits = {} } = args;
+  const { transactions, prevTransactions, prevCycle, bills, recat, links, shares, subs, ownNames = [], cycle, income, warnAt, plannedCosts = {}, fixedBillLimits = {}, billTxIds } = args;
   const history = args.history?.length ? args.history : [{ transactions: prevTransactions, cycle: prevCycle }];
   const ofIncome = (p: number) => (p / 100) * income;
-  const { txs, netOf } = txViews(transactions, [...transactions, ...prevTransactions], { recat, links, shares, cycle, subs, ownNames });
+  const { txs, netOf } = txViews(transactions, [...transactions, ...prevTransactions], { recat, links, shares, cycle, subs, ownNames, billTxIds });
 
   const weekFrac = Math.min(1, (cycle.dayIdx - cycle.weekIdx * 7 + 1) / 7);
   const cats: CatView[] = CATEGORIES.map(c => {
@@ -312,7 +320,8 @@ export function computeBudget(args: {
     // so a payment you already committed to never reads as overspending.
     const planned = sum(mine.filter(t => t.plan && cycle.offsetOf(t.date) >= 0).map(t => t.net)) + sum(bills.filter(b => b.source === 'Installment' && b.category === c.name).map(b => b.amount));
     const fixedAmt = fixedBillLimits[c.name] ?? 0;
-    const base = fixedAmt > 0 ? fixedAmt : ofIncome(c.limitPct);
+    // A fixed category's plan is its tracked bills exactly; an everyday category keeps its % and adds any bill tracked in it.
+    const base = c.type === 'fixed' ? (fixedAmt > 0 ? fixedAmt : ofIncome(c.limitPct)) : ofIncome(c.limitPct) + fixedAmt;
     const dueHere = sum(bills.filter(b => b.category === c.name).map(b => b.amount));
     const planned_ = base + planned + (plannedCosts[c.name] ?? 0);
     // A fixed bill with no monthly plan yet (e.g. rent found in your receipts) plans exactly what it costs, like
@@ -323,7 +332,7 @@ export function computeBudget(args: {
     const used = limit ? (spent / limit) * 100 : 0;
     const lastSameDays = sum(prev.slice(0, cycle.weekIdx)) + prev[cycle.weekIdx] * weekFrac;
     // An auto or fixed-bill-driven plan reads as its share of income too, so the plan's percentages add up.
-    const limitPct = c.auto || unplannedFixed || fixedAmt > 0 ? (income ? (limit / income) * 100 : 0) : c.limitPct;
+    const limitPct = c.auto || unplannedFixed || (fixedAmt > 0 && c.type === 'fixed') ? (income ? (limit / income) * 100 : 0) : c.limitPct;
     return { ...c, limitPct, limit, cur, prev, spent, lastSameDays, remaining: limit - spent, used, status: categoryStatus(used, c, warnAt), ...(unplannedFixed && !c.auto ? { unplanned: true } : {}) };
   });
 
@@ -341,7 +350,8 @@ export function computeBudget(args: {
     startDow: cycle.start.getDay(),
     cur: txs
       .filter(t => isVariable(t.cat) && t.offset >= 0 && t.offset <= cycle.dayIdx)
-      .map(t => ({ offset: t.offset, amount: t.net, committed: !!t.plan })),
+      // Bills tracked in an everyday category are committed money, like installments: they don't set the pace.
+      .map(t => ({ offset: t.offset, amount: t.net, committed: t.isBill })),
     history: history.map(h => {
       const hDays = Math.max(1, h.cycle.cycleDays);
       return {
@@ -394,6 +404,53 @@ export function computeBudget(args: {
     invested: sum(txs.filter(t => t.isInvestment).map(t => t.amount)),
     saved: sum(txs.filter(t => t.isSavings).map(t => t.amount)),
     savedPct: income > 0 ? (sum(txs.filter(t => t.isSavings).map(t => t.amount)) / income) * 100 : 0,
+  };
+}
+
+/** Everyday spending: a budget category, not income or a transfer, and not a bill (see TxView.isBill). */
+export const isEverydaySpend = (t: TxView) => !t.isIncome && !t.isTransfer && !t.isBill && !!categoryByName(t.cat);
+
+export type TodayRoom = {
+  dayType: 'weekday' | 'weekend';
+  /** Which cap today uses: the weekday or weekend share, or one flat amount when spending is even through the week. */
+  capKind: 'weekday' | 'weekend' | 'flat';
+  /** Today's everyday cap, set at the start of the day (so spending today doesn't shrink it). */
+  cap: number;
+  weekdayCap: number;
+  weekendCap: number;
+  /** Everyday spending today. Bills paid today are not in it. */
+  everydaySpent: number;
+  /** cap − everydaySpent, never below 0. */
+  remaining: number;
+  billsPaidToday: { name: string; amount: number }[];
+};
+
+/**
+ * Today's everyday room. Bills are planned money: paying one moves it from "bills still due" to "spent" with no
+ * effect on what's left for everyday spending, so they're kept out of today's numbers entirely. On a Saturday or
+ * Sunday the weekend cap applies.
+ */
+export function todayRoom(b: Budget, cycle: Cycle): TodayRoom {
+  const today = b.txs.filter(t => t.offset === cycle.dayIdx && !t.isIncome && !t.isTransfer && !!categoryByName(t.cat));
+  const everydaySpent = sum(today.filter(t => !t.isBill).map(t => t.net));
+  const billsPaidToday = today.filter(t => t.isBill).map(t => ({ name: t.title, amount: t.net }));
+  // What was left for everyday spending when today began.
+  const leftAtStart = b.budget - b.spent - b.fixedDue + everydaySpent;
+  const days = Math.max(1, cycle.daysLeft + 1);
+  const dow = cycle.today.getDay();
+  const dayType = dow === 0 || dow === 6 ? 'weekend' : 'weekday';
+  const split = weekendSafeSplit(leftAtStart, days, dow, b.proj.weekendRatio);
+  const flat = Math.max(0, leftAtStart / days);
+  const cap = split ? (dayType === 'weekend' ? split.weekendSafe : split.weekdaySafe) : flat;
+  return {
+    dayType,
+    capKind: split ? dayType : 'flat',
+    cap,
+    weekdayCap: split ? split.weekdaySafe : flat,
+    weekendCap: split ? split.weekendSafe : flat,
+    everydaySpent,
+    remaining: Math.max(0, cap - everydaySpent),
+    billsPaidToday,
   };
 }
 

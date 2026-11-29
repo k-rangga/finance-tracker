@@ -1,5 +1,5 @@
 import { run } from './gas';
-import type { Budget } from './budget';
+import { todayRoom, type Budget } from './budget';
 import type { Cycle } from './cycle';
 import type { Settings } from './settings';
 import { tidyName, toISO } from './format';
@@ -384,13 +384,8 @@ export function chatContext({
   });
   const left = b.budget - b.spent - b.fixedDue;
   const wkSplit = weekendSafeSplit(left, cycle.daysLeft + 1, dow, b.proj.weekendRatio);
-  const spentToday = r(
-    b.txs
-      .filter(t => !t.isIncome && !t.isTransfer && t.net > 0 && toISO(t.date) === todayISO)
-      .reduce((acc, t) => acc + t.net, 0),
-  );
-  const todaySafeSpend = wkSplit ? r(isWeekend ? wkSplit.weekendSafe : wkSplit.weekdaySafe) : r(b.safeDay);
-  const todayRemaining = r(Math.max(0, todaySafeSpend - spentToday));
+  // Today's everyday room, worked out in code: bills paid today never count against it (see todayRoom).
+  const room = todayRoom(b, cycle);
 
   return {
     today: todayISO,
@@ -404,9 +399,17 @@ export function chatContext({
       timeZone,
       formatted: formattedNow,
     },
-    todaySafeSpend,
-    spentToday,
-    todayRemaining,
+    todayBudget: {
+      dayType: room.dayType,
+      activeTodayCap: r(room.cap),
+      capKind: room.capKind,
+      weekdayCap: r(room.weekdayCap),
+      weekendCap: r(room.weekendCap),
+      everydaySpentToday: r(room.everydaySpent),
+      remainingSafeSpendToday: r(room.remaining),
+      fixedBillsPaidToday: room.billsPaidToday.map(x => ({ name: tidyName(x.name), amount: r(x.amount) })),
+      upcomingUnpaidBillsTotal: r(b.fixedDue),
+    },
     cycle: {
       start: toISO(cycle.start),
       end: toISO(cycle.dateOf(cycle.cycleDays - 1)),
@@ -431,20 +434,18 @@ export function chatContext({
     budget: r(b.budget),
     spent: r(b.spent),
     billsStillDue: r(b.fixedDue),
-    left: r(left),
     remainingAfterBills: r(left),
     variableAveragePerDay: r(b.velDay),
     projectedSpendByPayday: r(b.projTotal),
     ...(b.proj.oneOffs > 0 ? { oneOffsCountedOnce: r(b.proj.oneOffs) } : {}),
-    perDayToFinishOnBudget: r(b.safeDay),
-    dailyVariableCapExcludesBills: r(b.safeDay),
+    averageEverydayRoomPerDayUntilPayday: r(b.safeDay),
     projectionInsight: {
       tier: insight.tier,
       oneOffExplains: insight.oneOffExplains,
       ...(insight.overBy > 0 ? { overBy: r(insight.overBy), trimPerDay: r(insight.trimPerDay), zeroDaysToFix: insight.zeroDaysToFix } : {}),
       ...(insight.spareBy > 0 ? { spareBy: r(insight.spareBy) } : {}),
       ...(insight.topDriver ? { topDriver: { name: insight.topDriver.name, ahead: r(insight.topDriver.ahead) } } : {}),
-      ...(wkSplit ? { weekdaySafe: r(wkSplit.weekdaySafe), weekendSafe: r(wkSplit.weekendSafe), weekendsLeft: wkSplit.weekendsLeft } : {}),
+      ...(wkSplit ? { weekendsLeft: wkSplit.weekendsLeft } : {}),
     },
     bufferCount,
     ...(cards.length ? { cards } : {}),

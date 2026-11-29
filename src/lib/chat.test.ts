@@ -100,10 +100,11 @@ test('chatContext exposes Saturday weekend awareness, today spend, and PYF perce
   assert.equal(ctx.now.localTime, '11:58');
   assert.equal(ctx.now.timeOfDay, 'midday');
   assert.match(ctx.now.formatted, /^Saturday, 28 Nov 2026, 11:58 \(weekend\)$/);
-  assert.equal(ctx.spentToday, 120_000);
-  assert.ok(ctx.projectionInsight.weekendSafe && ctx.projectionInsight.weekdaySafe);
-  assert.equal(ctx.todaySafeSpend, ctx.projectionInsight.weekendSafe);
-  assert.equal(ctx.todayRemaining, Math.max(0, ctx.todaySafeSpend - 120_000));
+  assert.equal(ctx.todayBudget.everydaySpentToday, 120_000);
+  assert.equal(ctx.todayBudget.capKind, 'weekend');
+  assert.ok(ctx.todayBudget.weekendCap > ctx.todayBudget.weekdayCap);
+  assert.equal(ctx.todayBudget.activeTodayCap, ctx.todayBudget.weekendCap);
+  assert.equal(ctx.todayBudget.remainingSafeSpendToday, Math.max(0, ctx.todayBudget.activeTodayCap - 120_000));
   assert.equal(ctx.savingsTargetPct, 30);
   assert.equal(ctx.investTargetPct, 10);
   assert.equal(ctx.transactions[0].weekday, 'Sat');
@@ -139,8 +140,8 @@ test('chatContext switches to weekdaySafe on a Wednesday afternoon', () => {
   assert.equal(ctx.now.isWeekend, false);
   assert.equal(ctx.now.dayType, 'weekday');
   assert.equal(ctx.now.timeOfDay, 'afternoon');
-  assert.ok(ctx.projectionInsight.weekdaySafe);
-  assert.equal(ctx.todaySafeSpend, ctx.projectionInsight.weekdaySafe);
+  assert.equal(ctx.todayBudget.capKind, 'weekday');
+  assert.equal(ctx.todayBudget.activeTodayCap, ctx.todayBudget.weekdayCap);
 });
 
 test('estimateChatContextUsage hits 60% threshold cleanly and buildLocalCompactedSummary merges memory', () => {
@@ -299,6 +300,33 @@ test('a fixed bill with no monthly plan counts as planned at its cost, so totals
   assert.equal(ins.status.key, 'ok');
   // Nothing reads as overspending just because a bill was paid without a plan.
   assert.equal(empty.budget - empty.spent, 0);
+});
+
+test('a fixed bill paid today never eats into today\'s everyday room, and Sunday uses the weekend cap', () => {
+  const sunday = new Date(2026, 10, 29, 11, 0, 0);
+  const cycle = getCycle(sunday);
+  const prevCycle = getCycle(addDays(cycle.start, -1));
+  const base = [makeTx('d1', '2026-11-26', 150_000, 'Warteg', 'Dining')];
+  const make = (txs: Transaction[]) =>
+    computeBudget({ cycle, prevCycle, transactions: txs, prevTransactions: makePrevWeekendWeightedTxs(), bills: [], recat: {}, links: {}, shares: {}, warnAt: 80, income: baseSettings.income });
+  const ctx = (txs: Transaction[]) => chatContext({ cycle, budget: make(txs), settings: baseSettings, notes: {}, withNotes: false, now: sunday }).todayBudget;
+  const before = ctx(base);
+  // Paying a planned bill today (X, a subscription): moves from bills still due to spent, today's room unchanged.
+  const withBill = ctx([...base, makeTx('x1', '2026-11-29', 282_523, 'X', 'Subscriptions')]);
+  assert.equal(withBill.capKind, 'weekend');
+  assert.equal(withBill.activeTodayCap, withBill.weekendCap);
+  assert.equal(withBill.everydaySpentToday, 0);
+  assert.equal(withBill.remainingSafeSpendToday, withBill.activeTodayCap);
+  assert.deepEqual(withBill.fixedBillsPaidToday, [{ name: 'X', amount: 282_523 }]);
+  // An installment payment in an everyday category is a bill too.
+  const inst: Transaction = { ...makeTx('i1', '2026-11-29', 500_000, 'iBox', 'Shopping'), account: 'CC BCA', plan: { of: 'p1', month: 2, months: 6, part: 'price' } };
+  const withInst = ctx([...base, inst]);
+  assert.equal(withInst.everydaySpentToday, 0);
+  // Everyday spending today does count, against a cap fixed at the start of the day.
+  const lunch = ctx([...base, makeTx('l1', '2026-11-29', 90_000, 'Bakmi', 'Dining')]);
+  assert.equal(lunch.everydaySpentToday, 90_000);
+  assert.equal(lunch.activeTodayCap, before.activeTodayCap);
+  assert.equal(lunch.remainingSafeSpendToday, before.activeTodayCap - 90_000);
 });
 
 console.log(`\nall passed (${passed})`);
