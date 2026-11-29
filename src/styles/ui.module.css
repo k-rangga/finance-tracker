@@ -968,6 +968,14 @@ textarea.input {
     padding: 0 2px 4px;
     min-width: 0;
   }
+  /*
+   * The sticky toolbar (Transactions' date range and filters) is its own stacking layer (z 25), which would cap a
+   * sheet opened from it below the bottom nav (z 30) and let the list show through. Lift the whole toolbar while one
+   * of its sheets is open.
+   */
+  .stickyBar:has(.calPop, .mxPop, .rowSheet) {
+    z-index: 70;
+  }
   .rowSheet {
     position: fixed;
     left: 0;
@@ -1379,14 +1387,75 @@ textarea.input {
   .calNavPhone {
     display: flex;
   }
+  /* One 20px margin for everything in the sheet: title, month, grid and quick ranges line up. */
   .calPop {
-    padding: 14px;
+    padding: 12px 20px calc(20px + env(safe-area-inset-bottom));
+    gap: 14px;
   }
+  .calPop .sheetHeadMobile {
+    padding: 0;
+  }
+  .calPop .mxPopTitle {
+    font-size: 15px;
+    line-height: 20px;
+    color: var(--ink);
+  }
+  /* The month fills the sheet's width, so the grid has the same 20px margin on both sides. */
   .calMonth {
     width: auto;
+    flex: 1;
+    min-width: 0;
+    gap: 6px;
+  }
+  /* Month on the left, both arrows together on the right. */
+  .calHead strong {
+    order: -1;
+    margin-right: auto;
+  }
+  .calNav {
+    min-width: 0;
+  }
+  .calHead > .calNav:last-child button:last-child {
+    display: none;
+  }
+  .calNav button {
+    width: 36px;
+    height: 36px;
   }
   .calGrid {
     grid-template-columns: repeat(7, minmax(0, 1fr));
+    row-gap: 2px;
+  }
+  .calWeekday {
+    font-size: 12px;
+    padding: 2px 0 4px;
+  }
+  .calDay {
+    height: 40px;
+  }
+  .calDay button {
+    width: 36px;
+    height: 36px;
+  }
+  .calFoot {
+    gap: 12px;
+    padding-top: 14px;
+  }
+  /* Quick ranges in one tidy row that scrolls sideways, edge to edge. */
+  .calPresets {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: 0 -20px;
+    padding: 0 20px 2px;
+    scrollbar-width: none;
+  }
+  .calPresets::-webkit-scrollbar {
+    display: none;
+  }
+  .calPresets > button {
+    flex: none;
+    white-space: nowrap;
+    padding: 8px 14px;
   }
 }
 

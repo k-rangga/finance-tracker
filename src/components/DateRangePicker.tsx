@@ -168,10 +168,12 @@ export function DateRangePicker({ from, to, min, max, cycleStart, onChange, onCl
         {month(view, 'cur')}
       </div>
       <div className={s.calFoot}>
-        <span>{start ? 'Now click an end date.' : 'Click a start date, then an end date.'}</span>
+        <span>{start ? 'Now pick an end date.' : 'Pick a start date, then an end date.'}</span>
         <div className={s.calPresets}>
           {presets.map(([label, a, b]) => {
-            const [pa, pb] = [toISO(a < parseISO(min) ? parseISO(min) : a), toISO(b)];
+            // Start no earlier than your oldest transaction, unless the whole range is before it (then clipping
+            // would put the start after the end and flip the range).
+            const [pa, pb] = [toISO(a < parseISO(min) && b >= parseISO(min) ? parseISO(min) : a), toISO(b)];
             return (
               <button key={label} type="button" className={!start && pa === from && pb === to ? s.calPresetOn : s.calPreset} onClick={() => pick(pa, pb)}>
                 {label}
