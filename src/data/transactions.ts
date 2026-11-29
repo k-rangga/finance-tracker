@@ -19,6 +19,8 @@ export type Transaction = {
   toAccount?: string;
   /** Installment payments only: the purchase it pays for, which month (1-based) of how many, and which part. */
   plan?: { of: string; month: number; months: number; part: 'price' | 'interest'; for?: string };
+  /** The bank reported it as failed or declined: no money moved. */
+  failed?: boolean;
 };
 
 /** A card purchase paid in monthly installments: first payment date (YYYY-MM-DD) and each month's amount, interest included. */
@@ -125,7 +127,12 @@ export type TxRow = {
   /** Older imports have no account; the server fills in a best guess. */
   account?: string | null;
   to_account?: string | null;
+  /** 'failed' when the bank said the transaction didn't go through: filed under removed automatically. */
+  status?: 'failed' | null;
 };
+
+/** The latest bill email seen for a credit card (see cardStatements_ in apps-script/Code.js). */
+export type CardStatement = { account: string; due: string | null; statementDate: string | null; amount: number; seenAt?: string };
 
 export function toTransaction(r: TxRow, display: Currency, fxRate: number): Transaction {
   const at = new Date(r.occurred_at);
@@ -141,6 +148,7 @@ export function toTransaction(r: TxRow, display: Currency, fxRate: number): Tran
     account: r.account || 'Bank',
     type: [CC_PAYMENT_CATEGORY, TRANSFER_CATEGORY, SAVINGS_CATEGORY, INVESTMENT_CATEGORY].includes(r.category) ? 'transfer' : r.category === INCOME_CATEGORY ? 'income' : 'expense',
     toAccount: r.to_account || undefined,
+    ...(r.status === 'failed' ? { failed: true } : {}),
   };
 }
 

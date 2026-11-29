@@ -294,7 +294,8 @@ export function CycleStoryModal({
     const wdAvg = wdDays > 0 ? wdSum / wdDays : 0;
     const weAvg = weDays > 0 ? weSum / weDays : 0;
     const zeroDays = byDay.filter(v => v <= 0).length;
-    const peakIdx = byDay.reduce((m, v, i) => (v > byDay[m] ? i : m), 0);
+    // Busiest day by everyday spending: rent landing on payday isn't a "busy" day.
+    const peakIdx = varByDay.reduce((m, v, i) => (v > varByDay[m] ? i : m), 0);
     const favSpot = [...merch.values()].sort((a, z) => z.count - a.count || z.total - a.total)[0];
     const topVar = b.cats.filter(c => c.type === 'variable' && c.spent > 0).sort((a, z) => z.spent - a.spent)[0];
     const improved = b.cats
@@ -305,7 +306,7 @@ export function CycleStoryModal({
     return {
       zeroDays,
       peakIdx,
-      peakVal: byDay[peakIdx] ?? 0,
+      peakVal: varByDay[peakIdx] ?? 0,
       favSpot,
       topVar,
       improved,

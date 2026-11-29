@@ -411,6 +411,31 @@ try {
   }
 }
 
+// Failed / declined transactions are kept but marked, so the app files them under removed.
+{
+  const isFailed = vm.runInContext('isFailed_', ctx);
+  try {
+    const p1 = parse('FW: Transaksi Gagal', ME, fwd('BCA <bca@bca.co.id>', 'Transaksi Gagal', 'Hello BUDI SANTOSO,\nTransaction Type : QRIS Payment\nPayment to : Kopi Tuku\nTotal Payment : IDR 38,000.00\nStatus : Gagal'));
+    assert.equal(p1?.status, 'failed');
+    const p2 = parse('FW: Internet Transaction Journal', ME, fwd('BCA <bca@bca.co.id>', 'Internet Transaction Journal', 'Hello BUDI SANTOSO,\nTransaction Type : QRIS Payment\nPayment to : Kopi Tuku\nTotal Payment : IDR 38,000.00\nStatus : Failed'));
+    assert.equal(p2?.status, 'failed');
+    const ok = parse('FW: Internet Transaction Journal', ME, fwd('BCA <bca@bca.co.id>', 'Internet Transaction Journal', 'Hello BUDI SANTOSO,\nTransaction Type : QRIS Payment\nPayment to : Kopi Tuku\nTotal Payment : IDR 38,000.00\nStatus : Berhasil'));
+    assert.equal(ok?.status, undefined);
+    // A footer line far down the email doesn't make a successful payment "failed".
+    assert.equal(isFailed('Pembayaran Berhasil', 'Terima kasih.\n' + 'x'.repeat(900) + '\nJika transaksi gagal, hubungi kami.'), false);
+    assert.equal(isFailed('Your card was declined', ''), true);
+    for (const k of Object.keys(sheets)) delete sheets[k];
+    store([{ m: { id: 'f1', internalDate: String(Date.parse('2026-11-20T03:00:00Z')), subject: 'FW: Transaksi Gagal', from: ME, text: '' }, p: p1 }]);
+    assert.equal(sheets.transactions[0].kind, 'failed');
+    const served = vm.runInContext('transactionsSince_', ctx)(null);
+    assert.equal(served[0].status, 'failed');
+    console.log('ok   failed and declined transactions are marked failed (status line, subject), successful ones are not');
+  } catch (e) {
+    failed++;
+    console.log('FAIL failed transactions —', e.message);
+  }
+}
+
 if (failed) {
   console.log(`\n${failed} failed`);
   process.exit(1);

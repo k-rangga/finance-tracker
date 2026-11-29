@@ -5652,6 +5652,30 @@ button.sxTile:disabled {
   }
 }
 
+/* By day: bills vs everyday legend under the date range. */
+.sxDayLegend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-left: 10px;
+}
+.sxDayLegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sxDayLegend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+@media (max-width: 759px) {
+  .sxDayLegend {
+    display: flex;
+    margin: 4px 0 0;
+  }
+}
+
 /* By day: average label, the biggest days' amounts, a spike note. */
 .sxAvgLabel {
   position: absolute;

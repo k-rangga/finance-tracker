@@ -264,6 +264,7 @@ function storeParsed_(parsed) {
       const p = x.p;
       const skip = reason => skipped.push({ id: m.id, subject: m.subject.slice(0, 300), seen_at: now, reason: reason });
       if (!p) return skip('no amount');
+      if (p.kind === 'statement') return skip(['card statement', p.account, p.due || '', p.statementDate || '', p.amount || 0].join('|'));
       if (p.kind === 'reversal') {
         reversals.push(p.ref);
         return skip('reversal of ' + (p.ref || 'unknown charge'));
@@ -280,7 +281,8 @@ function storeParsed_(parsed) {
         subject: m.subject.slice(0, 300),
         imported_at: now,
         ref: p.ref,
-        kind: p.kind,
+        // A failed transaction is kept (so a re-sync doesn't add it again) but marked: the app files it under removed.
+        kind: p.status === 'failed' ? 'failed' : p.kind,
         account: p.account,
         to_account: p.to_account,
       };

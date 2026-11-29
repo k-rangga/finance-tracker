@@ -16,6 +16,8 @@ import {
   extractFollowUps,
   modelLabel,
   shouldUseDeepMode,
+  whatIfChip,
+  withWhatIfChip,
   type AppliedActionState,
   type AppliedActionUndo,
   type AppliedScenarioState,
@@ -23,6 +25,7 @@ import {
   type ChatMessage,
 } from '../lib/chat';
 import { normalizeWhatIfSpec, parseWhatIfPrompt, simulateWhatIf } from '../lib/whatIf';
+import { categoryMath, type CategoryMath } from '../lib/categoryMath';
 import type { Budget, TxView } from '../lib/budget';
 import type { Cycle } from '../lib/cycle';
 import type { FixedBillStatus } from '../lib/fixedBills';
@@ -468,8 +471,12 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
     const id = ++asking.current;
     const timeout = new Promise<'slow'>(r => setTimeout(() => r('slow'), TIMEOUT_MS));
     try {
-      const lastUserQ = [...convo].reverse().find(x => x.role === 'user')?.text ?? '';
-      const parsedScenario = parseWhatIfPrompt(lastUserQ, budget, settings, wealth);
+      const userQs = convo.filter(x => x.role === 'user').map(x => x.text);
+      const lastUserQ = userQs[userQs.length - 1] ?? '';
+      // Per-category questions ("5 more cafe visits", "an 80k coffee today") are worked out in code first;
+      // only when it isn't one does the question go to the What-If parser.
+      const catMath = categoryMath(lastUserQ, budget, cycle, settings.currency, userQs.slice(0, -1));
+      const parsedScenario = catMath ? null : parseWhatIfPrompt(lastUserQ, budget, settings, wealth);
       const useDeep = shouldUseDeepMode(lastUserQ, Boolean(parsedScenario));
       setThinkingDeep(useDeep);
       const whatIfSim = parsedScenario ? simulateWhatIf(parsedScenario, { cycle, budget, settings, wealth }) : null;
@@ -486,6 +493,7 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
         lifestyleCreep,
         pyfStreak,
         whatIf: whatIfSim,
+        categoryMath: catMath,
         now: new Date(),
       });
       let usedCompacted = compactedCount;
@@ -510,13 +518,21 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
       else if ('error' in a) setProblem({ kind: a.error, detail: a.detail });
       else {
         const clean = extractFollowUps(a.reply, a.followUps);
-        const resolvedScenario = parsedScenario ?? normalizeWhatIfSpec(a.scenario, budget, settings) ?? undefined;
+        const resolvedScenario = catMath ? undefined : parsedScenario ?? normalizeWhatIfSpec(a.scenario, budget, settings) ?? undefined;
+        const chip = whatIfChip({
+          question: catMath ? catMath.rows[0].name : lastUserQ,
+          budget,
+          currency: settings.currency,
+          isId,
+          shown: resolvedScenario,
+        });
         const replyMsg: ChatMessage = {
           role: 'model',
           text: clean.reply,
           actions: a.actions,
           scenario: resolvedScenario,
-          followUps: clean.followUps,
+          ...(catMath ? { categoryMath: catMath } : {}),
+          followUps: withWhatIfChip(clean.followUps, chip),
           mood: a.mood,
           model: a.model,
         };
@@ -729,7 +745,9 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
             const clean = extractFollowUps(m.text, m.followUps);
             const mood = m.appliedScenario || m.rating === 'up' ? 'happy' : m.mood ?? inferMood(clean.reply);
             const prevUserQ = [...messages.slice(0, i)].reverse().find(x => x.role === 'user')?.text ?? '';
-            const scenarioSpec = m.appliedScenario?.spec ?? m.scenario ?? (prevUserQ ? parseWhatIfPrompt(prevUserQ, budget, settings, wealth) : null);
+            const earlierQs = messages.slice(0, i).filter(x => x.role === 'user').map(x => x.text);
+            const mathCard = m.scenario || m.appliedScenario ? null : m.categoryMath ?? (prevUserQ ? categoryMath(prevUserQ, budget, cycle, settings.currency, earlierQs.slice(0, -1)) : null);
+            const scenarioSpec = m.appliedScenario?.spec ?? m.scenario ?? (prevUserQ && !mathCard ? parseWhatIfPrompt(prevUserQ, budget, settings, wealth) : null);
             const upNote = isId
               ? ['Senang bisa bantu — semangat!', 'Yeay, bikin makin tenang kan.', 'Siap, kita jaga ritmenya bareng!'][i % 3]
               : ['Tail wag! Always in your corner.', 'Glad that clicked — looking steady!', 'Yay! Happy to help map that out.'][i % 3];
@@ -752,6 +770,8 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
                           applied={m.appliedScenario}
                           onAppliedChange={updateAppliedScenario}
                         />
+                      ) : mathCard ? (
+                        <CategoryMathCard math={mathCard} short={short} isId={isId} />
                       ) : (
                         <ReplyWidget question={prevUserQ} cycle={cycle} budget={budget} wealth={wealth} short={short} isId={isId} />
                       )}
@@ -808,12 +828,16 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
                     </div>
                     {i === lastModelIdx && !busy && clean.followUps.length > 0 && (
                       <div className={s.chatFollowUps} aria-label="Suggested follow-ups">
-                        {clean.followUps.map(q => (
-                          <button key={q} type="button" className={s.chatFollowUp} onClick={() => send(q)}>
-                            <span>{q}</span>
-                            <Icon d={IC.arrowUpRight} size={12} />
-                          </button>
-                        ))}
+                        {clean.followUps.map(q => {
+                          const isWhatIf = /^(what if|kalau|seandainya|andaikan)\b/i.test(q);
+                          return (
+                            <button key={q} type="button" className={s.chatFollowUp} onClick={() => send(q)} title={isWhatIf ? 'Opens an interactive chart' : undefined}>
+                              {isWhatIf && <Icon d={IC.trend} size={12} />}
+                              <span>{q}</span>
+                              <Icon d={IC.arrowUpRight} size={12} />
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                 </div>
@@ -887,6 +911,69 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
 }
 
 /** Inline editorial mini-widget attached automatically to relevant Maxie answers (merchants, affordability, savings, cards). */
+/** The exact per-category numbers behind a "how much per visit / left after this" answer. */
+function CategoryMathCard({ math, short, isId }: { math: CategoryMath; short: (v: number) => string; isId: boolean }) {
+  const one = math.rows.length === 1;
+  const eyebrow =
+    math.kind === 'occasions'
+      ? isId
+        ? `${math.occasions} kali lagi sampai gajian`
+        : `${math.occasions} more ${math.occasions === 1 ? 'time' : 'times'} before payday`
+      : math.kind === 'purchase'
+        ? isId
+          ? `Setelah ${short(math.purchase ?? 0)} hari ini`
+          : `After ${short(math.purchase ?? 0)} today`
+        : isId
+          ? `Ruang per hari, ${math.days} hari lagi`
+          : `Room per day, ${math.days} days to payday`;
+  return (
+    <div className={s.chatWidget}>
+      <span className={s.chatWidgetEyebrow}>{eyebrow}</span>
+      {math.rows.map(r => {
+        const after = r.afterPurchase;
+        const over = after != null && after < 0;
+        return (
+          <div key={r.name} className={s.chatWidgetRow}>
+            {!one && (
+              <div className={s.chatWidgetTop}>
+                <strong>{r.name}</strong>
+                <span className={s.caption}>
+                  {short(r.spent)} {isId ? 'dari' : 'of'} {short(r.limit)}
+                </span>
+              </div>
+            )}
+            <div className={s.chatWidgetStats}>
+              {one && (
+                <span>
+                  <span className={s.caption}>{isId ? `Sisa ${r.name}` : `${r.name} left`}</span>
+                  <strong>{short(r.left)}</strong>
+                </span>
+              )}
+              {after != null && (
+                <span>
+                  <span className={s.caption}>{isId ? 'Setelah itu' : 'After that'}</span>
+                  <strong style={{ color: over ? C.redInk : undefined }}>{over ? `-${short(-after)}` : short(after)}</strong>
+                </span>
+              )}
+              {r.perOccasion != null ? (
+                <span>
+                  <span className={s.caption}>{isId ? 'Per kali' : 'Each time'}</span>
+                  <strong style={{ color: C.good }}>{short(r.perOccasion)}</strong>
+                </span>
+              ) : (
+                <span>
+                  <span className={s.caption}>{isId ? 'Per hari' : 'Per day'}</span>
+                  <strong style={{ color: C.good }}>{short(r.perDayAfter ?? r.perDay)}</strong>
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function ReplyWidget({
   question,
   cycle,

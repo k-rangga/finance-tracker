@@ -56,6 +56,20 @@ const PROMO_SUBJECT = /\b(promo|promosi|diskon|discount|cashback|voucher|kupon|c
 const PROMO_BODY = /\b(promo|promosi|cashback|diskon|flash ?sale|kode promo|promo code|minimal transaksi|min\. transaksi|syarat & ketentuan|s&k berlaku|terms & conditions apply|unsubscribe|berhenti berlangganan|kelola preferensi)\b/i;
 const TX_CONFIRM = /\b(transaksi berhasil|pembayaran berhasil|payment successful|payment confirmation|thank you for your payment|thank you for using|terima kasih atas pembayaran|terima kasih telah bertransaksi|bukti transaksi|bukti pembayaran|e-receipt|receipt|invoice|tagihan|amount charged|amount paid|total paid|total payment|total bayar|total pembayaran|saldo masuk|dana masuk|transfer masuk|incoming transaction|gaji|salary|payroll|payslip)\b/i;
 
+/** A bank or wallet telling you the transaction did NOT go through. */
+const FAILED_WORDS = /\b(transaksi (?:anda |kamu )?gagal|pembayaran (?:anda |kamu )?gagal|transfer (?:anda |kamu )?gagal|top ?up (?:anda |kamu )?gagal|gagal diproses|gagal dilakukan|tidak berhasil|transaction (?:has |was )?failed|payment (?:has |was )?failed|transfer (?:has |was )?failed|failed (?:transaction|payment|transfer)|transaction (?:was )?declined|payment (?:was )?declined|card (?:was )?declined|unsuccessful (?:transaction|payment|transfer))\b/i;
+const FAILED_STATUS = /\bstatus(?:\s+transaksi)?\s*[:\-]\s*(gagal|failed|ditolak|declined|unsuccessful|tidak berhasil)\b/i;
+const SUCCESS_SUBJECT = /\b(berhasil|sukses|successful|success|completed)\b/i;
+
+/** True when the email reports a failed / declined transaction (checked in the subject and the top of the body only). */
+function isFailed_(subject, text) {
+  const s = String(subject || '');
+  const head = String(text || '').slice(0, 800);
+  if (FAILED_WORDS.test(s)) return true;
+  if (SUCCESS_SUBJECT.test(s)) return false;
+  return FAILED_WORDS.test(head) || FAILED_STATUS.test(String(text || '').slice(0, 3000));
+}
+
 function isPromotional_(subject, text) {
   if (PROMO_SUBJECT.test(subject) && !TX_CONFIRM.test(subject)) return true;
   const head = text.slice(0, 1500);
@@ -72,6 +86,9 @@ function parseReceipt(e) {
   const text = fwd.text;
   const ownerNames = Array.isArray(e && e.ownerNames) ? e.ownerNames : [];
   const hay = subject + '\n' + from + '\n' + text;
+  // A card's monthly bill isn't a transaction, but it tells us the card exists, its due date and what's owed.
+  const statement = parseCardStatement_(subject, from, text);
+  if (statement) return statement;
   const specific = parseBcaJournal_(subject, text, ownerNames) || parseBcaCard_(subject, text) || parseBlu_(subject, text, ownerNames) || parseGrab_(subject, from, text) || parseTokopedia_(subject, from, text);
   if (!specific && isPromotional_(subject, text)) return null;
   const p = specific || parseGeneric_(subject, from, text, ownerNames);
@@ -82,6 +99,7 @@ function parseReceipt(e) {
   const acc = accounts_({ kind: p.kind || 'spend', category: category, source: source, account: p.account, to_account: p.to_account }, subject + '\n' + from + '\n' + (p.title || ''));
   const title = clip_(p.title || titleFrom_(subject, from), 60);
   return {
+    ...(isFailed_(subject, text) ? { status: 'failed' } : {}),
     kind: p.kind || 'spend',
     amount: p.amount,
     currency: p.currency || 'IDR',
@@ -91,6 +109,52 @@ function parseReceipt(e) {
     ref: p.ref || '',
     account: acc.account,
     to_account: acc.to_account,
+  };
+}
+
+// ---------------------------------------------------------------- card statements
+
+const STATEMENT_SUBJECT = /\b(e-?statement|e-?billing|lembar tagihan|tagihan kartu kredit|billing statement|card statement|credit card statement|credit card bill|ringkasan tagihan|informasi tagihan|pemberitahuan tagihan)\b/i;
+const CARD_WORDS = /\b(kartu kredit|credit card|card statement|cc)\b/i;
+const MONTHS_ = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6, jul: 7, aug: 8, agu: 8, agt: 8, sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, des: 12 };
+
+/** "12/12/2026", "12-12-26", "12 Des 2026", "12 December 2026" → "2026-12-12" (day first, as Indonesian banks write it). */
+function statementDate_(raw) {
+  const m = String(raw || '').match(/(\d{1,2})[\s\/\-.]+(\d{1,2}|[A-Za-z]{3,9})[\s\/\-.]+(\d{2,4})/);
+  if (!m) return '';
+  const d = Number(m[1]);
+  const mon = /^\d+$/.test(m[2]) ? Number(m[2]) : MONTHS_[m[2].slice(0, 3).toLowerCase()] || 0;
+  let y = Number(m[3]);
+  if (y < 100) y += 2000;
+  if (!(d >= 1 && d <= 31 && mon >= 1 && mon <= 12 && y >= 2000)) return '';
+  return y + '-' + String(mon).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+
+/** The value after a label like "Tanggal Jatuh Tempo : 12/12/2026" (same line or the next one). */
+function labelledAfter_(text, re) {
+  const m = re.exec(text);
+  if (!m) return '';
+  return text.slice(m.index + m[0].length, m.index + m[0].length + 60).replace(/^[\s:\-]+/, '');
+}
+
+/**
+ * A credit card statement email → { kind: 'statement', account: 'CC Mandiri', due: 'YYYY-MM-DD', statementDate, amount }.
+ * Stored as a note in the skipped log (see storeParsed_), read back by cardStatements_.
+ */
+function parseCardStatement_(subject, from, text) {
+  const head = subject + '\n' + from + '\n' + text.slice(0, 1500);
+  if (!STATEMENT_SUBJECT.test(subject) || !CARD_WORDS.test(head)) return null;
+  const due = statementDate_(labelledAfter_(text, /(tanggal jatuh tempo|jatuh tempo pembayaran|jatuh tempo|payment due date|due date|batas (?:akhir )?pembayaran)/i));
+  const printed = statementDate_(labelledAfter_(text, /(tanggal (?:cetak|tagihan|statement|penagihan)|statement date|billing date|print date)/i));
+  const amt = money_(labelledAfter_(text, /(total tagihan(?: baru)?|tagihan baru|new balance|total amount due|total payment due|jumlah tagihan|total balance)/i));
+  if (!due && !printed && !amt) return null;
+  return {
+    kind: 'statement',
+    account: cardAccount_(head),
+    due: due,
+    statementDate: printed,
+    amount: amt ? amt.amount : 0,
+    currency: amt ? amt.currency : 'IDR',
   };
 }
 

@@ -43,6 +43,10 @@ export type Settings = {
   fixedStart?: 'empty';
   /** Fixed bills you ticked off by hand this cycle (paid in cash, say): "cycleStartISO|Category". */
   paidBills?: string[];
+  /** Failed transactions you restored anyway (they're filed under removed by default). */
+  keptFailed?: string[];
+  /** Bank transfers you marked as paying a credit card: { txId: 'CC BCA' }. */
+  ccPayments?: Record<string, string>;
   /** No-spend / beat-last-cycle mini-quests per category from `start` (YYYY-MM-DD). */
   challenges?: { category: string; start: string; days?: number; kind?: 'nospend' | 'beat_last'; target?: number }[];
   /** Share of income to keep unplanned in a cycle's plan, as a buffer (default 10). */

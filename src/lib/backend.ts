@@ -2,7 +2,7 @@ import { run } from './gas';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { addDays, startOfToday, toISO } from './format';
 import type { Market, Prices, Snap, Trade, TradeUpdate } from '../screens/invest/model';
-import type { InstallmentPlan, TxRow } from '../data/transactions';
+import type { CardStatement, InstallmentPlan, TxRow } from '../data/transactions';
 import type { Subscription } from './subscriptions';
 
 export type GmailConnection = {
@@ -52,6 +52,8 @@ export type UserData = {
   snaps: Snap[];
   /** Imported Gmail receipts from the start of the previous pay cycle. */
   txRows: TxRow[];
+  /** Each credit card's latest statement email: due date and amount. */
+  cardStatements?: CardStatement[];
   gmail: GmailConnection;
 };
 
@@ -61,7 +63,7 @@ export type ReceiptFile = { name: string; mime: string; data: string };
 export type Backend = {
   load(since: Date): Promise<UserData>;
   /** Re-read imported transactions and Gmail status (after a sync). */
-  loadImports(since: Date): Promise<Pick<UserData, 'txRows' | 'gmail'>>;
+  loadImports(since: Date): Promise<Pick<UserData, 'txRows' | 'gmail' | 'cardStatements'>>;
   saveSettings(s: Settings): Promise<void>;
   /** `category: null` removes the override. */
   setOverride(txId: string, category: string | null): Promise<void>;
@@ -233,6 +235,7 @@ type State = {
   prices: Prices | null;
   snaps: { day: string; value: number; contributed: number }[];
   txRows: TxRow[];
+  cardStatements?: CardStatement[];
   gmail: GmailConnection;
 };
 
@@ -260,6 +263,7 @@ export const backend: Backend = {
       prices: s.prices ?? defaultPrices(),
       snaps: s.snaps.map(r => ({ d: r.day, v: r.value, c: r.contributed })).sort((a, b) => a.d.localeCompare(b.d)),
       txRows: s.txRows,
+      cardStatements: s.cardStatements ?? [],
       gmail: s.gmail,
     };
   },

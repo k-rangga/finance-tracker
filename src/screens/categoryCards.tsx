@@ -605,7 +605,9 @@ export function BillItem({
     const t = setTimeout(() => setJustPaid(false), 1200);
     return () => clearTimeout(t);
   }, [justPaid]);
-  const { c, cur, lim, mine, last } = r;
+  const { c, cur, mine, last } = r;
+  // A bill with no monthly plan carries its own cost as its limit (see computeBudget): treat it as no plan here.
+  const lim = c.unplanned ? 0 : r.lim;
   const dueTotal = sum(due.map(x => x.amount));
   const status: 'paid' | 'due' | 'none' = cur > 0 || marked ? 'paid' : due.length ? 'due' : 'none';
   const over = lim > 0 && cur > lim ? cur - lim : 0;

@@ -14,9 +14,15 @@ import {
   buildLocalCompactedSummary,
   chatContext,
   estimateChatContextUsage,
+  extractFollowUps,
+  salvageReplyJson,
   shouldUseDeepMode,
+  whatIfChip,
+  withWhatIfChip,
   type ChatMessage,
 } from './chat';
+import { categoryMath } from './categoryMath';
+import { parseWhatIfPrompt } from './whatIf';
 
 let passed = 0;
 const test = (name: string, fn: () => void) => {
@@ -199,6 +205,100 @@ test('shouldUseDeepMode auto-routes simple lookups vs deep reasoning and include
     now: sat,
   });
   assert.equal(ctx.transactions[0].note, 'Team lunch reimbursed Monday');
+});
+
+
+test('salvageReplyJson reads a reply cut off mid-JSON and drops the half sentence', () => {
+  const cut = '{\n"reply": "Keeping them separate helps you spot the difference. Merging works well if you prefer simpler tracking. Right now,';
+  const r = salvageReplyJson(cut)!;
+  assert.equal(r.reply, 'Keeping them separate helps you spot the difference. Merging works well if you prefer simpler tracking.');
+  const withChips = '{"reply": "Yes \\u2014 about **Rp 64.000** each.\\nEnjoy!", "actions": [], "followUps": ["Show Cafe trend", "Which cafe costs most?", "Show me the';
+  const r2 = salvageReplyJson(withChips)!;
+  assert.equal(r2.reply, 'Yes — about **Rp 64.000** each.\nEnjoy!');
+  assert.deepEqual(r2.followUps, ['Show Cafe trend', 'Which cafe costs most?']);
+  assert.equal(salvageReplyJson('Plain answer, no JSON.'), null);
+  // Stored messages that still hold raw JSON render as clean text.
+  assert.equal(extractFollowUps('{"reply": "All good.", "followUps": ["Next?"]}').reply, 'All good.');
+});
+
+test('categoryMath answers per-visit, after-purchase and daily room questions from real numbers', () => {
+  const now = new Date(2026, 10, 29, 10, 0, 0);
+  const cycle = getCycle(now);
+  const prevCycle = getCycle(addDays(cycle.start, -1));
+  const budget = computeBudget({
+    cycle,
+    prevCycle,
+    transactions: [makeTx('c1', '2026-11-27', 219_620, 'Huisman', 'Cafe'), makeTx('d1', '2026-11-28', 246_100, 'Pecel Lele', 'Dining')],
+    prevTransactions: [],
+    bills: [],
+    recat: {},
+    links: {},
+    shares: {},
+    warnAt: 80,
+    income: baseSettings.income,
+  });
+  const cafe = budget.cats.find(c => c.name === 'Cafe')!;
+  const left = Math.round(cafe.limit - cafe.spent);
+  const days = cycle.daysLeft + 1;
+
+  const occ = categoryMath('If I am planning to do 5 more cafe occasions, how much budget per cafe in this cycle?', budget, cycle, 'IDR')!;
+  assert.equal(occ.kind, 'occasions');
+  assert.equal(occ.rows[0].name, 'Cafe');
+  assert.equal(occ.rows[0].perOccasion, Math.round(left / 5));
+
+  const buy = categoryMath('If i buy coffee today for 80k how much my spending for the rest of the month on that area', budget, cycle, 'IDR')!;
+  assert.equal(buy.kind, 'purchase');
+  assert.equal(buy.rows[0].afterPurchase, left - 80_000);
+  assert.equal(buy.rows[0].perDayAfter, Math.round(Math.max(0, left - 80_000) / days));
+
+  const both = categoryMath('For each dining and takeout, how much i can spend daily', budget, cycle, 'IDR')!;
+  assert.equal(both.kind, 'allowance');
+  assert.deepEqual(both.rows.map(r => r.name), ['Dining', 'Take out']);
+
+  // A follow-up keeps the category from the earlier question.
+  const follow = categoryMath('and if it is only 3 times?', budget, cycle, 'IDR', ['5 more cafe visits, how much each?'])!;
+  assert.equal(follow.rows[0].name, 'Cafe');
+  assert.equal(follow.rows[0].perOccasion, Math.round(left / 3));
+
+  // Trims and past-tense questions are left to the What-If card and the regular answer.
+  assert.equal(categoryMath('What if I trim Cafe 20%?', budget, cycle, 'IDR'), null);
+  assert.equal(categoryMath('How much did I spend on cafe?', budget, cycle, 'IDR'), null);
+
+  // The what-if chip always parses into an interactive scenario.
+  for (const isId of [false, true]) {
+    const chip = whatIfChip({ question: 'Cafe', budget, currency: 'IDR', isId });
+    const spec = parseWhatIfPrompt(chip, budget, baseSettings);
+    assert.equal(spec?.kind, 'category_trim', chip);
+    const capChip = whatIfChip({ question: 'how am I doing?', budget, currency: 'IDR', isId });
+    assert.equal(parseWhatIfPrompt(capChip, budget, baseSettings)?.kind, 'daily_cap', capChip);
+  }
+  assert.deepEqual(withWhatIfChip(['A?', 'What if I spend less?', 'B?', 'C?'], 'What if I trim Cafe 20%?'), ['A?', 'B?', 'What if I trim Cafe 20%?']);
+  assert.equal(parseWhatIfPrompt('Can you change my / day spending to 250 k?', budget, baseSettings)?.kind, 'daily_cap');
+});
+
+test('a fixed bill with no monthly plan counts as planned at its cost, so totals agree everywhere', () => {
+  const now = new Date(2026, 10, 29, 10, 0, 0);
+  const cycle = getCycle(now);
+  const prevCycle = getCycle(addDays(cycle.start, -1));
+  // With no income, no category has a % plan: Insurance paid this cycle has no monthly plan yet.
+  const empty = computeBudget({
+    cycle,
+    prevCycle,
+    transactions: [makeTx('h1', '2026-11-25', 4_500_000, 'Kos Setiabudi', 'Insurance')],
+    prevTransactions: [],
+    bills: [],
+    recat: {},
+    links: {},
+    shares: {},
+    warnAt: 80,
+    income: 0,
+  });
+  const ins = empty.cats.find(c => c.name === 'Insurance')!;
+  assert.equal(ins.unplanned, true);
+  assert.equal(ins.limit, 4_500_000);
+  assert.equal(ins.status.key, 'ok');
+  // Nothing reads as overspending just because a bill was paid without a plan.
+  assert.equal(empty.budget - empty.spent, 0);
 });
 
 console.log(`\nall passed (${passed})`);

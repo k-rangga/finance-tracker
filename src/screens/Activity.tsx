@@ -24,6 +24,7 @@ import { UpcomingBills } from '../components/UpcomingBills';
 import { C } from '../lib/tokens';
 import { CATEGORIES, catFilter, categoryByName, categoryLabel, CC_PAYMENT_CATEGORY, OTHER_CATEGORIES, parseCatFilter } from '../data/categories';
 import { isCard, merchantKey, type Bill } from '../data/transactions';
+import { guessCard, knownCards } from '../lib/cards';
 import type { Subscription } from '../lib/subscriptions';
 import { useApplyAll } from './applyScope';
 import { useGuesses, type Guess } from '../lib/guesses';
@@ -70,7 +71,7 @@ type Props = {
   plans?: PlanView[];
 };
 
-type Popover = 'link' | 'share' | 'cat' | 'more' | 'note';
+type Popover = 'link' | 'share' | 'cat' | 'more' | 'note' | 'card';
 
 /**
  * A row popover that would end behind the phone tab bar (or below the window) opens upward instead.
@@ -729,9 +730,17 @@ export function Activity({
                     {removedHere.map(t => (
                       <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 18px', color: C.textMuted }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginRight: 'auto', minWidth: 0 }}>
-                          <span style={{ fontSize: 14, fontWeight: 600, textDecoration: 'line-through' }}>{t.title}</span>
+                          <span style={{ fontSize: 14, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                            <span style={{ textDecoration: 'line-through', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</span>
+                            {t.failed && (
+                              <span className={s.badge} style={{ background: C.redTint, color: C.redInk, flex: 'none', padding: '1px 8px', borderRadius: 999, fontSize: 12, fontWeight: 600 }} title="Your bank reported this transaction as failed, so no money moved">
+                                Failed
+                              </span>
+                            )}
+                          </span>
                           <span style={{ fontSize: 13 }}>
                             {dayLabel(t.date)}, {t.cat}, {full(t.amount)}
+                            {t.failed ? ', not charged' : ''}
                           </span>
                         </div>
                         <button type="button" className={s.btnOutline} onClick={() => onRemove(t.id, false)} style={{ flex: 'none' }}>
@@ -1006,7 +1015,7 @@ type RowProps = {
 };
 
 function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, onShare, onRemove, onPlan, onUnplan, alreadyRecurring, onMakeRecurring, onNewCategory, expenses, popover, setPopover, compact, usualAccount, onNotice }: RowProps) {
-  const { installments, notes, setNote, receipts, attachReceipt, removeReceipt } = useData();
+  const { installments, notes, setNote, receipts, attachReceipt, removeReceipt, txRows, cardStatements } = useData();
   /** The installment plan this row is (a purchase you split) or pays into (a monthly payment), from the one schedule. */
   const { views: plans, openSchedule, untrack } = usePlans();
   const receipt = receipts[receiptTxId(t)];
@@ -1026,7 +1035,19 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
   };
   const [viewing, setViewing] = useState(false);
   const viewReceipt = () => receipt && setViewing(true);
-  const { full } = useSettings();
+  const { full, settings, update } = useSettings();
+  /** Card payments you marked by hand: which card this transfer paid, if any. */
+  const markedCard = settings.ccPayments?.[t.id] ?? null;
+  const cardChoices = knownCards(txRows, settings.cards, cardStatements);
+  const cardGuess = guessCard(t.title, cardChoices);
+  const cardOrder = cardGuess ? [cardGuess, ...cardChoices.filter(c => c !== cardGuess)] : cardChoices;
+  const setCardPayment = (card: string | null) => {
+    const next = { ...(settings.ccPayments ?? {}) };
+    if (card) next[t.id] = card;
+    else delete next[t.id];
+    update({ ccPayments: next });
+    onNotice(card ? `Marked as a payment to ${card}: it settles that card's bill and isn't spending.` : 'Back to a regular transaction.');
+  };
   const note = notes[t.id];
   const c = categoryByName(t.cat);
   const ic = iconChip(t.cat);
@@ -1105,6 +1126,12 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
           ['Remove receipt', () => (removeReceipt(receiptTxId(t)), onNotice('Receipt removed. It stays in Drive\'s trash for 30 days'))],
         ] as Item[])
       : [['Attach receipt…', () => filePick.current?.click()] as Item]),
+    // A bank transfer that paid a credit card bill: pick the card (guessed from the bank in its name).
+    ...(markedCard
+      ? [['Not a card payment', () => setCardPayment(null)] as Item]
+      : !t.isIncome && !t.isCcPayment && !isCard(t.account) && !t.plan && !t.isInstallment
+        ? [['Paid a credit card…', () => setPopover('card')] as Item]
+        : []),
     // A monthly payment is part of its plan; it's removed by making the purchase one purchase again.
     ...(t.plan ? [] : [['Remove transaction', onRemove] as Item]),
   ];
@@ -1197,6 +1224,31 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
             }}
             onNew={onNewCategory}
           />
+        )}
+        {popover === 'card' && (
+          <MoreMenu title="Which card did this pay?" onClose={() => setPopover(null)}>
+            {cardChoices.length === 0 && (
+              <span style={{ padding: '8px 14px', fontSize: 13, color: C.textMuted }}>No cards yet. Add one in Settings, under Connections.</span>
+            )}
+            {cardOrder.map(name => (
+              <button
+                key={name}
+                type="button"
+                role="menuitem"
+                className={s.pickRow}
+                style={{ fontSize: 14, fontWeight: 600, color: C.text }}
+                onClick={() => {
+                  setCardPayment(name);
+                  setPopover(null);
+                }}
+              >
+                <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, whiteSpace: 'nowrap' }}>
+                  {name}
+                  {name === cardGuess ? <span style={{ fontSize: 12, fontWeight: 500, color: C.textMuted }}>Matches the bank name</span> : null}
+                </span>
+              </button>
+            ))}
+          </MoreMenu>
         )}
         {popover === 'share' && (
           <ShareEditor

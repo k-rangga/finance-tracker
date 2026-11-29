@@ -49,9 +49,10 @@ const ACTIONS = {
     prices: props_('prices', null),
     snaps: readTable_('snapshots'),
     txRows: transactionsSince_(p.since),
+    cardStatements: cardStatements_(),
     gmail: gmailStatus_(),
   }),
-  getImports: p => ({ txRows: transactionsSince_(p.since), gmail: gmailStatus_() }),
+  getImports: p => ({ txRows: transactionsSince_(p.since), cardStatements: cardStatements_(), gmail: gmailStatus_() }),
 
   saveSettings: p => {
     setProps_('settings', p.settings);
@@ -339,6 +340,21 @@ function shares_() {
   return out;
 }
 
+/** The latest statement seen for each credit card (from the skipped log): its due date, statement date and amount. */
+function cardStatements_() {
+  const latest = {};
+  readTable_('skipped').forEach(r => {
+    const parts = String(r.reason || '').split('|');
+    if (parts[0] !== 'card statement' || !parts[1]) return;
+    const row = { account: parts[1], due: parts[2] || null, statementDate: parts[3] || null, amount: Number(parts[4]) || 0, seenAt: r.seen_at || '' };
+    const key = row.due || row.statementDate || row.seenAt;
+    const prev = latest[row.account];
+    const prevKey = prev ? prev.due || prev.statementDate || prev.seenAt : '';
+    if (!prev || key > prevKey) latest[row.account] = row;
+  });
+  return Object.keys(latest).sort().map(k => latest[k]);
+}
+
 function transactionsSince_(since) {
   const from = since ? new Date(since).getTime() : 0;
   return readTable_('transactions')
@@ -349,7 +365,9 @@ function transactionsSince_(since) {
       const acc = accounts_(r, [r.sender, r.subject, r.title].join('\n'));
       // Broker transfers stored before the Investment category existed move to it too.
       const category = investmentCategory_({ kind: r.kind, category: acc.category, title: r.title });
-      return { id: r.id, occurred_at: r.occurred_at, title: r.title, category: category, amount: r.amount, currency: r.currency, source: r.source, account: acc.account, to_account: acc.to_account || null };
+      // Failed transactions (stored before this check too, from their subject) go straight to removed in the app.
+      const failed = r.kind === 'failed' || isFailed_(r.subject, '');
+      return { id: r.id, occurred_at: r.occurred_at, title: r.title, category: category, amount: r.amount, currency: r.currency, source: r.source, account: acc.account, to_account: acc.to_account || null, status: failed ? 'failed' : null };
     });
 }
 

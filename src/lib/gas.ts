@@ -67,6 +67,8 @@ type Dev = Record<string, unknown> & {
   snapshots: { day: string }[];
   /** Sample imported rows for working on the UI locally (set by hand in localStorage). */
   txRows?: unknown[];
+  /** Sample card statements (same shape as the server's cardStatements). */
+  cardStatements?: unknown[];
 };
 
 function devLoad(): Dev {
@@ -91,9 +93,9 @@ async function devApi(action: string, p: unknown): Promise<unknown> {
   const gmail = { google_email: 'dev@localhost', label_name: (d.label as string) ?? null, last_synced_at: null, last_sync_status: null, last_sync_count: null };
   switch (action) {
     case 'getState':
-      return { email: 'dev@localhost', settings: d.settings ?? null, recat: d.overrides, links: d.links ?? {}, shares: d.shares ?? {}, notes: d.notes ?? {}, removed: d.removed ?? [], installments: d.installments ?? {}, rules: d.rules ?? {}, ruleSubs: d.ruleSubs ?? {}, subs: d.subs ?? {}, receipts: d.receipts ?? {}, subscriptions: d.subscriptions ?? {}, trades: d.trades, updates: d.updates ?? [], prices: d.prices ?? null, snaps: d.snapshots, txRows: d.txRows ?? [], gmail };
+      return { email: 'dev@localhost', settings: d.settings ?? null, recat: d.overrides, links: d.links ?? {}, shares: d.shares ?? {}, notes: d.notes ?? {}, removed: d.removed ?? [], installments: d.installments ?? {}, rules: d.rules ?? {}, ruleSubs: d.ruleSubs ?? {}, subs: d.subs ?? {}, receipts: d.receipts ?? {}, subscriptions: d.subscriptions ?? {}, trades: d.trades, updates: d.updates ?? [], prices: d.prices ?? null, snaps: d.snapshots, txRows: d.txRows ?? [], cardStatements: d.cardStatements ?? [], gmail };
     case 'getImports':
-      return { txRows: d.txRows ?? [], gmail };
+      return { txRows: d.txRows ?? [], cardStatements: d.cardStatements ?? [], gmail };
     case 'saveSettings':
       d.settings = q.settings;
       return save();

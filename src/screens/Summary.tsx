@@ -20,6 +20,7 @@ import { C } from '../lib/tokens';
 import { categoryByName, SAVINGS_CATEGORY, SAVINGS_TARGET_PCT, TRANSFER_CATEGORY } from '../data/categories';
 import type { Bill } from '../data/transactions';
 import { UpcomingBills } from '../components/UpcomingBills';
+import { nextDue } from '../lib/cards';
 import type { ActivityFilter } from './Activity';
 import { TargetIcon } from './categoriesExtras';
 import { CycleStoryModal, resolveVignetteScene, VignetteSvg } from './SummaryRituals';
@@ -827,6 +828,7 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
 /** Three interactive StatTiles (Maxie): Saved (with Rp progress), Bills to come (scrolls to bills), and Card bill (expandable per-card view). */
 function Tiles({ budget: b, onSavings, onBills }: { budget: Budget; onSavings: () => void; onBills: () => void }) {
   const { short, full, ofIncome, settings } = useSettings();
+  const { cardStatements } = useData();
   const [cardsOpen, setCardsOpen] = useState(false);
   const bills = b.bills;
   const billTotal = sum(bills.map(x => x.amount));
@@ -843,7 +845,14 @@ function Tiles({ budget: b, onSavings, onBills }: { budget: Budget; onSavings: (
       : b.saved > 0
         ? `${short(b.saved)} set aside`
         : 'No savings goal set';
-  const activeCards = b.cards.filter(c => c.owed > 0 || c.spent > 0 || c.lastBill > 0);
+  const activeCards = b.cards.filter(c => c.owed > 0 || c.spent > 0 || c.lastBill > 0 || c.paid > 0);
+  // Each card's next due date (from its statement email or the due day in Settings) and when you last paid it.
+  const dueOf = (account: string) => nextDue(account, settings.cards, cardStatements);
+  const nextCardDue = activeCards
+    .filter(c => c.owed > 0)
+    .map(c => ({ account: c.account, due: dueOf(c.account) }))
+    .filter((x): x is { account: string; due: Date } => !!x.due)
+    .sort((a, z) => a.due.getTime() - z.due.getTime())[0];
   const billsNote =
     bills.length === 0
       ? 'All clear until payday'
@@ -855,6 +864,8 @@ function Tiles({ budget: b, onSavings, onBills }: { budget: Budget; onSavings: (
   const cardsNote =
     owed <= 0
       ? 'All settled'
+      : nextCardDue
+        ? `${activeCards.length > 1 ? nextCardDue.account + ' due' : 'Due'} ${dayMonth(nextCardDue.due)}${cardInstallments > 0 ? ` · ${short(cardInstallments)} installments` : ''}`
       : cardInstallments > 0
         ? `Includes ${short(cardInstallments)} in installments`
         : activeCards.length > 1
@@ -931,19 +942,42 @@ function Tiles({ budget: b, onSavings, onBills }: { budget: Budget; onSavings: (
       </div>
       {cardsOpen && activeCards.length > 0 && (
         <div className={s.sxCardBreakdown} role="region" aria-label="Card bills breakdown">
-          {activeCards.map(c => (
-            <div key={c.account} className={s.sxCardBreakRow}>
-              <span className={s.ellipsis} style={{ fontWeight: 500, marginRight: 'auto' }}>
-                {c.account}
-              </span>
-              {c.carriedOver > 0 && <span className={s.sxCardBreakSub}>{short(c.carriedOver)} last bill</span>}
-              <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{full(Math.max(0, c.owed))}</span>
-            </div>
-          ))}
+          {activeCards.map(c => {
+            const due = dueOf(c.account);
+            const dates = [
+              c.paidOn && c.paid > 0 ? `Paid ${dayMonth(c.paidOn)}` : null,
+              due && c.owed > 0 ? `Due ${dayMonth(due)}` : null,
+            ].filter(Boolean);
+            return (
+              <div key={c.account} className={s.sxCardBreakRow}>
+                <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, marginRight: 'auto' }}>
+                  <span className={s.ellipsis} style={{ fontWeight: 500 }}>
+                    {c.account}
+                  </span>
+                  {dates.length > 0 ? (
+                    <span className={s.sxCardBreakSub}>{dates.join(' · ')}</span>
+                  ) : !settings.cards?.[c.account]?.due ? (
+                    <span className={s.sxCardBreakSub}>Add its due day in Settings</span>
+                  ) : null}
+                </span>
+                {c.carriedOver > 0 && <span className={s.sxCardBreakSub}>{short(c.carriedOver)} last bill</span>}
+                <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{c.owed > 0 ? full(c.owed) : 'Settled'}</span>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
   );
+}
+
+/** Bills sit at the bottom of a day's bar in a quiet slate, everyday spending in clay above it. */
+const FIXED_BAR = 'var(--category-9)';
+function dayBarFill(total: number, fixed: number) {
+  if (fixed <= 0) return 'var(--category-1)';
+  if (fixed >= total) return FIXED_BAR;
+  const p = Math.round((fixed / total) * 1000) / 10;
+  return `linear-gradient(to top, ${FIXED_BAR} 0 ${p}%, var(--category-1) ${p}% 100%)`;
 }
 
 /**
@@ -956,18 +990,29 @@ function DailyBars({ cycle, budget: b, onOpenDay }: { cycle: Cycle; budget: Budg
   const phone = useIsPhone();
   const [hover, setHover] = useState<number | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
+  const [scope, setScope] = useState<'all' | 'variable'>('all');
   const days = cycle.cycleDays;
-  const perDay = new Array<number>(days).fill(0);
+  // Bills (fixed categories) and everyday (variable) spending per day, so one big bill day doesn't read as overspending.
+  const fixedDay = new Array<number>(days).fill(0);
+  const varDay = new Array<number>(days).fill(0);
   const catsByDay: Record<string, number>[] = Array.from({ length: days }, () => ({}));
-  for (const t of b.txs)
-    if (t.offset >= 0 && t.offset < days && categoryByName(t.cat) && !t.isIncome && !t.isTransfer) {
-      perDay[t.offset] += t.net;
-      catsByDay[t.offset][t.cat] = (catsByDay[t.offset][t.cat] ?? 0) + t.net;
+  for (const t of b.txs) {
+    const cat = categoryByName(t.cat);
+    if (t.offset >= 0 && t.offset < days && cat && !t.isIncome && !t.isTransfer) {
+      if (cat.type === 'fixed') fixedDay[t.offset] += t.net;
+      else varDay[t.offset] += t.net;
+      if (scope === 'all' || cat.type === 'variable') catsByDay[t.offset][t.cat] = (catsByDay[t.offset][t.cat] ?? 0) + t.net;
     }
+  }
+  const hasFixed = fixedDay.slice(0, cycle.dayIdx + 1).some(v => v > 0);
+  const activeScope = hasFixed ? scope : 'all';
+  const perDay = activeScope === 'variable' ? varDay : varDay.map((v, i) => v + fixedDay[i]);
   const sofar = perDay.slice(0, cycle.dayIdx + 1);
   const zeroDays = sofar.filter(v => v === 0).length;
   const total = sum(sofar);
-  const avg = total / Math.max(1, cycle.dayN);
+  const fixedTotal = sum(fixedDay.slice(0, cycle.dayIdx + 1));
+  // The average line always follows everyday spending: bills are planned, so they shouldn't lift the daily pace.
+  const avg = sum(varDay.slice(0, cycle.dayIdx + 1)) / Math.max(1, cycle.dayN);
   // Leave generous headroom above the tallest bar so top value labels never clump into the subtitle.
   const maxBar = Math.max(...sofar, 0);
   const top = Math.max(avg * 1.6, maxBar * 1.22, 1);
@@ -991,12 +1036,14 @@ function DailyBars({ cycle, budget: b, onOpenDay }: { cycle: Cycle; budget: Budg
     added++;
   }
   // A spike: a day over 2.5× the average, named by its two biggest categories.
-  const spikeIdx = sofar.reduce((m, v, i) => (v > (sofar[m] ?? 0) ? i : m), 0);
-  const spike = sofar[spikeIdx] > avg * 2.5 && cycle.dayN >= 5 ? spikeIdx : null;
+  // Only everyday spending can spike: a bill landing on its due day is expected.
+  const varSofar = varDay.slice(0, cycle.dayIdx + 1);
+  const spikeIdx = varSofar.reduce((m, v, i) => (v > (varSofar[m] ?? 0) ? i : m), 0);
+  const spike = varSofar[spikeIdx] > avg * 2.5 && cycle.dayN >= 5 ? spikeIdx : null;
   const spikeText = (() => {
     if (spike == null) return '';
-    const cats = Object.entries(catsByDay[spike]).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([c]) => c);
-    return `${dayMonth(cycle.dateOf(spike))}: ${cats.length === 2 ? `${cats[0]} and ${cats[1].toLowerCase()}` : cats[0]}, ${short(sofar[spike])}`;
+    const cats = Object.entries(catsByDay[spike]).filter(([c]) => categoryByName(c)?.type === 'variable').sort((x, y) => y[1] - x[1]).slice(0, 2).map(([c]) => c);
+    return `${dayMonth(cycle.dateOf(spike))}: ${cats.length === 2 ? `${cats[0]} and ${cats[1].toLowerCase()}` : cats[0]}, ${short(varSofar[spike])}`;
   })();
   const shown = hover != null && hover < sofar.length ? hover : picked != null && picked < sofar.length ? picked : null;
   const tipPct = shown != null ? Math.min(88, Math.max(12, ((shown + 0.5) / Math.max(1, days)) * 100)) : 50;
@@ -1007,11 +1054,39 @@ function DailyBars({ cycle, budget: b, onOpenDay }: { cycle: Cycle; budget: Budg
     <ChartCard
       title="By day"
       wide
-      sub={`${dayMonth(cycle.start)} – ${dayMonth(cycle.today)}${zeroDays > 0 ? `, ${zeroDays} zero-spend ${zeroDays === 1 ? 'day' : 'days'}` : ''}`}
+      sub={
+        <>
+          {`${dayMonth(cycle.start)} – ${dayMonth(cycle.today)}${zeroDays > 0 ? `, ${zeroDays} zero-spend ${zeroDays === 1 ? 'day' : 'days'}` : ''}`}
+          {hasFixed && (
+            <span className={s.sxDayLegend}>
+              {activeScope === 'all' && (
+                <span>
+                  <i style={{ background: FIXED_BAR }} aria-hidden="true" />
+                  Bills {short(fixedTotal)}
+                </span>
+              )}
+              <span>
+                <i style={{ background: 'var(--category-1)' }} aria-hidden="true" />
+                Everyday {short(total - (activeScope === 'all' ? fixedTotal : 0))}
+              </span>
+            </span>
+          )}
+        </>
+      }
       right={
-        <span>
-          <strong style={{ color: C.text }}>{(phone ? short : full)(total)}</strong> in {cycle.dayN} {cycle.dayN === 1 ? 'day' : 'days'}
-        </span>
+        hasFixed ? (
+          <div className={s.sxMiniSeg} role="group" aria-label="Spending scope">
+            {(['all', 'variable'] as const).map(v => (
+              <button key={v} type="button" aria-pressed={activeScope === v} onClick={() => setScope(v)}>
+                {v === 'all' ? 'All' : 'Everyday'}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span>
+            <strong style={{ color: C.text }}>{(phone ? short : full)(total)}</strong> in {cycle.dayN} {cycle.dayN === 1 ? 'day' : 'days'}
+          </span>
+        )
       }
     >
       {spike != null && spikeText && (
@@ -1024,13 +1099,16 @@ function DailyBars({ cycle, budget: b, onOpenDay }: { cycle: Cycle; budget: Budg
       <div className={s.sxDayBars} style={{ height: phone ? 160 : 190 }} onMouseLeave={() => setHover(null)} role="img" aria-label={`Spending by day, ${full(total)} in ${cycle.dayN} days, average ${full(avg)} a day`}>
         {avg > 0 && (
           <span className={s.sxPlanLineMark} style={{ bottom: (avg / top) * 100 + '%' }} aria-hidden="true">
-            <span className={s.sxAvgLabel}>Avg {short(avg)}</span>
+            <span className={s.sxAvgLabel}>{activeScope === 'all' && hasFixed ? 'Everyday avg' : 'Avg'} {short(avg)}</span>
           </span>
         )}
         {shown != null && !(phone && picked === shown) && (
           <div className={s.mxTip} style={{ left: tipPct + '%', bottom: Math.min(92, Math.max(16, (sofar[shown] / top) * 100 + 8)) + '%' }} role="tooltip">
             <strong className={s.mxTipVal}>{full(sofar[shown])}</strong>
-            <span className={s.mxTipLabel}>{dayMonth(cycle.dateOf(shown))}</span>
+            <span className={s.mxTipLabel}>
+              {dayMonth(cycle.dateOf(shown))}
+              {activeScope === 'all' && fixedDay[shown] > 0 ? ` · bills ${short(fixedDay[shown])}` : ''}
+            </span>
           </div>
         )}
         {perDay.map((v, i) =>
@@ -1047,7 +1125,7 @@ function DailyBars({ cycle, budget: b, onOpenDay }: { cycle: Cycle; budget: Budg
                 haptic('tick', settings.quietMode);
                 setPicked(p => (p === i ? null : i));
               }}
-              aria-label={`${dayMonth(cycle.dateOf(i))}: ${full(v)}`}
+              aria-label={`${dayMonth(cycle.dateOf(i))}: ${full(v)}${activeScope === 'all' && fixedDay[i] > 0 ? `, of which bills ${full(fixedDay[i])}` : ''}`}
               aria-pressed={picked === i}
             >
               <span
@@ -1055,7 +1133,7 @@ function DailyBars({ cycle, budget: b, onOpenDay }: { cycle: Cycle; budget: Budg
                 style={{
                   position: 'relative',
                   height: v > 0 ? Math.max(4, (v / top) * 100) + '%' : 3,
-                  background: v === 0 ? C.divider : 'var(--category-1)',
+                  background: v === 0 ? C.divider : dayBarFill(v, activeScope === 'all' ? fixedDay[i] : 0),
                   outline: i === spike ? '2px solid var(--category-1)' : undefined,
                   outlineOffset: i === spike ? 2 : undefined,
                 }}
@@ -1092,6 +1170,7 @@ function DailyBars({ cycle, budget: b, onOpenDay }: { cycle: Cycle; budget: Budg
         <div className={s.sxDayPick}>
           <span>
             <strong style={{ color: C.text }}>{dayMonth(cycle.dateOf(picked))}</strong>: {full(sofar[picked])}
+            {activeScope === 'all' && fixedDay[picked] > 0 ? ` (bills ${short(fixedDay[picked])}, everyday ${short(varDay[picked])})` : ''}
             {pickedTopCat ? ` · top: ${pickedTopCat}` : ''}
           </span>
           <button type="button" className={s.textBtnSm} onClick={() => onOpenDay(toISO(cycle.dateOf(picked)))}>

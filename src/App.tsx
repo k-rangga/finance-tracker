@@ -14,7 +14,7 @@ import { addDays, dayLabel, dayMonth, ordinal, startOfToday, sum, tidyName, toIS
 import { useSettings } from './lib/settings';
 import { useData } from './lib/data';
 import { billKey, merchantKey, expectedBills, inCycle, installmentPayments, resolveSubs, toTransaction, withMerchantRules, type Bill, type Transaction } from './data/transactions';
-import { CATEGORIES, INSTALLMENT_CATEGORY, INSTALLMENTS_CATEGORY, SAVINGS_CATEGORY } from './data/categories';
+import { CATEGORIES, CC_PAYMENT_CATEGORY, INSTALLMENT_CATEGORY, INSTALLMENTS_CATEGORY, SAVINGS_CATEGORY } from './data/categories';
 import { InstallmentsAhead } from './screens/InstallmentsAhead';
 import { PlansProvider, ScheduleModal } from './components/Plans';
 import { detectInstallments, matchTracked, planBills, planViews, trackFound, withTrackedPlans } from './lib/installments';
@@ -92,8 +92,30 @@ export default function App() {
   // Recomputed when you change your payday in Settings.
   const cycle = useMemo(() => getCycle(today), [today, settings.payday?.day, settings.payday?.weekend]);
   const prevCycle = useMemo(() => getCycle(addDays(cycle.start, -1)), [cycle]);
-  const imported = useMemo(() => txRows.map(r => toTransaction(r, settings.currency, settings.fxRate)), [txRows, settings.currency, settings.fxRate]);
-  const removedIds = useMemo(() => new Set(removed), [removed]);
+  const imported = useMemo(() => {
+    const paid = settings.ccPayments ?? {};
+    return txRows.map(r => {
+      const t = toTransaction(r, settings.currency, settings.fxRate);
+      // A transfer you marked as paying a card is that card's bill payment (not spending, and it settles the card).
+      return paid[t.id] ? { ...t, category: CC_PAYMENT_CATEGORY, toAccount: paid[t.id], type: 'transfer' as const } : t;
+    });
+  }, [txRows, settings.currency, settings.fxRate, settings.ccPayments]);
+  // Failed transactions are removed automatically, unless you restored one.
+  const removedIds = useMemo(() => {
+    const kept = new Set(settings.keptFailed ?? []);
+    return new Set([...removed, ...imported.filter(t => t.failed && !kept.has(t.id)).map(t => t.id)]);
+  }, [removed, imported, settings.keptFailed]);
+  const failedIds = useMemo(() => new Set(imported.filter(t => t.failed).map(t => t.id)), [imported]);
+  /** Remove or restore: a failed transaction is restored by remembering you kept it. */
+  const removeTx = (txId: string, isRemoved: boolean) => {
+    if (failedIds.has(txId)) {
+      const kept = (settings.keptFailed ?? []).filter(id => id !== txId);
+      update({ keptFailed: isRemoved ? kept : [...kept, txId] });
+      if (!isRemoved && removed.includes(txId)) setRemoved(txId, false);
+      return;
+    }
+    setRemoved(txId, isRemoved);
+  };
   /** Your fixes by hand, plus your merchant rules for every other transaction of those merchants. */
   // Categories are in the deps: a rule naming a category you just made starts to apply.
   const fixedAndRules = useMemo(() => withMerchantRules(imported, fixed, rules), [imported, fixed, rules, settings.customCategories]);
@@ -706,7 +728,7 @@ export default function App() {
                 onAskMaxie={ask => setChat({ ask })}
               />
             )}
-            {tab === 'tx' && <Activity cycle={cycle} budget={budget} allTxs={allTxs} removedTxs={removedTxs} onRemove={setRemoved} filter={txFilter} setFilter={setTxFilter} onRecat={setOverride} onLink={setLink} onShare={setShare} onDismissBill={dismissBill} onMarkBillPaid={markBillPaid} fixedBillStatuses={fixedBillStatuses} subscriptions={subscriptions} plans={plans} />}
+            {tab === 'tx' && <Activity cycle={cycle} budget={budget} allTxs={allTxs} removedTxs={removedTxs} onRemove={removeTx} filter={txFilter} setFilter={setTxFilter} onRecat={setOverride} onLink={setLink} onShare={setShare} onDismissBill={dismissBill} onMarkBillPaid={markBillPaid} fixedBillStatuses={fixedBillStatuses} subscriptions={subscriptions} plans={plans} />}
             {tab === 'plan' && (
               <SavingsPlan
                 cycle={cycle}

@@ -297,9 +297,10 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, c
     <div className={s.splitGrid}>
       <div className={`${s.splitMain} ${s.catMain}`}>
         {(() => {
-          const rows = mode === 'cycle' ? [...variable, ...fixedAll.filter(r => !r.c.auto)] : variable;
-          const spent = sum(rows.map(r => r.cur));
-          const limit = sum(rows.map(r => r.lim));
+          // The cycle view uses the same totals as Summary and the projection: every category, fixed and everyday.
+          const rows = variable;
+          const spent = mode === 'cycle' ? budget.spent : sum(rows.map(r => r.cur));
+          const limit = mode === 'cycle' ? budget.budget : sum(rows.map(r => r.lim));
           const frac = mode === 'cycle' && budget.budget > 0 ? budget.paceToday / budget.budget : todayFrac;
           const days = cycle.daysLeft + 1;
           const topWatch = variable.find(r => r.st.key !== 'ok');

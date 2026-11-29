@@ -226,7 +226,7 @@ export function parseWhatIfPrompt(
 
   // 2. Daily Spend Cap ("cap my spending at 300k per day", "limit daily to 250k")
   if (
-    (/(\/day|per day|a day|daily|sehari|per hari|harian)/i.test(lower) || /\bcap(?:ped|ping)?\b/i.test(lower)) &&
+    (/(\/\s*day|per day|a day|daily|sehari|per hari|harian)/i.test(lower) || /\bcap(?:ped|ping)?\b/i.test(lower)) &&
     amounts.length >= 1 &&
     !/coffee|kopi|habit|week|minggu/i.test(lower)
   ) {

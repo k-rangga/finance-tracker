@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import s from '../styles/ui.module.css';
 import { IconChip, Modal, Options } from './ui';
 import { Select } from './Select';
@@ -9,6 +9,7 @@ import { DEFAULT_INCOME, useSettings, type Settings } from '../lib/settings';
 import type { Currency } from '../lib/format';
 import { applyTheme, getTheme, type Theme } from '../lib/theme';
 import { useData } from '../lib/data';
+import { CARD_BANKS, cardName, datesFromStatement, knownCards, newCards } from '../lib/cards';
 import { run } from '../lib/gas';
 import { googleConnectUrl } from '../lib/gmail';
 import { onVercel } from '../lib/supabase';
@@ -32,7 +33,7 @@ export function SettingsDialog({
   onEditCategory: (name: string) => void;
   onReplayOnboarding?: () => void;
 }) {
-  const { settings, update, full } = useSettings();
+  const { settings, update, full, short } = useSettings();
   const [d, setD] = useState<Settings>(settings);
   const [txt, setTxt] = useState<Record<NumKey, string>>(() => ({
     income: String(settings.income),
@@ -60,7 +61,9 @@ export function SettingsDialog({
     if (!problem) setPinDraft('');
   };
   /** Credit cards seen in your transactions, for their statement and due days. */
-  const { txRows, gmail } = useData();
+  const { txRows, gmail, cardStatements = [] } = useData();
+  /** Cards you added here this time (kept on screen until you give them a due day). */
+  const [addedCards, setAddedCards] = useState<string[]>([]);
   const [driveBusy, setDriveBusy] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
   const [delTxt, setDelTxt] = useState('');
@@ -85,7 +88,28 @@ export function SettingsDialog({
       setDelBusy(false);
     }
   };
-  const cardNames = [...new Set([...txRows.map(r => r.account ?? ''), ...Object.keys(settings.cards ?? {})])].filter(a => a.startsWith('CC ')).sort();
+  // Every card in your transactions, card bill payments and statement emails, plus any you add here.
+  const foundCards = knownCards(txRows, settings.cards, cardStatements);
+  const cardNames = [...new Set([...foundCards, ...addedCards])].sort();
+  const unsetCards = new Set(newCards(foundCards, settings.cards));
+  const statementOf = (name: string) => cardStatements.find(x => x.account === name);
+  // A card's statement email fills in its statement and due days the first time you open Settings.
+  useEffect(() => {
+    setD(p => {
+      const cards = { ...(p.cards ?? {}) };
+      let changed = false;
+      for (const name of foundCards) {
+        if (cards[name]?.due || cards[name]?.statement) continue;
+        const f = datesFromStatement(statementOf(name));
+        if (f.due || f.statement) {
+          cards[name] = { statement: f.statement ?? 0, due: f.due ?? 0 };
+          changed = true;
+        }
+      }
+      return changed ? { ...p, cards } : p;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardStatements.length]);
   const setCard = (name: string, key: 'statement' | 'due', text: string) => {
     const v = Math.max(0, Math.min(31, Math.round(Number(text.replace(/\D/g, '')) || 0)));
     setD(p => {
@@ -329,15 +353,30 @@ export function SettingsDialog({
           Your name is already included. Add other spellings or an account&apos;s last 4 digits, separated by commas. Money moved between your own accounts
           counts as a transfer, not spending.
         </span>
-        {cardNames.length > 0 && (
-          <>
+        <>
             <span className={s.setRowLabel} style={{ marginTop: 4 }}>
               Credit cards
             </span>
-            <span className={s.setHint}>Statement and due days from your card bill, so installments land in the right cycle.</span>
+            <span className={s.setHint}>
+              Statement and due days from your card bill, so installments land in the right cycle and Summary shows when each bill is due. Cards in your synced
+              emails show up here on their own.
+            </span>
             {cardNames.map((name, i) => (
               <div key={name} className={s.setCardRow} style={i === 0 ? { borderTop: 'none', paddingTop: 0 } : undefined}>
-                <span style={{ fontSize: 14, fontWeight: 600 }}>{name}</span>
+                <span style={{ fontSize: 14, fontWeight: 600, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span>
+                    {name}
+                    {unsetCards.has(name) && !d.cards?.[name]?.due && (
+                      <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 600, color: 'var(--clay-ink)' }}>New</span>
+                    )}
+                  </span>
+                  {statementOf(name)?.due && (
+                    <span style={{ fontSize: 12, fontWeight: 400, color: 'var(--ink-muted)' }}>
+                      Last bill due {statementOf(name)!.due!.slice(8, 10)}/{statementOf(name)!.due!.slice(5, 7)}
+                      {statementOf(name)!.amount > 0 ? `, ${short(statementOf(name)!.amount)}` : ''}
+                    </span>
+                  )}
+                </span>
                 <label className={s.field}>
                   <span>Statement day</span>
                   <input className={s.input} inputMode="numeric" placeholder="e.g. 18" value={d.cards?.[name]?.statement || ''} onChange={e => setCard(name, 'statement', e.target.value)} />
@@ -348,8 +387,17 @@ export function SettingsDialog({
                 </label>
               </div>
             ))}
-          </>
-        )}
+            <Select<string>
+              value=""
+              ariaLabel="Add a credit card"
+              placeholder="Add a card…"
+              options={CARD_BANKS.map(cardName)
+                .filter(n => !cardNames.includes(n))
+                .map(n => ({ value: n, label: n }))}
+              onChange={n => n && setAddedCards(a => [...a, n])}
+              style={{ alignSelf: 'flex-start' }}
+            />
+        </>
         <label className={s.field} style={{ marginTop: 4 }}>
           <span>Receipts folder (Google Drive link)</span>
           <input

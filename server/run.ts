@@ -19,9 +19,9 @@ const GMAIL_TABLES = ['transactions', 'skipped', 'overrides', 'shares', 'notes',
 const PREFETCH: Record<string, string[]> = {
   getState: [
     'removed', 'overrides', 'links', 'shares', 'notes', 'installments', 'category_rules', 'subs', 'receipts',
-    'subscriptions', 'trades', 'trade_updates', 'snapshots', 'transactions', 'config',
+    'subscriptions', 'trades', 'trade_updates', 'snapshots', 'transactions', 'config', 'skipped',
   ],
-  getImports: ['transactions'],
+  getImports: ['transactions', 'skipped'],
   getPerps: ['perp_fills', 'perp_funding', 'perp_notes', 'config'],
   syncPerps: ['perp_fills', 'perp_funding', 'perp_notes', 'config'],
   chooseLabel: GMAIL_TABLES,

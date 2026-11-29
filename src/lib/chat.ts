@@ -9,6 +9,7 @@ import type { FixedBillStatus } from './fixedBills';
 import { paceInsight, weekendSafeSplit } from './pace';
 import type { FortAssetsAlert, ImpulseSummary, LifestyleCreepSignal, WealthSnapshot } from './wealth';
 import type { WhatIfResult, WhatIfSpec } from './whatIf';
+import { categoriesInText, categoryMathForPrompt, type CategoryMath } from './categoryMath';
 
 /** A change Gemini suggests; shown as a card you apply yourself (see askGemini_ in apps-script/Gemini.js). */
 export type ChatAction =
@@ -57,6 +58,8 @@ export type ChatMessage = {
   appliedActions?: Record<number, AppliedActionState>;
   scenario?: WhatIfSpec;
   appliedScenario?: AppliedScenarioState;
+  /** Exact per-category numbers behind the answer (see categoryMath.ts), shown as a small card. */
+  categoryMath?: CategoryMath;
   followUps?: string[];
   mood?: 'happy' | 'curious' | 'steady';
   model?: string;
@@ -72,6 +75,12 @@ export type ChatAnswer =
  * pull them out into `followUps` so they always render as tappable chips instead of plain bullets.
  */
 export function extractFollowUps(rawReply: string, existing?: string[]): { reply: string; followUps: string[] } {
+  // A reply that is still the model's raw JSON (cut off mid-answer, or saved before this fix): read what's there.
+  const salvaged = salvageReplyJson(rawReply);
+  if (salvaged) {
+    rawReply = salvaged.reply;
+    existing = [...(existing ?? []), ...salvaged.followUps];
+  }
   const cleanChip = (s: string) => s.replace(/^[-*•]\s+|\d+[.)]\s+/, '').replace(/^["'“]|["'”]$/g, '').trim();
   const base = (existing ?? []).map(cleanChip).filter(x => x && x.length <= 75);
   const lines = String(rawReply || '').replace(/\r\n/g, '\n').split('\n');
@@ -102,6 +111,65 @@ export function extractFollowUps(rawReply: string, existing?: string[]): { reply
     if (merged.length >= 3) break;
   }
   return { reply, followUps: merged };
+}
+
+/**
+ * Read `{"reply": "...", "followUps": [...]}` even when the JSON is cut off part-way (the model ran out of room):
+ * the reply up to where it stopped, and every follow-up that finished. Null when the text isn't that JSON.
+ */
+export function salvageReplyJson(text: string): { reply: string; followUps: string[] } | null {
+  const t = String(text || '').trim().replace(/^```(?:json)?\s*/i, '');
+  if (!t.startsWith('{') || !/"reply"\s*:/.test(t)) return null;
+  try {
+    const out = JSON.parse(t.replace(/\s*```\s*$/, ''));
+    if (out && typeof out.reply === 'string')
+      return { reply: out.reply.trim(), followUps: Array.isArray(out.followUps) ? out.followUps.filter((x: unknown): x is string => typeof x === 'string') : [] };
+  } catch {
+    // Cut off: read the strings by hand below.
+  }
+  const readString = (from: number): { value: string; done: boolean; end: number } => {
+    let out = '';
+    for (let i = from; i < t.length; i++) {
+      const ch = t[i];
+      if (ch === '"') return { value: out, done: true, end: i + 1 };
+      if (ch !== '\\') {
+        out += ch;
+        continue;
+      }
+      const nx = t[++i];
+      if (nx === undefined) break;
+      if (nx === 'n') out += '\n';
+      else if (nx === 't') out += ' ';
+      else if (nx === 'u' && /^[0-9a-f]{4}$/i.test(t.slice(i + 1, i + 5))) {
+        out += String.fromCharCode(parseInt(t.slice(i + 1, i + 5), 16));
+        i += 4;
+      } else out += nx;
+    }
+    return { value: out, done: false, end: t.length };
+  };
+  const rm = /"reply"\s*:\s*"/.exec(t);
+  if (!rm) return null;
+  const reply = readString(rm.index + rm[0].length);
+  // Trim a half-written last sentence so the answer doesn't end mid-word.
+  let body = reply.value.trim();
+  if (!reply.done) {
+    const cut = Math.max(body.lastIndexOf('. '), body.lastIndexOf('.\n'), body.lastIndexOf('\n\n'));
+    if (cut > body.length * 0.4) body = body.slice(0, cut + 1).trim();
+  }
+  const followUps: string[] = [];
+  const fm = /"followUps"\s*:\s*\[/.exec(t);
+  if (fm) {
+    let i = fm.index + fm[0].length;
+    while (i < t.length) {
+      while (i < t.length && /[\s,]/.test(t[i])) i++;
+      if (t[i] !== '"') break;
+      const s = readString(i + 1);
+      if (!s.done) break;
+      followUps.push(s.value);
+      i = s.end;
+    }
+  }
+  return body ? { reply: body, followUps } : null;
 }
 
 /** Conversation context budget and auto-compaction thresholds. */
@@ -222,6 +290,7 @@ export function chatContext({
   lifestyleCreep,
   pyfStreak,
   whatIf,
+  categoryMath,
   now,
 }: {
   cycle: Cycle;
@@ -236,6 +305,7 @@ export function chatContext({
   lifestyleCreep?: LifestyleCreepSignal | null;
   pyfStreak?: number;
   whatIf?: WhatIfResult | null;
+  categoryMath?: CategoryMath | null;
   now?: Date;
 }) {
   const r = Math.round;
@@ -387,6 +457,7 @@ export function chatContext({
       limit: r(c.limit),
       spent: r(c.spent),
       lastCycleBySameDay: r(c.lastSameDays),
+      ...(c.type === 'variable' ? { left: r(Math.max(0, c.limit - c.spent)), perDayLeft: r(Math.max(0, c.limit - c.spent) / Math.max(1, cycle.daysLeft + 1)) } : {}),
       ...(settings.subcategories[c.name]?.length ? { subs: settings.subcategories[c.name] } : {}),
     })),
     bills: b.bills.map(x => ({ title: tidyName(x.title), category: x.category, amount: r(x.amount), date: toISO(x.date) })),
@@ -452,5 +523,45 @@ export function chatContext({
         }
       : {}),
     ...(whatIf ? { whatIfSimulation: whatIf.summaryForPrompt } : {}),
+    ...(categoryMath ? { categoryMath: categoryMathForPrompt(categoryMath) } : {}),
   };
+}
+
+/** "250k" / "1.5jt"-style short amount for a chip the What-If parser can read back. */
+function chipAmount(v: number, currency: Settings['currency'], isId: boolean): string {
+  if (currency !== 'IDR') return String(Math.round(v));
+  const k = Math.max(10, Math.round(v / 10_000) * 10);
+  return k >= 1000 ? `${Math.round(k / 100) / 10}${isId ? 'jt' : 'M'}` : `${k}${isId ? 'rb' : 'k'}`;
+}
+
+/**
+ * The third follow-up chip: always a "What if…" the What-If card understands, so tapping it opens the
+ * interactive chart. It follows the category in focus, and never repeats the scenario just shown.
+ */
+export function whatIfChip({
+  question,
+  budget: b,
+  currency,
+  isId,
+  shown,
+}: {
+  question: string;
+  budget: Budget;
+  currency: Settings['currency'];
+  isId: boolean;
+  shown?: WhatIfSpec | null;
+}): string {
+  const cat = categoriesInText(question, b)[0];
+  if (cat && !(shown?.kind === 'category_trim' && shown.category === cat)) return isId ? `Kalau aku kurangi ${cat} 20%?` : `What if I trim ${cat} 20%?`;
+  if (shown?.kind !== 'daily_cap' && b.safeDay > 0) {
+    const cap = chipAmount(b.safeDay * 0.85, currency, isId);
+    return isId ? `Kalau aku batasi ${cap} per hari?` : `What if I cap spending at ${cap} a day?`;
+  }
+  return isId ? 'Kalau aku 3 hari tanpa belanja?' : 'What if I do 3 no-spend days?';
+}
+
+/** Two of Maxie's own follow-ups plus the What-If chip, without repeats. */
+export function withWhatIfChip(followUps: string[], chip: string): string[] {
+  const own = followUps.filter(q => !/^(what if|kalau|seandainya|andaikan)\b/i.test(q.trim())).slice(0, 2);
+  return own.some(q => q.toLowerCase() === chip.toLowerCase()) ? own : [...own, chip];
 }
