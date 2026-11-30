@@ -5,6 +5,7 @@ import { Select } from './Select';
 import { Logo } from './Logo';
 import { IC, Icon } from './Icon';
 import { useData } from '../lib/data';
+import { useSettings, type SyncIntervalMin } from '../lib/settings';
 import {
   AUTO_LABEL,
   chooseLabel,
@@ -44,6 +45,24 @@ export function syncedAgo(iso: string | null): string {
   const d = Math.round(h / 24);
   return d + (d === 1 ? ' day ago' : ' days ago');
 }
+
+function nextCheckIn(iso: string | null): string | null {
+  if (!iso) return null;
+  const diffMin = Math.max(1, Math.round((new Date(iso).getTime() - Date.now()) / 60e3));
+  if (diffMin < 60) return `Next check in about ${diffMin} min`;
+  const hrs = Math.floor(diffMin / 60);
+  const rem = diffMin % 60;
+  if (rem < 10) return `Next check in about ${hrs} ${hrs === 1 ? 'hour' : 'hours'}`;
+  return `Next check in about ${hrs}h ${rem}m`;
+}
+
+const SYNC_INTERVALS: { value: SyncIntervalMin; label: string }[] = [
+  { value: 30, label: '30m' },
+  { value: 60, label: '1h' },
+  { value: 120, label: '2h' },
+  { value: 360, label: '6h' },
+  { value: 0, label: 'Manual' },
+];
 
 export const resultText = (r: SyncResult) => {
   const summary = formatSyncSummary(r, onVercel);
@@ -89,7 +108,10 @@ export function GmailDialog({
   onSyncBusy?: (busy: boolean) => void;
   onSyncError?: (err: SyncApiError | null) => void;
 }) {
-  const { gmail, refreshImports } = useData();
+  const { gmail, refreshImports, nextAutoSyncAt } = useData();
+  const { settings, update } = useSettings();
+  const syncOnOpen = settings.syncOnOpen !== false;
+  const syncIntervalMin: SyncIntervalMin = settings.syncIntervalMin ?? 120;
   const initialMode: 'auto' | 'label' = !gmail.label_name || gmail.label_name === AUTO_LABEL ? 'auto' : 'label';
   const [mode, setMode] = useState<'auto' | 'label'>(initialMode);
   const [labels, setLabels] = useState<string[] | null>(null);
@@ -517,36 +539,84 @@ export function GmailDialog({
         {/* Section 3: Auto-sync switch + single primary Sync CTA */}
         <div className={s.gmSection}>
           {gmail.label_name && (
-            <div className={s.gmToggleRow}>
-              <div className={s.gmToggleCopy}>
-                <span className={s.gmToggleTitle}>Auto-sync</span>
-                <span className={s.gmToggleSub}>
-                  {gmail.paused
-                    ? 'Paused — sync manually whenever you like'
-                    : 'Checks for new receipts every 2 hours'}
-                </span>
+            <>
+              <div className={s.gmToggleRow}>
+                <div className={s.gmToggleCopy}>
+                  <span className={s.gmToggleTitle}>Sync when opening app</span>
+                  <span className={s.gmToggleSub}>
+                    {gmail.paused
+                      ? 'Paused while auto-sync is off'
+                      : syncOnOpen
+                        ? 'Checks for new receipts right on the loading screen'
+                        : 'Only syncs on schedule or when you tap Sync now'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!gmail.paused && syncOnOpen}
+                  aria-label="Sync when opening app"
+                  className={s.gmSwitch}
+                  disabled={!!busy || gmail.paused}
+                  onClick={() => update({ syncOnOpen: !syncOnOpen })}
+                >
+                  <span className={s.gmSwitchThumb} aria-hidden="true" />
+                </button>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={!gmail.paused}
-                aria-label="Automatic 2-hour sync"
-                className={s.gmSwitch}
-                disabled={!!busy}
-                onClick={() =>
-                  run('pause', async () => {
-                    const nextPaused = !gmail.paused;
-                    await setGmailPaused(nextPaused);
-                    await refreshImports();
-                    return nextPaused
-                      ? 'Auto-sync paused — you can still sync manually anytime.'
-                      : 'Auto-sync is back on.';
-                  })
-                }
-              >
-                <span className={s.gmSwitchThumb} aria-hidden="true" />
-              </button>
-            </div>
+
+              <div className={s.gmToggleRow}>
+                <div className={s.gmToggleCopy}>
+                  <span className={s.gmToggleTitle}>Auto-sync schedule</span>
+                  <span className={s.gmToggleSub}>
+                    {gmail.paused
+                      ? 'Paused — sync manually whenever you like'
+                      : syncIntervalMin === 0
+                        ? 'Manual schedule while the app is open'
+                        : nextCheckIn(nextAutoSyncAt) ?? `Checks every ${syncIntervalMin < 60 ? `${syncIntervalMin} min` : `${syncIntervalMin / 60} hours`}`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!gmail.paused}
+                  aria-label="Automatic email sync"
+                  className={s.gmSwitch}
+                  disabled={!!busy}
+                  onClick={() =>
+                    run('pause', async () => {
+                      const nextPaused = !gmail.paused;
+                      await setGmailPaused(nextPaused);
+                      await refreshImports();
+                      return nextPaused
+                        ? 'Auto-sync paused — you can still sync manually anytime.'
+                        : 'Auto-sync is back on.';
+                    })
+                  }
+                >
+                  <span className={s.gmSwitchThumb} aria-hidden="true" />
+                </button>
+              </div>
+
+              {!gmail.paused && (
+                <div className={s.gmSchedBlock}>
+                  <div className={s.gmSeg} role="radiogroup" aria-label="Auto-sync frequency">
+                    {SYNC_INTERVALS.map(opt => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={syncIntervalMin === opt.value}
+                        className={s.gmSegBtn}
+                        data-active={syncIntervalMin === opt.value || undefined}
+                        onClick={() => update({ syncIntervalMin: opt.value })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
           {changed || !gmail.label_name ? (

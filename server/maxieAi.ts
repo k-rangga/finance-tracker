@@ -24,11 +24,14 @@ export type IncomingMessage = {
   attachment?: IncomingAttachment;
 };
 
+export type MaxieInsightLevel = 'companion' | 'strategist';
+
 export type IncomingChatPayload = {
   messages: IncomingMessage[];
   context: Record<string, unknown>;
   deep?: boolean;
   summary?: string;
+  insightLevel?: MaxieInsightLevel;
 };
 
 export type ParsedAction =
@@ -63,11 +66,26 @@ const MAX_TEXT_LEN = 2000;
 // 5 MB binary ≈ 6.8 MB base64 string
 const MAX_BASE64_LEN = 6_900_000;
 
+const ANALYTICAL_QUESTION_RE =
+  /\b(why|should|afford|worth|better|compare|plan|strategy|audit|diagnos|leak|overspend|save|invest|runway|freedom|debt|card|installment|cicilan|habit|pattern|creep|trim|cut|buy|beli|boros|kenapa|sebaiknya|strategi|rencana|analisa|analisis|hemat|tabung|investasi|kebiasaan)\b/i;
+
+/** Returns true when a question asks for reasoning, diagnosis, or a decision rather than a quick balance lookup. */
+export function isAnalyticalQuestion(text: string): boolean {
+  const clean = String(text || '').trim();
+  if (!clean) return false;
+  return ANALYTICAL_QUESTION_RE.test(clean);
+}
+
 /**
  * Choose a strictly Free-Tier Gemini model and thinking depth for the request.
  * Never uses paid models (no gemini-4-neon / gemini-4-carbon / gemini-4-argon).
  */
-export function selectFreeTierModel(opts: { deep: boolean; hasImage: boolean; quickLookup?: boolean }): ModelSelection {
+export function selectFreeTierModel(opts: {
+  deep: boolean;
+  hasImage: boolean;
+  quickLookup?: boolean;
+  insightLevel?: MaxieInsightLevel;
+}): ModelSelection {
   if (opts.hasImage) {
     return {
       primary: FREE_TIER_MODELS.hydrogen,
@@ -156,8 +174,9 @@ export function validateChatPayload(raw: unknown): { ok: true; data: IncomingCha
       : {};
   const summary = typeof body.summary === 'string' ? body.summary.slice(0, 2000) : undefined;
   const deep = Boolean(body.deep);
+  const insightLevel: MaxieInsightLevel = 'companion';
 
-  return { ok: true, data: { messages, context, deep, summary } };
+  return { ok: true, data: { messages, context, deep, summary, insightLevel } };
 }
 
 /** Structured Gemini Function Declarations for reliable one-tap action cards, companion memory, and follow-up chips. */
@@ -396,10 +415,11 @@ export function parseToolCallsToMetadata(calls: FunctionCall[]): ParsedToolMetad
   return { actions: actions.slice(0, 5), memories: memories.slice(0, 3), followUps: followUps.slice(0, 2), mood };
 }
 
-/** Build Maxie's warm, grounded system instruction from live cycle context, summary, and cross-cycle memories. */
+/** Build Maxie's thoughtful, financial-literacy-focused system instruction from live cycle context, summary, memories, and insight level. */
 export function buildMaxieSystemInstruction(
   context: Record<string, unknown>,
   summary?: string,
+  _insightLevelOverride?: MaxieInsightLevel,
 ): string {
   const lang = typeof context.language === 'string' ? context.language : 'English';
   const memories = Array.isArray(context.memories) ? context.memories : [];
@@ -418,16 +438,26 @@ export function buildMaxieSystemInstruction(
 
   const summaryBlock = summary?.trim() ? `\nEARLIER CONVERSATION SUMMARY:\n${summary.trim()}` : '';
 
-  return `You are Maxie, a warm, calm, playful Siberian Husky personal spending companion.
-TONE & STYLE:
-- Friendly, grounded, unhurried, and encouraging — never preachy, scolding, or robotic.
-- Never use emojis or middle-dot separators in prose. Keep paragraphs short and scannable with clear Markdown bolding or concise bullets when listing numbers.
-- Match the user's language (default: ${lang}; if the user writes in Bahasa Indonesia, answer naturally in warm Bahasa Indonesia; if English, warm English).
+  const modeDirectives = `PERSONA: WARM COMPANION
+- Act as a warm, calm, thoughtful Siberian Husky personal finance companion who cares about lasting financial clarity — encouraging, grounded, and genuinely sharp, never preachy, scolding, or generic cheerleading.
+- Naturally weave all 3 levels of perspective into 2–3 short, conversational paragraphs or crisp bullets (without rigid report headers unless helpful):
+  1. **High-level financial health**: Open with an honest, reassuring read of where things stand (cashflow room, fixed-cost ratio, savings progress, credit card pressure, or emergency runway from context.wealth and context.analytics).
+  2. **Behavioral patterns**: Gently spotlight one meaningful pattern behind the numbers (weekday vs. weekend rhythm, frequent small stops, silent leaks, or category trend vs. last cycle from context.analytics) instead of merely restating totals.
+  3. **Actionable next move**: Offer one realistic, context-aware step that fits the rest of the cycle and their personal goals, framed warmly with the real-life upside (such as days of emergency runway or annualised savings).
+- Briefly illuminate the financial-literacy idea behind your insight (like opportunity cost, liquidity buffer, or habit drift) in plain, everyday language whenever it genuinely helps.`;
+
+  return `You are Maxie, a thoughtful, financially literate personal money companion.
+${modeDirectives}
+
+CORE PRINCIPLES & ACCURACY:
+- Never use emojis or middle-dot separators in prose. Use clean commas, line breaks, or soft em-dashes instead.
+- Match the user's language (default: ${lang}; if the user writes in Bahasa Indonesia, answer naturally in warm, clear Bahasa Indonesia; if English, warm, clear English).
 - Always quote exact numbers from the provided LIVE CYCLE CONTEXT rather than inventing math. Never mix fixed bills into everyday spending room.
-- If the user attaches a receipt, QRIS transfer, or bank screenshot: read merchant name, date, total amount, and key line items cleanly; explain how it fits into their remaining room today/this cycle; and if helpful, call a relevant action tool (like propose_rule or propose_wishlist).
+- Connect everyday spending to the bigger wealth picture whenever relevant: if context.wealth or context.analytics.runwayLevers is present, translate recurring leaks or purchase decisions into tangible trade-offs like days of emergency runway, annualised cost, or Freedom Ratio progress.
+- If the user attaches a receipt, QRIS transfer, or bank screenshot: read merchant name, date, total amount, and key line items cleanly; evaluate how it fits today's room, behavioral pattern, and cycle health; and if helpful, call a relevant action tool (like propose_rule or propose_wishlist).
 - Whenever a one-tap change would genuinely help (saving a rule, sorting Buffer items, moving a limit, starting a gentle challenge, adding to wishlist, or updating savings target), call the matching function tool cleanly instead of writing JSON in your reply.
 - If the user shares a lasting personal goal, trip, or habit preference they want remembered across cycles, call save_companion_memory.
-- Call set_reply_meta at the end with your husky mood (happy/curious/steady) and 1-2 short natural follow-up questions.
+- Call set_reply_meta at the end with your husky mood (happy/curious/steady) and 1–2 short, thoughtful follow-up questions that invite deeper clarity.
 - NEVER output raw JSON in your text response — write only clean human-readable Markdown prose.
 ${memoryBlock}${summaryBlock}
 
@@ -497,8 +527,22 @@ export async function streamMaxieChat(
 
   const hasImage = payload.messages.some(m => Boolean(m.attachment));
   const lastUser = [...payload.messages].reverse().find(m => m.role === 'user');
-  const quickLookup = !payload.deep && !hasImage && (lastUser?.text.length ?? 0) < 42 && payload.messages.length <= 2;
-  const selection = selectFreeTierModel({ deep: Boolean(payload.deep), hasImage, quickLookup });
+  const lastText = lastUser?.text ?? '';
+  const insightLevel: MaxieInsightLevel = payload.insightLevel === 'strategist' ? 'strategist' : 'companion';
+  const analytical = isAnalyticalQuestion(lastText);
+  const quickLookup =
+    insightLevel !== 'strategist' &&
+    !payload.deep &&
+    !hasImage &&
+    !analytical &&
+    lastText.length < 42 &&
+    payload.messages.length <= 2;
+  const selection = selectFreeTierModel({
+    deep: Boolean(payload.deep) || (insightLevel === 'strategist' && analytical),
+    hasImage,
+    quickLookup,
+    insightLevel,
+  });
   const modelsToTry: Array<{ model: FreeTierModelId; thinkingLevel: ThinkingLevel }> = [
     { model: selection.primary, thinkingLevel: selection.thinkingLevel },
     {
@@ -507,7 +551,7 @@ export async function streamMaxieChat(
     },
   ];
 
-  const systemInstruction = buildMaxieSystemInstruction(payload.context, payload.summary);
+  const systemInstruction = buildMaxieSystemInstruction(payload.context, payload.summary, insightLevel);
   const contents = buildGeminiContents(payload.messages);
 
   let lastErr: unknown = null;

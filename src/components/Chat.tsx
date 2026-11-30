@@ -56,23 +56,23 @@ import type { FortAssetsAlert, ImpulseSummary, LifestyleCreepSignal, WealthSnaps
 /** Stop waiting after this long; per-model fetches abort at 22s and fall back automatically. */
 const TIMEOUT_MS = 45_000;
 
-/** What Maxie is doing, by how long it's been working: playful and warm, zero emojis. */
+/** What Maxie is doing, by how long it's been working: warm and grounded, zero emojis. */
 export const thinkingLabel = (secs: number, deep = false) =>
   secs < 2
     ? deep
       ? 'Taking a closer look…'
-      : 'Sniffing through your cycle…'
+      : 'Checking your cycle…'
     : secs < 5
       ? deep
-        ? 'Comparing your categories…'
+        ? 'Spotting patterns in your cycle…'
         : 'Checking the numbers…'
       : secs < 10
         ? deep
-          ? 'Double-checking the details…'
+          ? 'Weighing the trade-offs…'
           : 'Putting it together…'
         : secs < 20
           ? 'Almost there…'
-          : 'Still working — deeper questions can take a little longer…';
+          : 'Still working — deeper analysis can take a little longer…';
 
 /** Fallback husky mood when the model omits an explicit mood field. */
 function inferMood(text: string): MaxieMood {
@@ -289,8 +289,8 @@ function buildStarters(
       sub:
         wealth.runwayMonths > 0
           ? isId
-            ? `${wealth.runwayMonths.toFixed(1)} bln runway · ${wealth.freedomPct.toFixed(0)}% bebas`
-            : `${wealth.runwayMonths.toFixed(1)} mo runway · ${wealth.freedomPct.toFixed(0)}% freedom`
+            ? `${wealth.runwayMonths.toFixed(1)} bln runway, ${wealth.freedomPct.toFixed(0)}% bebas`
+            : `${wealth.runwayMonths.toFixed(1)} mo runway, ${wealth.freedomPct.toFixed(0)}% freedom`
           : isId
             ? 'Dana darurat & arus kas'
             : 'Emergency fund & cash flow',
@@ -311,11 +311,41 @@ function buildStarters(
   out.push({
     icon: IC.bag,
     title: isId ? 'Ke mana perginya?' : 'Where is it going?',
-    sub: topMerch ? `${topMerch.name} · ${short(topMerch.total)}` : isId ? 'Merchant terbesar' : 'Top merchants & habits',
+    sub: topMerch ? `${topMerch.name} — ${short(topMerch.total)}` : isId ? 'Merchant terbesar' : 'Top merchants & habits',
     prompt: isId ? 'Merchant dan kebiasaan mana yang paling banyak menyedot pengeluaran siklus ini?' : 'Which merchants and habits are taking the most this cycle?',
   });
 
   return out.slice(0, 4);
+}
+
+/** Structured Deep Think lenses: 1-tap financial-literacy workflows covering health, patterns, and next moves. */
+function buildDeepLenses(isId: boolean): Array<{ id: string; icon: string; label: string; prompt: string }> {
+  return [
+    {
+      id: 'diagnosis',
+      icon: IC.trend,
+      label: isId ? 'Diagnosis siklus' : 'Cycle diagnosis',
+      prompt: isId
+        ? 'Berikan diagnosis lengkap siklus ini: kondisi kesehatan keuanganku secara menyeluruh, pola perilaku yang paling menggerakkan pengeluaran, dan satu langkah paling berdampak sebelum gajian.'
+        : 'Give me a full cycle diagnosis: my high-level financial health, the behavioral patterns really driving my spending this cycle, and the highest-leverage adjustment before payday.',
+    },
+    {
+      id: 'stress-test',
+      icon: IC.shield,
+      label: isId ? 'Uji rencana beli' : 'Purchase stress-test',
+      prompt: isId
+        ? 'Bantu uji kesiapan kalau aku mau beli barang besar: berapa ruang amanku yang sebenarnya tanpa ganggu tabungan, runway darurat, atau bikin tagihan kartu kredit terasa berat?'
+        : 'Help me stress-test a bigger purchase: walk through how much room I truly have without touching savings, shrinking my emergency runway, or adding credit card pressure.',
+    },
+    {
+      id: 'leak-audit',
+      icon: IC.sparkle,
+      label: isId ? 'Audit kebocoran kecil' : 'Silent leak audit',
+      prompt: isId
+        ? 'Audit kebocoran kecil dan kebiasaan berulangku: transaksi kecil yang sering, selisih hari kerja vs akhir pekan, dan langganan — plus berapa hari tambahan runway kalau dirapikan.'
+        : 'Audit my silent leaks and recurring habits: frequent small merchants, weekday vs. weekend drift, and recurring charges — plus how many extra days of runway trimming them would buy.',
+    },
+  ];
 }
 
 type Props = {
@@ -375,11 +405,12 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
   const fileInput = useRef<HTMLInputElement>(null);
 
   const isId = settings.maxieLanguage === 'id';
+  const insightLevel = 'companion' as const;
   const memories = settings.maxieMemories ?? [];
   const starters = useMemo(() => buildStarters(cycle, budget, short, isId, wealth), [cycle, budget, short, isId, wealth]);
+  const deepLenses = useMemo(() => buildDeepLenses(isId), [isId]);
   const openingPulse = useMemo(() => buildOpeningPulse(cycle, budget, short, isId), [cycle, budget, short, isId]);
   const left = budget.budget - budget.spent - budget.fixedDue;
-  const bufferCount = useMemo(() => budget.txs.filter(t => t.cat === 'Buffer' && !t.isIncome && !t.isTransfer).length, [budget.txs]);
 
   const speechCtor =
     typeof window !== 'undefined'
@@ -588,12 +619,13 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
       // only when it isn't one does the question go to the What-If parser.
       const catMath = hasImage ? null : categoryMath(lastUserQ, budget, cycle, settings.currency, userQs.slice(0, -1));
       const parsedScenario = hasImage || catMath ? null : parseWhatIfPrompt(lastUserQ, budget, settings, wealth);
-      const useDeep = hasImage || shouldUseDeepMode(lastUserQ, Boolean(parsedScenario));
+      const useDeep = hasImage || shouldUseDeepMode(lastUserQ, Boolean(parsedScenario), insightLevel);
       setThinkingDeep(useDeep);
       const whatIfSim = parsedScenario ? simulateWhatIf(parsedScenario, { cycle, budget, settings, wealth }) : null;
       const freshCtx = chatContext({
         cycle,
         budget,
+        allTxs,
         settings,
         notes,
         withNotes: true,
@@ -605,6 +637,7 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
         pyfStreak,
         whatIf: whatIfSim,
         categoryMath: catMath,
+        insightLevel,
         now: new Date(),
       });
       let usedCompacted = compactedCount;
@@ -626,6 +659,7 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
       const a = await Promise.race([
         askGeminiStream(payloadMessages, freshCtx, {
           deep: useDeep,
+          insightLevel,
           summary: usedSummary,
           signal: ac.signal,
           onDelta: partial => {
@@ -839,53 +873,62 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
       >
         <header className={s.chatHead}>
           <span className={s.chatMark} style={{ overflow: 'hidden', padding: 0 }}>
-            <Logo size={32} mood={busy ? 'curious' : 'happy'} interactive />
+            <Logo size={30} mood={busy ? 'curious' : 'happy'} interactive />
           </span>
-          <span style={{ display: 'flex', flexDirection: 'column', marginRight: 'auto', minWidth: 0 }}>
-            <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 20, fontWeight: 500, lineHeight: '22px' }}>Maxie</strong>
+          <span className={s.chatHeadInfo}>
+            <strong className={s.chatHeadTitle}>Maxie</strong>
             <span className={s.chatHeadSub}>
               <strong style={{ color: left < 0 ? C.redInk : C.text, fontWeight: 600 }}>
                 {short(Math.abs(left))} {left < 0 ? 'over' : 'left'}
               </strong>
               {`, ${cycle.daysLeft + 1}d left`}
-              {bufferCount > 0 ? `, ${bufferCount} in Buffer` : `, ${Math.round(budget.savedPct)}% saved`}
             </span>
           </span>
-          <button
-            type="button"
-            className={s.chatMemBtn}
-            data-on={memoryOpen || memories.length > 0 || undefined}
-            aria-expanded={memoryOpen}
-            aria-label={isId ? 'Tujuan yang diingat Maxie' : 'Remembered goals'}
-            title={isId ? 'Tujuan yang diingat lintas siklus' : 'Goals Maxie remembers across cycles'}
-            onClick={() => setMemoryOpen(v => !v)}
-          >
-            <Icon d={IC.bookmark} size={14} />
-            <span>{memories.length > 0 ? `${memories.length}` : isId ? 'Ingatan' : 'Goals'}</span>
-          </button>
-          {messages.length > 0 && (
+          <div className={s.chatHeadActions}>
             <button
               type="button"
-              className={s.textBtnSm}
-              onClick={() => {
-                asking.current++;
-                abortRef.current?.abort();
-                setMessages([]);
-                setSummary('');
-                setCompactedCount(0);
-                setProblem(null);
-                setBusy(false);
-                setStreamingText('');
-                setAttachment(null);
-                writeSession(sessionKey, { messages: [], summary: '', compactedCount: 0 });
-              }}
+              className={s.chatHeadBtn}
+              data-on={memoryOpen || memories.length > 0 || undefined}
+              aria-expanded={memoryOpen}
+              aria-label={isId ? 'Tujuan yang diingat Maxie' : 'Remembered goals'}
+              title={isId ? 'Tujuan yang diingat lintas siklus' : 'Remembered goals'}
+              onClick={() => setMemoryOpen(v => !v)}
             >
-              New
+              <Icon d={IC.bookmark} size={16} />
+              {memories.length > 0 && <span className={s.chatHeadBadge}>{memories.length}</span>}
             </button>
-          )}
-          <button type="button" className={s.iconBtn} onClick={onClose} aria-label="Close" title="Close">
-            <Icon d={IC.close} size={18} />
-          </button>
+            {messages.length > 0 && (
+              <button
+                type="button"
+                className={s.chatHeadBtn}
+                aria-label={isId ? 'Mulai obrolan baru' : 'Start a fresh chat'}
+                title={isId ? 'Mulai obrolan baru' : 'Start a fresh chat'}
+                onClick={() => {
+                  asking.current++;
+                  abortRef.current?.abort();
+                  setMessages([]);
+                  setSummary('');
+                  setCompactedCount(0);
+                  setProblem(null);
+                  setBusy(false);
+                  setStreamingText('');
+                  setAttachment(null);
+                  writeSession(sessionKey, { messages: [], summary: '', compactedCount: 0 });
+                }}
+              >
+                <Icon d={IC.edit} size={16} />
+              </button>
+            )}
+            <button
+              type="button"
+              className={s.chatHeadBtn}
+              onClick={onClose}
+              aria-label={isId ? 'Tutup' : 'Close'}
+              title={isId ? 'Tutup' : 'Close'}
+            >
+              <Icon d={IC.close} size={17} />
+            </button>
+          </div>
         </header>
 
         {memoryOpen && (
@@ -978,6 +1021,17 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
                       <span className={s.chatStarterSub}>{st.sub}</span>
                     </button>
                   ))}
+                </div>
+                <div className={s.chatLensSection} aria-label={isId ? 'Analisis mendalam' : 'Deep think lenses'}>
+                  <span className={s.chatLensTitle}>{isId ? 'Analisis mendalam' : 'Deep think lenses'}</span>
+                  <div className={s.chatLensRow}>
+                    {deepLenses.map(lens => (
+                      <button key={lens.id} type="button" className={s.chatLensBtn} onClick={() => send(lens.prompt)}>
+                        <Icon d={lens.icon} size={13} color={C.clayInk} />
+                        <span>{lens.label}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             );
@@ -1425,11 +1479,11 @@ function ReplyWidget({
           ) : (
             <>
               <span data-active={active('weekday') || undefined}>
-                <span className={s.caption}>{isId ? 'Hari kerja' : 'Weekdays'}{active('weekday') ? (isId ? ' · hari ini' : ' · today') : ''}</span>
+                <span className={s.caption}>{isId ? 'Hari kerja' : 'Weekdays'}{active('weekday') ? (isId ? ', hari ini' : ', today') : ''}</span>
                 <strong style={{ opacity: active('weekday') ? 1 : 0.6 }}>{short(room.weekdayCap)}</strong>
               </span>
               <span data-active={active('weekend') || undefined}>
-                <span className={s.caption}>{isId ? 'Akhir pekan' : 'Weekends'}{active('weekend') ? (isId ? ' · hari ini' : ' · today') : ''}</span>
+                <span className={s.caption}>{isId ? 'Akhir pekan' : 'Weekends'}{active('weekend') ? (isId ? ', hari ini' : ', today') : ''}</span>
                 <strong style={{ opacity: active('weekend') ? 1 : 0.6 }}>{short(room.weekendCap)}</strong>
               </span>
             </>
@@ -1749,7 +1803,7 @@ function usePrepareAction(allTxs: TxView[]) {
       if (!(amount > 0)) return null;
       const preview =
         applied?.preview ??
-        `${from.name}: ${short(fromLimit)} → ${short(Math.max(0, fromLimit - amount))} · ${to.name}: ${short(toLimit)} → ${short(toLimit + amount)}`;
+        `${from.name}: ${short(fromLimit)} → ${short(Math.max(0, fromLimit - amount))}, ${to.name}: ${short(toLimit)} → ${short(toLimit + amount)}`;
       return {
         title: (
           <>
@@ -1833,7 +1887,7 @@ function usePrepareAction(allTxs: TxView[]) {
       const parts: string[] = [];
       if (saveChanged) parts.push(`Savings ${settings.savingsPct}% → ${rawSave}%`);
       if (invChanged) parts.push(`Invest ${settings.investPct}% → ${rawInv}%`);
-      const preview = applied?.preview ?? (parts.join(' · ') || 'Updated Pay-Yourself-First targets');
+      const preview = applied?.preview ?? (parts.join(', ') || 'Updated Pay-Yourself-First targets');
       return {
         title: <>Update Pay-Yourself-First targets</>,
         preview,

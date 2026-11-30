@@ -14516,4 +14516,295 @@ button.sumPulsePill:hover {
   }
 }
 
+/* ---- Maxie Chat: Tidy single-row header & Deep Think lenses ---- */
+.chatHeadInfo {
+  display: flex;
+  flex-direction: column;
+  margin-right: auto;
+  min-width: 0;
+  gap: 1px;
+}
+.chatHeadTitle {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--ink);
+}
+.chatHeadActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.chatHeadBtn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.chatHeadBtn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.chatHeadBtn[data-on] {
+  background: color-mix(in srgb, var(--clay) 11%, transparent);
+  color: var(--clay-ink);
+}
+.chatHeadBadge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--clay);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.chatLensSection {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chatLensTitle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: left;
+}
+.chatLensRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chatLensBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-000);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.chatLensBtn:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+
+/* ---- Interactive Loading Screen: Pettable Maxie, Shufflable Reflections & Live Sync Steps ---- */
+.bootHaloBtn {
+  padding: 0;
+  cursor: pointer;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
+}
+.bootHaloBtn:hover {
+  transform: translateY(-2px) scale(1.03);
+}
+.bootHaloBtn:active {
+  transform: scale(0.96);
+}
+.bootHaloBtn[data-boop] {
+  animation: bootBoop 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes bootBoop {
+  0% { transform: scale(1) rotate(0deg); }
+  30% { transform: scale(1.1) rotate(-4deg); }
+  65% { transform: scale(0.96) rotate(3deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+.bootWhisper {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 5px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--clay) 28%, var(--border));
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.16);
+  pointer-events: none;
+  animation: bootWhisperIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes bootWhisperIn {
+  from { opacity: 0; transform: translate(-50%, 6px) scale(0.95); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+.bootSpark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--clay);
+  pointer-events: none;
+  animation: bootSparkFly 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes bootSparkFly {
+  0% { opacity: 0.95; transform: translate(0, 0) scale(1); }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.2); }
+}
+.bootReflectionBtn {
+  border: none;
+  background: transparent;
+  padding: 6px 10px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: background-color 150ms ease;
+}
+.bootReflectionBtn:hover {
+  background: color-mix(in srgb, var(--clay) 7%, transparent);
+}
+.bootReflectionHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--text-muted);
+  opacity: 0.72;
+  transition: opacity 150ms ease, color 150ms ease;
+}
+.bootReflectionBtn:hover .bootReflectionHint {
+  opacity: 1;
+  color: var(--clay-ink);
+}
+.bootSteps {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.bootStep {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  opacity: 0.68;
+  transition: opacity 180ms ease, color 180ms ease;
+}
+.bootStep[data-active] {
+  opacity: 1;
+  color: var(--clay-ink);
+}
+.bootStep[data-done] {
+  opacity: 0.92;
+  color: var(--good);
+}
+.bootStepSep {
+  width: 14px;
+  height: 1px;
+  background: var(--border);
+}
+.bootActions {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 4px;
+}
+.bootEnterBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--clay) 38%, var(--border));
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 18px -10px color-mix(in srgb, var(--clay) 35%, transparent);
+  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease;
+  animation: bootFadeUp 260ms ease;
+}
+.bootEnterBtn:hover {
+  background: var(--clay-soft);
+  border-color: var(--clay);
+  transform: translateY(-1px);
+}
+.bootActionGhost {
+  border: none;
+  background: transparent;
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.bootActionGhost:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+@keyframes bootFadeUp {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ---- Gmail Dialog: Sync schedule frequency block ---- */
+.gmSchedBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: -4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bootHaloBtn[data-boop],
+  .bootWhisper,
+  .bootSpark,
+  .bootEnterBtn {
+    animation: none;
+  }
+}
+
+
 

@@ -485,4 +485,64 @@ test('Bills list: subscriptions in a fixed category say paid, set aside or late'
   assert.equal(by.grab, undefined);
 });
 
+test('chatContext analytics computes structure, weekend rhythm, silent leaks, multi-cycle trends, and strategist deep routing', () => {
+  const sat = new Date(2026, 10, 28, 11, 58, 0);
+  const cycle = getCycle(sat);
+  const prevCycle = getCycle(addDays(cycle.start, -1));
+  const currentTxs = [
+    makeTx('c1', '2026-11-26', 65_000, 'Kopi Kenangan', 'Cafe'),
+    makeTx('c2', '2026-11-27', 65_000, 'Kopi Kenangan', 'Cafe'),
+    makeTx('c3', '2026-11-28', 65_000, 'Kopi Kenangan', 'Cafe'),
+    makeTx('d1', '2026-11-28', 480_000, 'Union', 'Dining'),
+  ];
+  const prevTxs = makePrevWeekendWeightedTxs();
+  const budget = computeBudget({
+    cycle,
+    prevCycle,
+    transactions: currentTxs,
+    prevTransactions: prevTxs,
+    bills: [],
+    recat: {},
+    links: {},
+    shares: {},
+    warnAt: 80,
+    income: baseSettings.income,
+  });
+  const ctx = chatContext({
+    cycle,
+    budget,
+    settings: baseSettings,
+    notes: {},
+    withNotes: false,
+    now: sat,
+    allTxs: [
+      ...budget.txs,
+      ...prevTxs.map(t => ({
+        ...t,
+        cat: t.category,
+        net: t.amount,
+        reimb: 0,
+        isIncome: false,
+        isTransfer: false,
+        isCredit: false,
+      })),
+    ],
+    insightLevel: 'strategist',
+  });
+
+  assert.equal(ctx.insightLevel, 'strategist');
+  assert.ok(ctx.analytics.structure.fixedCostRatioPct >= 0);
+  assert.ok(ctx.analytics.rhythm.weekendAvgPerDay > ctx.analytics.rhythm.weekdayAvgPerDay);
+  assert.equal(ctx.analytics.silentLeaks?.[0]?.merchant, 'Kopi Kenangan');
+  assert.equal(ctx.analytics.silentLeaks?.[0]?.visits, 3);
+  assert.equal(ctx.analytics.silentLeaks?.[0]?.annualised, 195_000 * 12);
+  assert.ok(ctx.analytics.categoryTrends?.some(t => t.category === 'Dining' && (t.recentCycleAvg ?? 0) > 0));
+  assert.ok((ctx.analytics.runwayLevers.unitInRunwayDays ?? 0) > 0);
+
+  // Strategist mode keeps deeper reasoning on; companion mode reserves deep mode for analytical prompts.
+  assert.equal(shouldUseDeepMode('why am I overspending?', false, 'companion'), true);
+  assert.equal(shouldUseDeepMode('check today budget', false, 'companion'), false);
+  assert.equal(shouldUseDeepMode('check today budget', false, 'strategist'), true);
+});
+
 console.log(`\nall passed (${passed})`);

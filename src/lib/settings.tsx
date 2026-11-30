@@ -61,6 +61,8 @@ export type Settings = {
   notInstallments?: string[];
   /** The language Maxie answers in when it can't tell from what you wrote (plans, checks): English or Bahasa Indonesia. */
   maxieLanguage?: 'en' | 'id';
+  /** Maxie's analytical depth & voice in Chat: 'companion' (Warm Companion) or 'strategist' (Financial Strategist). */
+  maxieInsightLevel?: MaxieInsightLevel;
   /** Where you live (e.g. "Jakarta Selatan"), so Maxie can compare your spending with local prices. */
   city?: string;
   /** When you're paid: your pay cycle runs from one payday to the day before the next. Default the 25th. */
@@ -99,7 +101,15 @@ export type Settings = {
   tradeSources?: Record<string, TradeIdeaSource>;
   /** Cross-cycle personal goals and preferences Maxie remembers across pay cycles. */
   maxieMemories?: MaxieMemory[];
+  /** Sync fresh receipt emails right on the loading screen when opening the app (default true). */
+  syncOnOpen?: boolean;
+  /** Automatic in-app Gmail sync interval in minutes (0 = manual only, default 120 = every 2 hours). */
+  syncIntervalMin?: SyncIntervalMin;
 };
+
+export type MaxieInsightLevel = 'companion' | 'strategist';
+
+export type SyncIntervalMin = 0 | 30 | 60 | 120 | 360;
 
 export type MaxieMemory = { id: string; text: string; tag?: string; createdAt: string };
 
@@ -128,6 +138,8 @@ export const DEFAULT_SETTINGS: Settings = {
   receiptsFolder: '',
   notSubscriptions: [],
   cards: {},
+  syncOnOpen: true,
+  syncIntervalMin: 120,
 };
 
 type Ctx = {

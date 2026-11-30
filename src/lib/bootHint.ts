@@ -178,6 +178,17 @@ export function writeBootHint(hint: BootHint) {
   storage.set(BOOT_KEY, hint);
 }
 
+/** Return a deduplicated pool of reflections (personalized first, padded with calm defaults) for interactive shuffling. */
+export function getBootReflections(hint: BootHint | null): string[] {
+  const defaults = hint?.lang === 'id' ? FALLBACK_ID : FALLBACK_EN;
+  const personal = hint?.reflections?.filter(Boolean) ?? [];
+  const merged = [...personal];
+  for (const line of defaults) {
+    if (!merged.includes(line)) merged.push(line);
+  }
+  return merged;
+}
+
 /** Pick one reflection calmly based on the hour + day so each visit feels fresh without flickering mid-load. */
 export function pickBootReflection(hint: BootHint | null, now = new Date()): string {
   const pool = hint?.reflections?.length ? hint.reflections : hint?.lang === 'id' ? FALLBACK_ID : FALLBACK_EN;

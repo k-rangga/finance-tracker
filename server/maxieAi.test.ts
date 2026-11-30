@@ -4,6 +4,7 @@ import { ThinkingLevel } from '@google/genai';
 import {
   FREE_TIER_MODELS,
   buildMaxieSystemInstruction,
+  isAnalyticalQuestion,
   parseToolCallsToMetadata,
   selectFreeTierModel,
   validateChatPayload,
@@ -112,11 +113,28 @@ test('parseToolCallsToMetadata converts Gemini FunctionCalls into UI actions, me
   assert.deepEqual(parsed.followUps, ['How much room left today?', 'Can I trim coffee 20%?']);
 });
 
-test('buildMaxieSystemInstruction includes cross-cycle companion memories when present', () => {
-  const prompt = buildMaxieSystemInstruction({
+test('buildMaxieSystemInstruction always uses Warm Companion with memories, 3 perspectives, and zero middots', () => {
+  const companion = buildMaxieSystemInstruction({
     language: 'English',
     memories: [{ text: 'Building 6-month emergency cushion', tag: 'Goal' }],
+    insightLevel: 'strategist',
   });
-  assert.match(prompt, /LONG-TERM COMPANION MEMORIES/);
-  assert.match(prompt, /Building 6-month emergency cushion/);
+  assert.match(companion, /LONG-TERM COMPANION MEMORIES/);
+  assert.match(companion, /Building 6-month emergency cushion/);
+  assert.match(companion, /PERSONA: WARM COMPANION/);
+  assert.match(companion, /High-level financial health/);
+  assert.match(companion, /Behavioral patterns/);
+  assert.match(companion, /Actionable next move/);
+  assert.equal(companion.includes('·'), false);
 });
+
+test('isAnalyticalQuestion protects short reasoning prompts from quick-lookup downgrade', () => {
+  const deepSel = selectFreeTierModel({ deep: true, hasImage: false });
+  assert.equal(deepSel.primary, 'gemini-4-hydrogen');
+  assert.equal(deepSel.thinkingLevel, ThinkingLevel.MEDIUM);
+
+  assert.equal(isAnalyticalQuestion('Should I buy this?'), true);
+  assert.equal(isAnalyticalQuestion('Why am I overspending?'), true);
+  assert.equal(isAnalyticalQuestion('Spent today?'), false);
+});
+

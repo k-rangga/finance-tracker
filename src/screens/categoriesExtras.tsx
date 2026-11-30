@@ -76,7 +76,7 @@ export function Summary({
           title="Tap Maxie for a warm pep talk"
           aria-label="Tap Maxie for a warm pep talk"
         >
-          <Logo size={44} mood={mood.face} interactive cheer={mood.cheer} />
+          <Logo size={44} mood={mood.face} followCursor />
         </button>
         <span style={{ display: 'flex', flexDirection: 'column', gap: 3, marginRight: 'auto', minWidth: 0, flex: '1 1 180px' }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

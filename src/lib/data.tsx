@@ -1,10 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Backend, UserData } from './backend';
 import type { Settings } from './settings';
 import type { Prices, Snap, Trade, TradeUpdate } from '../screens/invest/model';
 import { merchantKey, type InstallmentPlan } from '../data/transactions';
 import type { Subscription } from './subscriptions';
 import { startOfToday } from './format';
+import { syncNow } from './gmail';
 
 /** Load transactions from the start of the previous pay cycle (needed for last-cycle comparisons). */
 /**
@@ -16,9 +17,18 @@ const importsSince = () => {
   return new Date(t.getFullYear(), t.getMonth() - 4, 1);
 };
 
+export type BootSyncState = {
+  phase: 'idle' | 'syncing' | 'done' | 'skipped' | 'error';
+  imported?: number;
+  scanned?: number;
+  detail?: string;
+};
+
 type Ctx = UserData & {
   /** Re-read imported transactions and Gmail status. */
   refreshImports: () => Promise<void>;
+  /** ISO timestamp of the next scheduled in-app email sync, or null when manual/paused/disconnected. */
+  nextAutoSyncAt: string | null;
   /** Last write that failed, shown as a banner until dismissed. */
   saveError: string | null;
   dismissError: () => void;
@@ -68,10 +78,19 @@ export function DataProvider({
   bootAt,
   preload,
   maxPreloadMs = 4200,
+  maxSyncMs = 6000,
 }: {
   backend: Backend;
   children: ReactNode;
-  loading: ReactNode | ((state: { ready: boolean; preloadDone: boolean; enterNow: () => void }) => ReactNode);
+  loading:
+    | ReactNode
+    | ((state: {
+        ready: boolean;
+        preloadDone: boolean;
+        bootSync: BootSyncState;
+        enterNow: () => void;
+        skipSync: () => void;
+      }) => ReactNode);
   failed: (msg: string, retry: () => void) => ReactNode;
   /** Optional minimum display time (ms) from `bootAt` so the initial loading quote stays readable. */
   minLoadMs?: number;
@@ -80,6 +99,8 @@ export function DataProvider({
   preload?: () => Promise<unknown>;
   /** Upper bound (ms from `bootAt`) to wait for `preload` so slow/no-WebGL devices never stall. */
   maxPreloadMs?: number;
+  /** Upper bound (ms) to wait for boot-time Gmail sync before letting the user enter while sync finishes quietly. */
+  maxSyncMs?: number;
 }) {
   const [data, setData] = useState<UserData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -87,7 +108,11 @@ export function DataProvider({
   const [attempt, setAttempt] = useState(0);
   const [minElapsed, setMinElapsed] = useState(() => minLoadMs <= 0);
   const [preloadDone, setPreloadDone] = useState(() => !preload);
+  const [bootSync, setBootSync] = useState<BootSyncState>({ phase: 'idle' });
+  const [syncGateDone, setSyncGateDone] = useState(false);
   const [startedAt] = useState(() => bootAt ?? Date.now());
+  const bootSyncStarted = useRef(false);
+  const bgSyncInFlight = useRef(false);
 
   useEffect(() => {
     if (!preload) return;
@@ -124,37 +149,111 @@ export function DataProvider({
     setLoadError(null);
     backend
       .load(importsSince())
-      .then(d => live && setData(d))
+      .then(d => {
+        if (!live) return;
+        setData(d);
+        // Trigger a fresh Gmail sync right on the loading screen when connected, active, and syncOnOpen is enabled.
+        const syncOnOpen = (d.settings as Partial<Settings> | null)?.syncOnOpen !== false;
+        const canSync = Boolean(d.gmail.label_name) && !d.gmail.paused && d.gmail.google_connected !== false;
+        const lastMs = d.gmail.last_synced_at ? new Date(d.gmail.last_synced_at).getTime() : 0;
+        const recentlySynced = lastMs > 0 && Date.now() - lastMs < 90_000;
+
+        if (!canSync || !syncOnOpen || bootSyncStarted.current) {
+          setBootSync({ phase: 'skipped' });
+          setSyncGateDone(true);
+          return;
+        }
+        if (recentlySynced) {
+          setBootSync({ phase: 'done', imported: 0, scanned: 0 });
+          setSyncGateDone(true);
+          return;
+        }
+
+        bootSyncStarted.current = true;
+        setBootSync({ phase: 'syncing' });
+        const cap = setTimeout(() => {
+          if (live) setSyncGateDone(true);
+        }, maxSyncMs);
+
+        syncNow()
+          .then(async res => {
+            if (!live) return;
+            try {
+              const imports = await backend.loadImports(importsSince());
+              if (live) setData(prev => (prev ? { ...prev, ...imports } : prev));
+            } catch {
+              /* keep current data if import refresh fails */
+            }
+            if (live) {
+              setBootSync({
+                phase: 'done',
+                imported: res.imported ?? 0,
+                scanned: res.scanned ?? 0,
+              });
+            }
+          })
+          .catch(() => {
+            if (live) setBootSync({ phase: 'error' });
+          })
+          .finally(() => {
+            clearTimeout(cap);
+            if (live) setSyncGateDone(true);
+          });
+      })
       .catch(e => live && setLoadError(e instanceof Error ? e.message : String(e)));
     return () => {
       live = false;
     };
-  }, [backend, attempt]);
+  }, [backend, attempt, maxSyncMs]);
 
-  // While the app is open, pick up new imports every hour (the server syncs Gmail every 2 hours, Jakarta time),
-  // and when you come back to a tab that's been in the background for an hour or more.
+  // Configurable in-app email sync scheduler (default every 2 hours; supports 30m, 1h, 2h, 6h, or Manual).
+  // Runs cleanly while the tab is open and catches up when you return to a backgrounded tab.
   const loaded = data !== null;
+  const gmailLabel = data?.gmail.label_name ?? null;
+  const gmailPaused = !!data?.gmail.paused;
+  const googleConnected = data?.gmail.google_connected !== false;
+  const lastSyncedIso = data?.gmail.last_synced_at ?? null;
+  const syncIntervalMin = (data?.settings as Partial<Settings> | null)?.syncIntervalMin ?? 120;
+
+  const nextAutoSyncAt = useMemo(() => {
+    if (!gmailLabel || gmailPaused || !googleConnected || syncIntervalMin <= 0) return null;
+    const baseMs = lastSyncedIso ? new Date(lastSyncedIso).getTime() : Date.now();
+    const targetMs = Math.max(Date.now() + 60_000, baseMs + syncIntervalMin * 60_000);
+    return new Date(targetMs).toISOString();
+  }, [gmailLabel, gmailPaused, googleConnected, lastSyncedIso, syncIntervalMin]);
+
   useEffect(() => {
-    if (!loaded) return;
-    const HOUR = 60 * 60 * 1000;
-    let last = Date.now();
-    const refresh = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - last < HOUR - 60_000) return;
-      last = Date.now();
-      backend
-        .loadImports(importsSince())
-        .then(imports => setData(d => d && { ...d, ...imports }))
-        .catch(() => {
-          /* the next hour tries again */
-        });
+    if (!loaded || !gmailLabel || gmailPaused || !googleConnected || syncIntervalMin <= 0) return;
+    const intervalMs = syncIntervalMin * 60_000;
+
+    const maybeSync = async () => {
+      if (document.visibilityState !== 'visible' || bgSyncInFlight.current) return;
+      const lastMs = lastSyncedIso ? new Date(lastSyncedIso).getTime() : 0;
+      if (lastMs > 0 && Date.now() - lastMs < intervalMs - 30_000) return;
+      bgSyncInFlight.current = true;
+      try {
+        await syncNow();
+        const imports = await backend.loadImports(importsSince());
+        setData(d => (d ? { ...d, ...imports } : d));
+      } catch {
+        /* retry quietly on next scheduled tick */
+      } finally {
+        bgSyncInFlight.current = false;
+      }
     };
-    const timer = setInterval(refresh, HOUR);
-    document.addEventListener('visibilitychange', refresh);
+
+    const timer = setInterval(() => {
+      void maybeSync();
+    }, Math.min(intervalMs, 5 * 60_000));
+    const onVis = () => {
+      void maybeSync();
+    };
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
+      document.removeEventListener('visibilitychange', onVis);
     };
-  }, [backend, loaded]);
+  }, [backend, loaded, gmailLabel, gmailPaused, googleConnected, lastSyncedIso, syncIntervalMin]);
 
   const write = useCallback((p: Promise<void>) => {
     p.catch(e => setSaveError("Couldn't save your last change: " + (e instanceof Error ? e.message : String(e))));
@@ -164,6 +263,7 @@ export function DataProvider({
     if (!data) return null;
     return {
       ...data,
+      nextAutoSyncAt,
       refreshImports: async () => {
         const imports = await backend.loadImports(importsSince());
         setData(d => d && { ...d, ...imports });
@@ -303,19 +403,31 @@ export function DataProvider({
         write(backend.saveSnapshot(s));
       },
     };
-  }, [data, backend, saveError, write]);
+  }, [data, backend, nextAutoSyncAt, saveError, write]);
 
   if (loadError) return <>{failed(loadError, () => setAttempt(a => a + 1))}</>;
   const renderLoading = (ready: boolean) =>
     typeof loading === 'function'
-      ? loading({ ready, preloadDone, enterNow: () => setMinElapsed(true) })
+      ? loading({
+          ready,
+          preloadDone,
+          bootSync,
+          enterNow: () => {
+            setMinElapsed(true);
+            setSyncGateDone(true);
+          },
+          skipSync: () => {
+            setSyncGateDone(true);
+            setMinElapsed(true);
+          },
+        })
       : loading;
 
   if (!value) {
     return <>{renderLoading(false)}</>;
   }
 
-  const booting = !minElapsed || !preloadDone;
+  const booting = !minElapsed || !preloadDone || !syncGateDone;
   return (
     <BootCtx.Provider value={booting}>
       <DataCtx.Provider value={value}>

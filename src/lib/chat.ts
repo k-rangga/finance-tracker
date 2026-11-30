@@ -1,7 +1,7 @@
 import { run } from './gas';
-import { spendWindows, todayRoom, type Budget } from './budget';
+import { spendWindows, todayRoom, type Budget, type TxView } from './budget';
 import type { Cycle } from './cycle';
-import type { Settings } from './settings';
+import type { MaxieInsightLevel, Settings } from './settings';
 import { tidyName, toISO } from './format';
 import { CATEGORIES, OTHER_CATEGORIES } from '../data/categories';
 import { merchantKey } from '../data/transactions';
@@ -247,11 +247,12 @@ export function buildLocalCompactedSummary(previousSummary: string, dropped: Cha
   return combined.join('\n').slice(0, 1100);
 }
 
-/** Automatically decide whether a question needs Deep reasoning (3.6 Flash) vs Quick lookup (3.5 Flash-Lite). */
+/** Automatically decide whether a question needs deeper reasoning vs a simple factual lookup. */
 const DEEP_QUESTION_RE =
-  /\b(plan|strategy|optimize|compare|comparison|analy[sz]e|breakdown|audit|review|why am i|explain|how should i|how can i|recommend|suggest|rebalance|restructure|allocate|allocation|portfolio|runway|freedom|rat race|retire|invest|installment|cicilan|debt|windfall|bonus|thr|stress test|compound|opportunity cost|what if|projection|forecast|scenario|local price|jakarta|rencana|strategi|banding|analisa|analisis|kenapa|jelaskan|sarankan|rekomendasi|alokasi|dana darurat|bebas finansial|proyeksi|simulasi|kalau aku|seandainya|sort.*buffer|rapikan.*buffer)\b/i;
+  /\b(plan|strategy|optimize|compare|comparison|analy[sz]e|breakdown|audit|review|diagnos|leak|overspend|should i|worth it|afford|better to|why\b|explain|how should i|how can i|recommend|suggest|rebalance|restructure|allocate|allocation|portfolio|runway|freedom|rat race|retire|invest|installment|cicilan|debt|windfall|bonus|thr|stress[- ]?test|compound|opportunity cost|what if|projection|forecast|scenario|local price|jakarta|habit|pattern|creep|rencana|strategi|banding|analisa|analisis|kenapa|sebaiknya|jelaskan|sarankan|rekomendasi|alokasi|dana darurat|bebas finansial|proyeksi|simulasi|boros|kebocoran|kalau aku|seandainya|sort.*buffer|rapikan.*buffer)\b/i;
 
-export function shouldUseDeepMode(question: string, hasWhatIf = false): boolean {
+export function shouldUseDeepMode(question: string, hasWhatIf = false, insightLevel?: MaxieInsightLevel): boolean {
+  if (insightLevel === 'strategist') return true;
   if (hasWhatIf) return true;
   const trimmed = String(question || '').trim();
   if (trimmed.length >= 110) return true;
@@ -289,6 +290,7 @@ export async function askGeminiStream(
   context: object,
   opts: {
     deep?: boolean;
+    insightLevel?: MaxieInsightLevel;
     summary?: string;
     onDelta?: (partialText: string) => void;
     signal?: AbortSignal;
@@ -307,6 +309,7 @@ export async function askGeminiStream(
         messages: serializeMessagesForServer(messages),
         context,
         deep: Boolean(opts.deep),
+        ...(opts.insightLevel ? { insightLevel: opts.insightLevel } : {}),
         ...(opts.summary ? { summary: opts.summary } : {}),
       }),
     });
@@ -476,6 +479,7 @@ const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'S
 export function chatContext({
   cycle,
   budget: b,
+  allTxs,
   settings,
   notes,
   withNotes = true,
@@ -487,10 +491,13 @@ export function chatContext({
   pyfStreak,
   whatIf,
   categoryMath,
+  insightLevel,
   now,
 }: {
   cycle: Cycle;
   budget: Budget;
+  /** Optional full transaction history across recent cycles for multi-cycle trend analysis. */
+  allTxs?: TxView[];
   settings: Settings;
   notes: Record<string, string>;
   withNotes?: boolean;
@@ -502,6 +509,7 @@ export function chatContext({
   pyfStreak?: number;
   whatIf?: WhatIfResult | null;
   categoryMath?: CategoryMath | null;
+  insightLevel?: MaxieInsightLevel;
   now?: Date;
 }) {
   const r = Math.round;
@@ -583,6 +591,108 @@ export function chatContext({
   // Today's everyday room, worked out in code: bills paid today never count against it (see todayRoom).
   const room = todayRoom(b, cycle);
 
+  // Pre-compute behavioral & financial-health analytics so Maxie can diagnose patterns without mental math.
+  const fixedCats = new Set(b.cats.filter(c => c.type === 'fixed').map(c => c.name));
+  const varCats = new Set(b.cats.filter(c => c.type === 'variable').map(c => c.name));
+  const varTxs = b.txs.filter(t => !t.isIncome && !t.isTransfer && t.net > 0 && varCats.has(t.cat));
+  const fixedSpent = b.cats.filter(c => c.type === 'fixed').reduce((a, c) => a + c.spent, 0);
+  const varSpent = b.cats.filter(c => c.type === 'variable').reduce((a, c) => a + c.spent, 0);
+  const totalCardOwed = cards.reduce((a, c) => a + c.owed, 0);
+  const inc = Math.max(1, settings.income);
+
+  // Weekday vs. weekend variable spending rhythm across elapsed days in this cycle.
+  let elapsedWeekdays = 0;
+  let elapsedWeekends = 0;
+  for (let d = 0; d <= cycle.dayIdx; d++) {
+    const wd = cycle.dateOf(d).getDay();
+    if (wd === 0 || wd === 6) elapsedWeekends++;
+    else elapsedWeekdays++;
+  }
+  let weekdaySpend = 0;
+  let weekendSpend = 0;
+  const weekendByCat = new Map<string, number>();
+  for (const t of varTxs) {
+    const wd = t.date.getDay();
+    if (wd === 0 || wd === 6) {
+      weekendSpend += t.net;
+      weekendByCat.set(t.cat, (weekendByCat.get(t.cat) ?? 0) + t.net);
+    } else {
+      weekdaySpend += t.net;
+    }
+  }
+  const weekdayAvgPerDay = elapsedWeekdays > 0 ? r(weekdaySpend / elapsedWeekdays) : 0;
+  const weekendAvgPerDay = elapsedWeekends > 0 ? r(weekendSpend / elapsedWeekends) : 0;
+  const weekendMultiplier =
+    weekdayAvgPerDay > 0 && weekendAvgPerDay > 0 ? Math.round((weekendAvgPerDay / weekdayAvgPerDay) * 10) / 10 : null;
+  const topWeekendCategories = [...weekendByCat.entries()]
+    .sort((a, z) => z[1] - a[1])
+    .slice(0, 2)
+    .map(([category, amount]) => ({ category, amount: r(amount) }));
+
+  // Silent leaks: frequent repeat merchants (2+ visits) in variable categories, with annualised cost.
+  const silentLeaks = [...merch.values()]
+    .filter(m => m.count >= 2 && !fixedCats.has(m.category))
+    .sort((a, z) => z.count * z.total - a.count * a.total)
+    .slice(0, 5)
+    .map(m => ({
+      merchant: m.merchant,
+      category: m.category,
+      visits: m.count,
+      avgTicket: r(m.total / m.count),
+      total: r(m.total),
+      annualised: r(m.total * 12),
+    }));
+
+  // Multi-cycle 3-cycle average per category when full transaction history is available.
+  const priorCatAvg = new Map<string, number>();
+  if (allTxs && allTxs.length > 0) {
+    const curStartMs = cycle.start.getTime();
+    const dayMs = 86_400_000;
+    const cycleLen = Math.max(28, cycle.cycleDays);
+    const buckets = [new Map<string, number>(), new Map<string, number>(), new Map<string, number>()];
+    const hasBucket = [false, false, false];
+    for (const t of allTxs) {
+      if (t.isIncome || t.isTransfer || t.net <= 0) continue;
+      const daysBefore = (curStartMs - t.date.getTime()) / dayMs;
+      if (daysBefore <= 0 || daysBefore > cycleLen * 3) continue;
+      const idx = Math.min(2, Math.floor((daysBefore - 0.001) / cycleLen));
+      hasBucket[idx] = true;
+      buckets[idx].set(t.cat, (buckets[idx].get(t.cat) ?? 0) + t.net);
+    }
+    const activePriorCount = hasBucket.filter(Boolean).length;
+    if (activePriorCount > 0) {
+      for (const c of b.cats) {
+        if (c.type !== 'variable') continue;
+        const sumPrior = buckets.reduce((acc, m) => acc + (m.get(c.name) ?? 0), 0);
+        if (sumPrior > 0) priorCatAvg.set(c.name, r(sumPrior / activePriorCount));
+      }
+    }
+  }
+
+  const categoryTrends = b.cats
+    .filter(c => c.type === 'variable' && (c.spent > 0 || c.lastSameDays > 0))
+    .sort((a, z) => z.spent - a.spent)
+    .slice(0, 6)
+    .map(c => {
+      const deltaPct = c.lastSameDays > 0 ? Math.round(((c.spent - c.lastSameDays) / c.lastSameDays) * 100) : null;
+      const priorAvg = priorCatAvg.get(c.name);
+      return {
+        category: c.name,
+        spent: r(c.spent),
+        lastCycleSameDay: r(c.lastSameDays),
+        ...(deltaPct != null ? { vsLastCyclePct: deltaPct } : {}),
+        ...(c.limit > 0 ? { ofLimitPct: Math.round((c.spent / c.limit) * 100) } : {}),
+        ...(priorAvg != null ? { recentCycleAvg: priorAvg } : {}),
+      };
+    });
+
+  // Runway lever: translate a standard unit (1M IDR or $100 USD) into days of emergency runway.
+  const monthlyBurn = Math.max(1, b.projTotal > 0 ? b.projTotal : b.budget);
+  const dailyBurnRate = r(monthlyBurn / Math.max(28, cycle.cycleDays));
+  const unitAmount = settings.currency === 'IDR' ? 1_000_000 : 100;
+  const unitInRunwayDays = dailyBurnRate > 0 ? Math.round((unitAmount / dailyBurnRate) * 10) / 10 : null;
+  const resolvedInsightLevel: MaxieInsightLevel = insightLevel ?? settings.maxieInsightLevel ?? 'companion';
+
   return {
     today: todayISO,
     now: {
@@ -646,6 +756,7 @@ export function chatContext({
     ...(name ? { name } : {}),
     ...(settings.city ? { city: settings.city } : {}),
     language: settings.maxieLanguage === 'id' ? 'Indonesian' : 'English',
+    insightLevel: resolvedInsightLevel,
     income: r(settings.income),
     savingsTargetPct: settings.savingsPct,
     investTargetPct: settings.investPct,
@@ -754,6 +865,27 @@ export function chatContext({
           })),
         }
       : {}),
+    analytics: {
+      structure: {
+        fixedCostRatioPct: Math.round(((fixedSpent + b.fixedDue) / inc) * 100),
+        variableSpendRatioPct: Math.round((varSpent / inc) * 100),
+        savingsRatePct: Math.round((b.saved / inc) * 100),
+        cardDebtToIncomePct: Math.round((totalCardOwed / inc) * 100),
+      },
+      rhythm: {
+        weekdayAvgPerDay,
+        weekendAvgPerDay,
+        ...(weekendMultiplier != null ? { weekendMultiplier } : {}),
+        ...(topWeekendCategories.length ? { topWeekendCategories } : {}),
+      },
+      ...(silentLeaks.length ? { silentLeaks } : {}),
+      ...(categoryTrends.length ? { categoryTrends } : {}),
+      runwayLevers: {
+        dailyBurnRate,
+        unitAmount,
+        ...(unitInRunwayDays != null ? { unitInRunwayDays } : {}),
+      },
+    },
     ...(whatIf ? { whatIfSimulation: whatIf.summaryForPrompt } : {}),
     ...(categoryMath ? { categoryMath: categoryMathForPrompt(categoryMath) } : {}),
   };
