@@ -37,7 +37,7 @@ const CATEGORY_RULES = [
   ['Dining', /\b(restaurant|restoran|resto|rm|mcdonald|kfc|dining|warung|bakso|pentol|mie|bakmi|kwetiau|nasi|ayam|bebek|geprek|pecel|padang|sate|soto|martabak|kebab|roti|dimsum|sushi|ramen|pizza|burger|bowls?|food ?court|food)\b/i],
   // Car service and repairs, before Transport (which keeps fuel, tolls and rides).
   ['Maintenance', /\b(toyota|honda|auto ?2000|bengkel|bodyrepai\w*|servis|spare ?parts?|tambal ban|cuci ac|service ac)\b/i],
-  ['Transport', /\b(goride|gocar|grabbike|grabcar|bluebird|taxi|taksi|krl|mrt|lrt|stasiun|transjakarta|busway|bus|feeder|damri|commuter|pertamina|shell|spbu|bensin|fuel|bbm|parkir|parking|e-?toll|tol|flazz|e-?money|tapcash|brizzi|kai|tiket kereta)\b/i],
+  ['Transport', /\b(goride|gocar|grabbike|grabcar|bluebird|taxi|taksi|krl|mrt|lrt|stasiun|transjakarta|busway|bus|feeder|damri|commuter|pertamina|shell|spbu|bensin|fuel|bbm|parkir|parking|e-?toll|tol|flazz|e-?money|tapcash|brizzi|kai|tiket kereta|transportasi|transport)\b/i],
   ['Shopping', /\b(tokopedia|shopee|lazada|blibli|zalora|bukalapak|amazon|uniqlo|ikea|ace hardware|pesanan|order|grabexpress)\b/i],
 ];
 
@@ -387,30 +387,61 @@ function parseBcaCard_(subject, text) {
 function parseBlu_(subject, text, ownerNames) {
   if (!/blu/i.test(subject) || !/bcadigital|#teamblu|bluaccount/i.test(text)) return null;
   const incoming = /incoming transaction/i.test(subject);
-  const lines = text.split('\n').map(l => l.trim()).filter(l => l && !/^\[.*\]$/.test(l) && !/^</.test(l));
-  const amtLine = text.match(/(?:^|\n)\s*(?:Total|Transfer Amount|Amount)\s*\n\s*(Rp[\d.,]+)/i);
-  const amt = money_(amtLine ? amtLine[1] : '');
+  const rawLines = text.split('\n');
+  // Accept "Total\nRp 15.000,00", "Total\nRp\n15.000,00", "Amount Rp 15.000,00", and older "Total\nRp600.000,00".
+  const amtMatch = text.match(/(?:^|\n)\s*(?:Total|Transfer Amount|Amount)\s*[:\-]?\s*(?:\n\s*)?(Rp\.?\s{0,6}[\d.,]+(?:\s*,\d{1,2})?)/i);
+  const amt = money_(amtMatch ? amtMatch[1].replace(/(\d)\s+(,\d{1,2})\b/, '$1$2') : '') || findAmounts_(text)[0];
   if (!amt) return null;
-  // Names appear as "<from name> … bluAccount … <to name>"; the arrow image sits between them.
-  const arrow = text.split('\n').findIndex(l => /icon-arrow/i.test(l));
-  const before = arrow > 0 ? text.split('\n').slice(0, arrow).map(l => l.trim()).filter(l => l && !/^\[/.test(l)) : [];
-  const after = arrow > 0 ? text.split('\n').slice(arrow + 1).map(l => l.trim()).filter(l => l && !/^\[/.test(l)) : [];
+  // Names appear as "<from name> / bluAccount → <to name> / <city or bank>"; the arrow image sits between them
+  // in plain-text emails, while HTML-only emails may omit the image so we can also anchor on "bluAccount".
+  const cleanLine = l => l.trim();
+  const isContentLine = l => l && !/^\[.*\]$/.test(l) && !/^</.test(l) && !/^(→|->|➔|➜)$/.test(l);
+  const isMetaLine = l =>
+    /^(hi|hello|halo|there|thank|total|transfer amount|amount|rp\.?|acquirer name|mpan|terminal id|transaction type|blu ref|detail|here are|qris|bcadigital|bca digital|from:|sent:|to:|subject:|_+)/i.test(l);
+  const arrow = rawLines.findIndex(l => /icon-arrow/i.test(l) || /^\s*(?:→|->|➔|➜)\s*$/.test(l));
+  let before = [];
+  let after = [];
+  if (arrow > 0) {
+    before = rawLines.slice(0, arrow).map(cleanLine).filter(isContentLine);
+    after = rawLines.slice(arrow + 1).map(cleanLine).filter(isContentLine);
+  } else {
+    const bluIdx = rawLines.findIndex(l => /^\s*bluAccount\s*$/i.test(l));
+    if (bluIdx > 0) {
+      if (incoming) {
+        const above = rawLines.slice(0, bluIdx).map(cleanLine).filter(isContentLine);
+        before = above.slice(0, Math.max(0, above.length - 1));
+        after = above.slice(-1);
+      } else {
+        const above = rawLines.slice(0, bluIdx).map(cleanLine).filter(isContentLine);
+        const below = rawLines.slice(bluIdx + 1).map(cleanLine).filter(isContentLine);
+        // Side-by-side HTML tables may place both names on the row above "bluAccount": "<own>\n<merchant>\nbluAccount".
+        const aboveNames = above.filter(l => !isMetaLine(l));
+        const greetCheck = holder_(text);
+        if (aboveNames.length >= 2 && isSelf_(aboveNames[aboveNames.length - 2], [greetCheck].concat(ownerNames || [])) && !isSelf_(aboveNames[aboveNames.length - 1], [greetCheck].concat(ownerNames || []))) {
+          before = [aboveNames[aboveNames.length - 2]];
+          after = [aboveNames[aboveNames.length - 1]].concat(below);
+        } else {
+          before = above;
+          after = below;
+        }
+      }
+    }
+  }
   const greet = holder_(text);
-  const typeLine = text.match(/Transaction Type\s*\n\s*(.+)/i);
-  const type = typeLine ? typeLine[1].trim() : '';
-  const refLine = text.match(/blu Ref\. No\.\s*\n\s*(.+)/i);
-  const base = { amount: amt.amount, currency: amt.currency, source: 'Bank email', ref: refLine ? 'blu:' + refLine[1].replace(/\s/g, '') : '' };
+  const type = labelled_(text, ['transaction type', 'jenis transaksi']);
+  const refVal = labelled_(text, ['blu ref. no.', 'ref. no.', 'reference no.', 'rrn']);
+  const ref = refVal && refVal !== '-' ? 'blu:' + refVal.replace(/\s/g, '') : '';
+  const base = { amount: amt.amount, currency: amt.currency, source: 'Bank email', ref: ref };
   if (incoming) {
     // "KALAKA RANGGA S / SUPERBANK → Kalaka Rangga, S / bluAccount": sender is the first name before the arrow.
-    const senderName = before.filter(l => !/^(hi|there|transfer amount|rp)/i.test(l)).slice(-2)[0] || '';
+    const senderName = before.filter(l => !isMetaLine(l)).slice(-2)[0] || '';
     const accountName = after[0] || greet;
     const self = isSelf_(senderName, [accountName, greet].concat(ownerNames || []));
     return Object.assign(base, { kind: self ? 'transfer' : 'income', title: senderName || 'Incoming transfer' });
   }
-  const own = before.filter(l => !/^(hi|thank|total|amount|rp)/i.test(l)).slice(-2)[0] || greet;
-  const to = after[0] || '';
+  const own = before.filter(l => !isMetaLine(l) && !/^bluaccount$/i.test(l)).slice(-1)[0] || greet;
+  const to = after.find(l => !isMetaLine(l) && !/^bluaccount$/i.test(l)) || '';
   const self = isSelf_(to, [own, greet].concat(ownerNames || []));
-  void lines;
   return Object.assign(base, { kind: self ? 'transfer' : 'spend', title: merchantName_(to) || type || 'blu payment', category: self ? TRANSFER : categoryOfName_(to) });
 }
 
@@ -598,7 +629,7 @@ function money_(s) {
 
 function findAmounts_(text) {
   const hits = [];
-  const re = /(Rp\.?|IDR|USD|US\$|\$)\s?(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/gi;
+  const re = /(Rp\.?|IDR|USD|US\$|\$)\s{0,6}(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/gi;
   let m;
   while ((m = re.exec(text))) {
     const sym = m[1].toUpperCase();

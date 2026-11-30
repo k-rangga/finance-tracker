@@ -11,7 +11,7 @@ const OVERLAP_DAYS = 2;
 const AUTO_LABEL = '__auto__';
 /** Read-only Gmail search matching Indonesian banks, e-wallets, ride apps, marketplaces, brokers, and receipt subjects. */
 const SMART_RECEIPT_QUERY =
-  '(from:(bca.co.id OR klikbca.com OR blubybcadigital.id OR bankmandiri.co.id OR superbank.id OR jago.com OR seabank.co.id OR bni.co.id OR bri.co.id OR cimbniaga.co.id OR permatabank.com OR jenius.com OR ocbc.id OR danamon.co.id OR grab.com OR gojek.com OR gopay.co.id OR ovo.id OR dana.id OR flip.id OR tokopedia.com OR shopee.co.id OR blibli.com OR traveloka.com OR tiket.com OR pluang.com OR bibit.id OR ajaib.co.id OR stockbit.com) OR subject:("Internet Transaction Journal" OR "Credit Card Transaction" OR "Transaksi Berhasil" OR "Bukti Transaksi" OR "E-Receipt" OR "Incoming Transaction")) -category:promotions -category:social -subject:(promo OR promosi OR cashback OR diskon OR discount OR voucher OR kupon OR coupon OR newsletter OR webinar OR "special offer" OR "flash sale" OR "gratis ongkir")';
+  '(from:(bca.co.id OR klikbca.com OR blubybcadigital.id OR bankmandiri.co.id OR superbank.id OR jago.com OR seabank.co.id OR bni.co.id OR bri.co.id OR cimbniaga.co.id OR permatabank.com OR jenius.com OR ocbc.id OR danamon.co.id OR grab.com OR gojek.com OR gopay.co.id OR ovo.id OR dana.id OR flip.id OR tokopedia.com OR shopee.co.id OR blibli.com OR traveloka.com OR tiket.com OR pluang.com OR bibit.id OR ajaib.co.id OR stockbit.com) OR subject:("Internet Transaction Journal" OR "Credit Card Transaction" OR "Transaksi Berhasil" OR "Bukti Transaksi" OR "E-Receipt" OR "Incoming Transaction" OR "Transaction with blu" OR "blu Transaction")) -category:promotions -category:social -subject:(promo OR promosi OR cashback OR diskon OR discount OR voucher OR kupon OR coupon OR newsletter OR webinar OR "special offer" OR "flash sale" OR "gratis ongkir")';
 /** Automatic sync hours, Asia/Jakarta (TZ): every 2 hours (00:00, 02:00, …, 22:00). The trigger fires hourly; other hours do nothing. */
 const SYNC_HOURS = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22];
 
@@ -27,6 +27,7 @@ function gmailStatus_() {
     last_synced_at: g.lastSyncedAt || null,
     last_sync_status: g.lastStatus || null,
     last_sync_count: g.lastCount == null ? null : g.lastCount,
+    last_sync_log: g.lastLog || null,
     paused: !!g.paused,
   };
 }
@@ -127,9 +128,9 @@ function dailySync() {
   scheduledSync();
 }
 
-/** Re-read the label's last 2 months; only receipts not imported yet are added (nothing is cleared). */
+/** Re-read the label's last 2 months; adds receipts not imported yet (and retries previously unparsed ones). */
 function syncRange_() {
-  return syncGmail_({ since: Date.now() - RANGE_SYNC_DAYS * 864e5 });
+  return syncGmail_({ since: Date.now() - RANGE_SYNC_DAYS * 864e5, retrySkipped: true });
 }
 
 const FETCH_BATCH = 25; // Gmail API requests per round (parallel when allowed)
@@ -142,12 +143,42 @@ const RUN_FLAG = 'gmailSyncRunning';
 
 const isQuota_ = e => /quota|rate ?limit|user-rate|too many requests|429/i.test(String(e && e.message ? e.message : e));
 
+/** Categorize a Gmail/network/OAuth failure for structured logging and UI badges. */
+function classifySyncApiError_(e, stage) {
+  const msg = String(e && e.message ? e.message : e).slice(0, 240);
+  if (/google_not_connected|invalid_grant|unauthorized|unauthenticated|auth|permission|401|403/i.test(msg)) {
+    return { code: 'auth_error', stage: 'auth', message: msg };
+  }
+  if (isQuota_(e)) {
+    return { code: 'rate_limit', stage: stage || 'api', message: msg };
+  }
+  if (/label .*not found|choose a gmail label/i.test(msg)) {
+    return { code: 'label_missing', stage: 'api', message: msg };
+  }
+  if (/failed:|timed? ?out|econn|enotfound|network|fetch|socket|gmail api 5\d\d|returned code 5\d\d|google 5\d\d/i.test(msg)) {
+    return { code: 'network_error', stage: stage || 'api', message: msg };
+  }
+  return { code: 'api_error', stage: stage || 'api', message: msg };
+}
+
+/** Emit structured JSON sync logs to server/Apps Script logs without leaking email bodies. */
+function logSync_(level, payload) {
+  const line = '[gmail-sync] ' + JSON.stringify(payload);
+  try {
+    if (typeof console !== 'undefined') {
+      if (level === 'error' && console.error) console.error(line);
+      else if (level === 'warn' && console.warn) console.warn(line);
+      else if (console.log) console.log(line);
+    } else if (typeof Logger !== 'undefined' && Logger.log) {
+      Logger.log(line);
+    }
+  } catch (_) {}
+}
+
 /**
  * Import receipts under the chosen label since the last sync, or since `opts.since` (ms) when given.
- * Returns { imported, skipped, duplicates, reversed, scanned, more, remaining, paused, busy }.
- * Lists message ids once, skips ids already imported or seen, then downloads the rest at a steady pace.
- * Whatever was read is always saved. If time runs out or Gmail asks to slow down, the rest is picked up
- * by a one-off trigger a couple of minutes later (repeating until done).
+ * Returns { outcome, imported, skipped, duplicates, reversed, parseErrors, scanned, more, remaining, paused, busy, log }.
+ * Distinguishes API connection failures, parsing errors, new imports, and successful syncs with no new data.
  */
 function syncGmail_(opts) {
   const started = Date.now();
@@ -156,30 +187,44 @@ function syncGmail_(opts) {
 
   // One sync at a time (a background continuation may be running).
   const running = Number(PropertiesService.getScriptProperties().getProperty(RUN_FLAG) || 0);
-  if (running && Date.now() - running < 6 * 60 * 1000) return { busy: true, imported: 0, skipped: 0, scanned: 0, more: true };
+  if (running && Date.now() - running < 6 * 60 * 1000) return { busy: true, outcome: 'partial', imported: 0, skipped: 0, parseErrors: 0, scanned: 0, more: true };
   PropertiesService.getScriptProperties().setProperty(RUN_FLAG, String(started));
 
   let parsed = [];
+  const parseErrors = [];
+  let stage = 'auth';
+  let matchedCount = 0;
+  let done = 0;
   try {
     const token = canFetch_() ? ScriptApp.getOAuthToken() : null;
+    stage = 'api';
     const labelId = g.label === AUTO_LABEL ? null : labelIdByName_(token, g.label);
     // An explicit window, or an unfinished one (continueSync), wins over "since the last sync".
     const range = (opts && opts.since) || (g.rangeSince ? new Date(g.rangeSince).getTime() : 0);
     const since = range || (g.lastSyncedAt ? new Date(g.lastSyncedAt).getTime() - OVERLAP_DAYS * 864e5 : Date.now() - FIRST_SYNC_DAYS * 864e5);
 
     const ids = listMessageIds_(token, labelId, Math.floor(since / 1000));
+    matchedCount = ids.length;
+    const retrySkipped = !!(opts && opts.retrySkipped);
     const have = {};
     readColumn_('transactions', 'id').forEach(id => (have[id] = true));
-    readColumn_('skipped', 'id').forEach(id => (have[id] = true));
+    if (retrySkipped) {
+      readTable_('skipped').forEach(r => {
+        const reason = String(r.reason || '');
+        if (r.id && reason !== 'no amount' && reason.indexOf('parse error') !== 0) have[r.id] = true;
+      });
+    } else {
+      readColumn_('skipped', 'id').forEach(id => (have[id] = true));
+    }
     const todo = ids.filter(id => !have[id]);
 
     const ownerNames = ownerNames_();
-    let done = 0;
     let paused = false;
     while (done < todo.length && Date.now() - started < TIME_BUDGET_MS) {
       const t0 = Date.now();
       const batch = todo.slice(done, done + FETCH_BATCH);
       let msgs;
+      stage = 'fetch';
       try {
         msgs = fetchMessages_(token, batch);
       } catch (e) {
@@ -187,38 +232,137 @@ function syncGmail_(opts) {
         paused = true; // Gmail asked us to slow down: keep what we have and continue later.
         break;
       }
-      msgs.forEach(m => parsed.push({ m: m, p: parseReceipt({ subject: m.subject, from: m.from, text: m.text.slice(0, 20000), ownerNames: ownerNames }) }));
+      stage = 'parse';
+      msgs.forEach(m => {
+        const snippetText = String(m.text || '').slice(0, 20000);
+        try {
+          const p = parseReceipt({ subject: m.subject, from: m.from, text: snippetText, ownerNames: ownerNames });
+          if (p) {
+            parsed.push({ m: m, p: p });
+            return;
+          }
+          const fwd = typeof unwrapForward_ === 'function' ? unwrapForward_({ subject: m.subject, from: m.from, text: snippetText }) : { subject: m.subject, text: snippetText };
+          const promo = typeof isPromotional_ === 'function' && isPromotional_(fwd.subject, fwd.text);
+          if (promo) {
+            parsed.push({ m: m, p: null, skipReason: 'promotional' });
+          } else {
+            parseErrors.push({
+              id: m.id,
+              subject: String(m.subject || '(no subject)').slice(0, 120),
+              from: cleanSender_(m.from).slice(0, 60),
+              stage: 'parse',
+              code: 'no_amount',
+              message: 'No transaction amount detected in email',
+            });
+            parsed.push({ m: m, p: null, skipReason: 'no amount' });
+          }
+        } catch (parseErr) {
+          const em = String(parseErr && parseErr.message ? parseErr.message : parseErr).slice(0, 160);
+          parseErrors.push({
+            id: m.id,
+            subject: String(m.subject || '(no subject)').slice(0, 120),
+            from: cleanSender_(m.from).slice(0, 60),
+            stage: 'parse',
+            code: 'exception',
+            message: em,
+          });
+          parsed.push({ m: m, p: null, skipReason: 'parse error: ' + em.slice(0, 120) });
+        }
+      });
       done += batch.length;
       const wait = batch.length * MS_PER_MESSAGE - (Date.now() - t0);
       if (wait > 0 && done < todo.length) Utilities.sleep(wait);
     }
 
+    stage = 'store';
     const r = storeParsed_(parsed);
     parsed = [];
     const more = done < todo.length;
+    const outcome = more ? 'partial' : parseErrors.length > 0 ? 'parse_error' : r.imported > 0 ? 'ok' : 'no_new_data';
+    const nowIso = new Date().toISOString();
+    const syncLog = {
+      at: nowIso,
+      outcome: outcome,
+      durationMs: Date.now() - started,
+      matched: matchedCount,
+      scanned: done,
+      imported: r.imported,
+      skipped: r.skipped,
+      duplicates: r.duplicates,
+      reversed: r.reversed,
+      parseErrors: parseErrors.length,
+      apiError: null,
+      errors: parseErrors.slice(0, 5),
+    };
+    logSync_(outcome === 'parse_error' ? 'warn' : 'info', syncLog);
     // Only move the sync window forward once everything in it has been read.
     setProps_('gmail', {
       label: g.label,
       paused: !!g.paused,
-      lastSyncedAt: more ? g.lastSyncedAt || null : new Date().toISOString(),
-      lastStatus: more ? 'partial' : 'ok',
+      lastSyncedAt: more ? g.lastSyncedAt || null : nowIso,
+      lastStatus: outcome,
       lastCount: ids.length,
+      lastLog: syncLog,
       // Keep an unfinished window so the continuation reads the rest of it.
       rangeSince: more && range ? new Date(range).toISOString() : undefined,
     });
     if (more) scheduleContinue_();
-    return { imported: r.imported, skipped: r.skipped, duplicates: r.duplicates, reversed: r.reversed, scanned: done, more: more, remaining: todo.length - done, paused: paused };
+    return {
+      outcome: outcome,
+      imported: r.imported,
+      skipped: r.skipped,
+      duplicates: r.duplicates,
+      reversed: r.reversed,
+      parseErrors: parseErrors.length,
+      scanned: done,
+      more: more,
+      remaining: todo.length - done,
+      paused: paused,
+      log: syncLog,
+    };
   } catch (e) {
     // Never lose emails already read in this run.
-    if (parsed.length) storeParsed_(parsed);
-    const msg = String(e && e.message ? e.message : e);
+    let saved = { imported: 0, skipped: 0, duplicates: 0, reversed: 0 };
+    if (parsed.length) saved = storeParsed_(parsed);
+    const apiErr = classifySyncApiError_(e, stage === 'parse' || stage === 'store' ? 'api' : stage);
+    const nowIso = new Date().toISOString();
     if (isQuota_(e)) {
-      setProps_('gmail', Object.assign({}, g, { lastStatus: 'partial' }, opts && opts.since ? { rangeSince: new Date(opts.since).toISOString() } : {}));
+      const rateLog = {
+        at: nowIso,
+        outcome: 'partial',
+        durationMs: Date.now() - started,
+        matched: matchedCount,
+        scanned: done,
+        imported: saved.imported,
+        skipped: saved.skipped,
+        duplicates: saved.duplicates,
+        reversed: saved.reversed,
+        parseErrors: parseErrors.length,
+        apiError: apiErr,
+        errors: [apiErr].concat(parseErrors.slice(0, 4)),
+      };
+      logSync_('warn', rateLog);
+      setProps_('gmail', Object.assign({}, g, { lastStatus: 'partial', lastLog: rateLog }, opts && opts.since ? { rangeSince: new Date(opts.since).toISOString() } : {}));
       scheduleContinue_();
-      return { imported: 0, skipped: 0, scanned: 0, more: true, paused: true };
+      return { outcome: 'partial', imported: saved.imported, skipped: saved.skipped, parseErrors: parseErrors.length, scanned: done, more: true, paused: true, log: rateLog };
     }
-    setProps_('gmail', Object.assign({}, g, { lastStatus: 'error: ' + msg.slice(0, 200) }));
-    throw new Error(msg);
+    const failLog = {
+      at: nowIso,
+      outcome: 'api_error',
+      durationMs: Date.now() - started,
+      matched: matchedCount,
+      scanned: done,
+      imported: saved.imported,
+      skipped: saved.skipped,
+      duplicates: saved.duplicates,
+      reversed: saved.reversed,
+      parseErrors: parseErrors.length,
+      apiError: apiErr,
+      errors: [apiErr].concat(parseErrors.slice(0, 4)),
+    };
+    logSync_('error', failLog);
+    setProps_('gmail', Object.assign({}, g, { lastStatus: 'api_error', lastLog: failLog }));
+    throw new Error(apiErr.message);
   } finally {
     PropertiesService.getScriptProperties().deleteProperty(RUN_FLAG);
   }
@@ -264,7 +408,7 @@ function storeParsed_(parsed) {
       const m = x.m;
       const p = x.p;
       const skip = reason => skipped.push({ id: m.id, subject: m.subject.slice(0, 300), seen_at: now, reason: reason });
-      if (!p) return skip('no amount');
+      if (!p) return skip(x.skipReason || 'no amount');
       if (p.kind === 'statement') return skip(['card statement', p.account, p.due || '', p.statementDate || '', p.amount || 0].join('|'));
       if (p.kind === 'reversal') {
         reversals.push(p.ref);
@@ -317,6 +461,7 @@ function storeParsed_(parsed) {
   if (replaced.length) deleteWhere_('transactions', 'id', replaced);
   const list = Object.keys(rows).map(k => rows[k]);
   const imported = appendNew_('transactions', 'id', list);
+  if (list.length) deleteWhere_('skipped', 'id', list.map(r => r.id));
   appendNew_('skipped', 'id', skipped);
   // Card alerts and merchant receipts for the same purchase carry different codes, so refs don't catch them.
   const merged = mergeCardDuplicates_() + mergeTransferDuplicates_();
@@ -692,7 +837,10 @@ function toMessage_(m) {
     (p.parts || []).forEach(walk);
   };
   walk(m.payload);
-  const text = plain.length ? plain.join('\n') : htmlToText_(html.join('\n'));
+  const plainText = plain.join('\n').trim();
+  const htmlText = html.length ? htmlToText_(html.join('\n')).trim() : '';
+  const hasMoney = s => /(Rp\.?|IDR|USD|US\$|\$)\s{0,6}\d/i.test(s);
+  const text = plainText && (hasMoney(plainText) || !htmlText) ? plainText : htmlText || plainText;
   return { id: m.id, internalDate: m.internalDate, subject: header('subject'), from: header('from'), text: text || m.snippet || '' };
 }
 
@@ -704,13 +852,23 @@ function decode_(data) {
 
 function htmlToText_(h) {
   return h
-    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>|<\/(p|div|tr|td|li|h\d)>/gi, '\n')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(head|style|script|xml)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<img\b[^>]*icon-arrow[^>]*>/gi, '\n[icon-arrow]\n')
+    .replace(/<br\s*\/?>|<\/(p|div|tr|td|th|li|h\d)>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replace(/[ \t]+/g, ' ');
+    .replace(/(\d)\s+(,\d{1,2})(?!\d)/g, '$1$2')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/[ \t]*\n[ \t]*/g, '\n')
+    .replace(/\n{3,}/g, '\n\n');
 }
 
 /** One hourly `scheduledSync` trigger (idempotent; runs on every page load). Replaces the old daily trigger. */

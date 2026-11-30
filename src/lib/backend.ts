@@ -4,6 +4,7 @@ import { addDays, startOfToday, toISO } from './format';
 import type { Market, Prices, Snap, Trade, TradeUpdate } from '../screens/invest/model';
 import type { CardStatement, InstallmentPlan, TxRow } from '../data/transactions';
 import type { Subscription } from './subscriptions';
+import type { SyncLog } from './syncState';
 
 export type GmailConnection = {
   google_email: string | null;
@@ -11,6 +12,7 @@ export type GmailConnection = {
   last_synced_at: string | null;
   last_sync_status: string | null;
   last_sync_count: number | null;
+  last_sync_log?: SyncLog | null;
   paused?: boolean;
   /** Vercel only: whether this account has connected Google, granted scopes, and encrypted token status. */
   google_connected?: boolean;

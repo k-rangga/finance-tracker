@@ -4800,32 +4800,91 @@ button.sxTile:disabled {
 .sxLeftHead {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
-  column-gap: 8px;
-  row-gap: 2px;
+  flex-wrap: nowrap;
+  gap: 7px;
+  min-width: 0;
 }
 .sxLeftBig {
   font-family: var(--font-serif);
-  font-size: 36px;
-  line-height: 40px;
+  font-size: clamp(23px, 2.5vw, 34px);
+  line-height: 1.12;
   font-weight: 500;
   font-optical-sizing: auto;
   letter-spacing: -0.02em;
   font-variant-numeric: proportional-nums;
+  white-space: nowrap;
 }
 .sxLeftLabel {
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--ink-muted);
   margin-right: auto;
+  white-space: nowrap;
 }
 .sxLeftDay {
-  font-size: 14px;
+  font-size: 13px;
   color: var(--ink-muted);
+  white-space: nowrap;
+  flex: none;
+}
+.sxParamWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sxParamRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: clamp(11px, 1.05vw, 12.5px);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sxParamItem {
+  white-space: nowrap;
+  min-width: 0;
+}
+.sxParamItem strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.sxParamItem[data-tone='near'] strong {
+  color: var(--amber-ink, var(--amber));
+}
+.sxParamItem[data-tone='over'] strong {
+  color: var(--red-ink, var(--danger));
+}
+.sxParamDot {
+  opacity: 0.42;
+  flex: none;
+}
+.sxTodayBar {
+  display: block;
+  width: 100%;
+  height: 2.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 72%, transparent);
+  overflow: hidden;
+}
+.sxTodayFill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--clay);
+  transition: width 0.35s ease;
+}
+.sxTodayFill[data-tone='near'] {
+  background: var(--amber);
+}
+.sxTodayFill[data-tone='over'] {
+  background: var(--danger);
 }
 .sxLine {
   position: relative;
-  height: 150px;
-  margin-top: auto;
+  height: 140px;
+  margin-top: 6px;
   touch-action: pan-y;
   cursor: crosshair;
 }
@@ -4845,17 +4904,28 @@ button.sxTile:disabled {
   box-shadow: 0 0 0 2.5px var(--surface), 0 0 0 6px color-mix(in srgb, var(--clay) 24%, transparent);
   pointer-events: none;
 }
+.sxLineToday {
+  position: absolute;
+  transform: translate(-50%, -175%);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--clay-ink, var(--clay));
+  white-space: nowrap;
+  pointer-events: none;
+}
+.sxLineToday[data-below] {
+  transform: translate(-50%, 62%);
+}
 .sxLinePlan {
   position: absolute;
-  left: 0;
-  transform: translateY(-130%);
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 75%, var(--bg));
-  border: 1px solid color-mix(in srgb, var(--clay) 14%, var(--divider));
-  font-size: 11.5px;
+  right: 0;
+  left: auto;
+  transform: translateY(-118%);
+  font-size: 11px;
   font-weight: 500;
   color: var(--ink-muted);
+  opacity: 0.72;
   pointer-events: none;
 }
 .sxLineFoot {
@@ -7314,8 +7384,12 @@ button.sxTile:disabled {
   color: var(--text-soft);
 }
 .sxLeftDayBtn {
-  margin-left: auto;
-  padding: 2px 8px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  margin-right: -6px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -7324,11 +7398,21 @@ button.sxTile:disabled {
   color: var(--text-muted);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition: background 0.14s ease, color 0.14s ease;
 }
-.sxLeftDayBtn:hover {
+.sxLeftDayBtn:hover,
+.sxLeftDayBtn[aria-expanded='true'] {
   background: var(--hover);
-  border-color: var(--border);
+  color: var(--text);
+}
+.sxDayChev {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-muted);
+  transition: transform 0.18s ease;
+}
+.sxDayChev[data-open] {
+  transform: rotate(180deg);
 }
 .sxPaceBonus {
   margin-top: -6px;
@@ -9208,6 +9292,146 @@ button.sxTile:active:not(:disabled),
   border: 1px solid color-mix(in srgb, var(--good) 24%, transparent);
   border-radius: 12px;
   padding: 10px 12px;
+}
+.gmBannerWarn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--amber-ink);
+  background: var(--amber-tint, color-mix(in srgb, var(--amber) 12%, var(--surface)));
+  border: 1px solid color-mix(in srgb, var(--amber) 34%, transparent);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.gmBannerErr {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--red-ink);
+  background: var(--red-tint);
+  border: 1px solid color-mix(in srgb, var(--red) 34%, transparent);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.gmBannerNeutral {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-soft);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 9px 12px;
+}
+.gmLogDetails {
+  border-top: 1px solid var(--divider);
+  padding-top: 8px;
+  font-size: 12.5px;
+}
+.gmLogDetails > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-weight: 600;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.gmLogDetails > summary::-webkit-details-marker {
+  display: none;
+}
+.gmLogDetails > summary::before {
+  content: '▸';
+  font-size: 11px;
+  transition: transform 0.16s ease;
+}
+.gmLogDetails[open] > summary::before {
+  transform: rotate(90deg);
+}
+.gmLogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.gmLogRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--divider);
+}
+.gmLogSubj {
+  font-size: 12.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gmLogTag {
+  flex: none;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--amber-tint, color-mix(in srgb, var(--amber) 14%, transparent));
+  color: var(--amber-ink);
+  margin-top: 1px;
+}
+.gmLogTag[data-stage='auth'],
+.gmLogTag[data-stage='api'],
+.gmLogTag[data-stage='fetch'] {
+  background: var(--red-tint);
+  color: var(--red-ink);
+}
+.syncChip {
+  transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+}
+.syncChip[data-sync-tone='red'] {
+  border-color: color-mix(in srgb, var(--red) 48%, var(--border));
+  background: var(--red-tint);
+  color: var(--red-ink);
+  font-weight: 600;
+}
+.syncChip[data-sync-tone='amber'] {
+  border-color: color-mix(in srgb, var(--amber) 52%, var(--border));
+  background: var(--amber-tint, color-mix(in srgb, var(--amber) 12%, var(--surface)));
+  color: var(--amber-ink);
+  font-weight: 600;
+}
+.syncChip[data-sync-tone='good'] {
+  border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+  background: var(--good-soft);
+  color: var(--good);
+  font-weight: 600;
+}
+.syncChip[data-sync-tone='clay'] {
+  border-color: color-mix(in srgb, var(--clay) 50%, var(--border));
+  color: var(--clay-ink, var(--text));
+  font-weight: 600;
+}
+.syncIconWrap,
+.syncSpin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.syncSpin {
+  animation: syncRotate 0.9s linear infinite;
+}
+@keyframes syncRotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 .gmModes {
   display: grid;
@@ -11187,16 +11411,17 @@ button.sxTile:active:not(:disabled),
 }
 .sxLeftBig {
   font-family: var(--font-serif);
-  font-size: 42px;
-  line-height: 44px;
+  font-size: clamp(24px, 2.4vw, 36px);
+  line-height: 1.1;
   font-weight: 400;
   letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 @media (max-width: 759px) {
   .sxLeftBig {
-    font-size: 36px;
-    line-height: 38px;
+    font-size: clamp(22px, 6.2vw, 30px);
+    line-height: 1.12;
   }
 }
 .sxTile {

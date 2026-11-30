@@ -1,4 +1,5 @@
 import { run } from './gas';
+import { deriveSyncOutcome, type SyncLog, type SyncOutcome } from './syncState';
 
 /** Special label stored in Gmail state for zero-setup Smart Receipt Scan (no manual label/filter needed). */
 export const AUTO_LABEL = '__auto__';
@@ -44,7 +45,20 @@ export const TRUSTED_RECEIPT_DOMAINS = [
 export const labelDisplay = (name: string | null | undefined) => (!name ? '' : name === AUTO_LABEL ? 'Smart Receipt Scan' : `“${name}”`);
 
 /** `more`: not finished (time or Gmail's per-minute limit); `busy`: another sync is running. */
-export type SyncResult = { imported: number; skipped: number; scanned: number; duplicates?: number; reversed?: number; more?: boolean; remaining?: number; paused?: boolean; busy?: boolean };
+export type SyncResult = {
+  outcome?: SyncOutcome;
+  imported: number;
+  skipped: number;
+  scanned: number;
+  duplicates?: number;
+  reversed?: number;
+  parseErrors?: number;
+  more?: boolean;
+  remaining?: number;
+  paused?: boolean;
+  busy?: boolean;
+  log?: SyncLog | null;
+};
 
 export type GmailPreviewSample = { from: string; subject: string; date?: string };
 export type GmailPreview = { count: number; label: string; days: number; samples?: GmailPreviewSample[] };
@@ -75,20 +89,38 @@ export async function syncAllBatches(
   onProgress?: (acc: SyncResult, round: number) => void,
   maxRounds = 6,
 ): Promise<SyncResult> {
-  let acc: SyncResult = { imported: 0, skipped: 0, scanned: 0, duplicates: 0, reversed: 0 };
+  let acc: SyncResult = { imported: 0, skipped: 0, scanned: 0, duplicates: 0, reversed: 0, parseErrors: 0, log: null };
   for (let round = 1; round <= maxRounds; round++) {
     const r = round === 1 ? await firstRun() : await syncNow();
     if (r.busy) return round === 1 ? r : { ...acc, more: true };
+    const prevErrors = acc.log?.errors ?? [];
+    const nextErrors = r.log?.errors ?? [];
+    const mergedLog: SyncLog | null = r.log
+      ? {
+          ...r.log,
+          scanned: (acc.scanned || 0) + (r.scanned || 0),
+          imported: (acc.imported || 0) + (r.imported || 0),
+          skipped: (acc.skipped || 0) + (r.skipped || 0),
+          duplicates: (acc.duplicates || 0) + (r.duplicates || 0),
+          reversed: (acc.reversed || 0) + (r.reversed || 0),
+          parseErrors: (acc.parseErrors || 0) + (r.parseErrors || 0),
+          errors: [...prevErrors, ...nextErrors].slice(0, 5),
+        }
+      : acc.log ?? null;
     acc = {
       imported: acc.imported + (r.imported || 0),
       skipped: acc.skipped + (r.skipped || 0),
       scanned: acc.scanned + (r.scanned || 0),
       duplicates: (acc.duplicates || 0) + (r.duplicates || 0),
       reversed: (acc.reversed || 0) + (r.reversed || 0),
+      parseErrors: (acc.parseErrors || 0) + (r.parseErrors || 0),
       more: r.more,
       remaining: r.remaining,
       paused: r.paused,
+      log: mergedLog,
     };
+    acc.outcome = deriveSyncOutcome(acc);
+    if (acc.log) acc.log.outcome = acc.outcome;
     onProgress?.(acc, round);
     if (!r.more || r.paused) break;
   }

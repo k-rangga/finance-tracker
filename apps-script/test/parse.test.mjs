@@ -457,6 +457,155 @@ try {
   }
 }
 
+// Forwarded blu QRIS receipt with space after Rp, HTML split spans, missing arrow image, and stub text/plain.
+{
+  try {
+    const qrisPlain = fwd(
+      'blu <receipts@blubybcadigital.id>',
+      'Your Transaction with blu Was Successful',
+      'Hi Kalaka,\nThank you for using blu for your transaction. Here are the details:\n\nTotal\nRp 15.000,00\n\nKalaka Rangga, S\nbluAccount\nNUR HIDAYAT, Transportasi\nBEKASI\n\nAmount\nRp 15.000,00\nAcquirer Name\n-\nMPAN\n9360091437957110318\nTerminal ID (TID)\n-',
+    );
+    const pPlain = parse('FW: Your Transaction with blu Was Successful', ME, qrisPlain);
+    assert.equal(pPlain?.kind, 'spend');
+    assert.equal(pPlain?.amount, 15000);
+    assert.equal(pPlain?.currency, 'IDR');
+    assert.equal(pPlain?.title, 'NUR HIDAYAT, Transportasi');
+    assert.equal(pPlain?.category, 'Transport');
+    assert.equal(pPlain?.source, 'Bank email');
+
+    const b64 = s => Buffer.from(s, 'utf8').toString('base64url');
+    const qrisHtml = `<html><head><style>body{color:#111}</style><!--[if mso]><xml>junk</xml><![endif]--></head><body>
+      <hr><div><b>From:</b> blu &lt;receipts@blubybcadigital.id&gt;<br><b>Sent:</b> Monday, November 30, 2026 8:11:03 AM<br><b>To:</b> kalakarangga@outlook.com<br><b>Subject:</b> Your Transaction with blu Was Successful</div>
+      <p>Hi <b>Kalaka</b>,<br>Thank you for using blu for your transaction. Here are the details:</p>
+      <div>Total</div>
+      <div><span>Rp</span> <span>15.000</span><span>,00</span></div>
+      <table><tr><td>Kalaka Rangga, S</td><td><img src="cid:arrow.png"></td><td>NUR HIDAYAT, Transportasi</td></tr>
+      <tr><td>bluAccount</td><td></td><td>BEKASI</td></tr></table>
+      <table><tr><td>Amount</td><td>Rp 15.000,00</td></tr><tr><td>Acquirer Name</td><td>-</td></tr><tr><td>MPAN</td><td>9360091437957110318</td></tr></table>
+    </body></html>`;
+    const toMessage = vm.runInContext('toMessage_', ctx);
+    const extracted = toMessage({
+      id: 'blu-qris-1',
+      internalDate: String(Date.parse('2026-11-30T01:11:03Z')),
+      payload: {
+        headers: [
+          { name: 'Subject', value: 'FW: Your Transaction with blu Was Successful' },
+          { name: 'From', value: 'Kalaka Rangga <kalakarangga@outlook.com>' },
+        ],
+        parts: [
+          // Stub text/plain with no amount (common in Outlook forwards): must fall back to HTML body.
+          { mimeType: 'text/plain', body: { data: b64('From: blu\nSubject: Your Transaction with blu Was Successful\n') } },
+          { mimeType: 'text/html', body: { data: b64(qrisHtml) } },
+        ],
+      },
+    });
+    const pHtml = parse(extracted.subject, extracted.from, extracted.text);
+    assert.equal(pHtml?.kind, 'spend');
+    assert.equal(pHtml?.amount, 15000);
+    assert.equal(pHtml?.title, 'NUR HIDAYAT, Transportasi');
+    assert.equal(pHtml?.category, 'Transport');
+
+    // Smart Receipt Scan query covers forwarded blu subjects even when outer From is the user's own address.
+    const smartQuery = vm.runInContext('SMART_RECEIPT_QUERY', ctx);
+    assert.match(smartQuery, /"Transaction with blu"/);
+    assert.match(smartQuery, /"blu Transaction"/);
+
+    // Retrying a previously skipped 'no amount' email removes its stale skipped row when imported.
+    for (const k of Object.keys(sheets)) delete sheets[k];
+    sheets.skipped = [{ id: 'blu-qris-1', subject: 'FW: Your Transaction with blu Was Successful', seen_at: 'x', reason: 'no amount' }];
+    const res = store([{ m: extracted, p: pHtml }]);
+    assert.equal(res.imported, 1);
+    assert.equal(sheets.transactions.length, 1);
+    assert.equal(sheets.skipped.some(r => r.id === 'blu-qris-1'), false);
+    console.log('ok   forwarded blu QRIS receipts (spaced Rp, HTML split spans, stub plain fallback, Smart Scan query, skipped retry)');
+  } catch (e) {
+    failed++;
+    console.log('FAIL blu QRIS —', e.message);
+  }
+}
+
+// Detailed sync error logging: distinguish API connection failures, parsing errors, promos, and no-new-data syncs.
+{
+  try {
+    const classify = vm.runInContext('classifySyncApiError_', ctx);
+    assert.equal(classify(new Error('google_not_connected: Connect Google'), 'auth').code, 'auth_error');
+    assert.equal(classify(new Error('Gmail API 429: Rate Limit Exceeded'), 'fetch').code, 'rate_limit');
+    assert.equal(classify(new Error('Request to gmail failed: ECONNRESET'), 'api').code, 'network_error');
+    assert.equal(classify(new Error('Gmail label "Missing" not found.'), 'api').code, 'label_missing');
+
+    // Run syncGmail_ in-sandbox across: no_new_data, parse_error (unparseable non-promo), promo-only no_new_data, and api_error.
+    const propMap = { gmail: JSON.stringify({ label: '__auto__' }) };
+    const syncLogs = [];
+    const origLogSync = ctx.logSync_;
+    ctx.PropertiesService = {
+      getScriptProperties: () => ({
+        getProperty: k => (k in propMap ? propMap[k] : null),
+        setProperty: (k, v) => {
+          propMap[k] = String(v);
+        },
+        deleteProperty: k => {
+          delete propMap[k];
+        },
+      }),
+    };
+    ctx.ScriptApp = { getOAuthToken: () => 'tok', getProjectTriggers: () => [] };
+    ctx.canFetch_ = () => true;
+    ctx.readColumn_ = (n, k) => (sheets[n] || []).map(r => r[k]).filter(Boolean);
+    ctx.logSync_ = (level, payload) => syncLogs.push({ level, payload });
+
+    // 1. Successful sync with no new data
+    for (const k of Object.keys(sheets)) delete sheets[k];
+    ctx.listMessageIds_ = () => [];
+    const rNoNew = vm.runInContext('syncGmail_', ctx)();
+    assert.equal(rNoNew.outcome, 'no_new_data');
+    assert.equal(rNoNew.imported, 0);
+    assert.equal(rNoNew.parseErrors, 0);
+    assert.equal(JSON.parse(propMap.gmail).lastStatus, 'no_new_data');
+    assert.equal(syncLogs[syncLogs.length - 1].payload.outcome, 'no_new_data');
+
+    // 2. Promotional email is skipped cleanly (no_new_data, NOT parse_error)
+    for (const k of Object.keys(sheets)) delete sheets[k];
+    ctx.listMessageIds_ = () => ['promo1'];
+    ctx.fetchMessages_ = () => [
+      { id: 'promo1', internalDate: String(Date.parse('2026-11-30T02:00:00Z')), subject: 'Promo Flash Sale! Cashback Rp500.000', from: 'BCA <promo@bca.co.id>', text: 'Syarat & ketentuan berlaku. Diskon Rp 50.000' },
+    ];
+    const rPromo = vm.runInContext('syncGmail_', ctx)();
+    assert.equal(rPromo.outcome, 'no_new_data');
+    assert.equal(rPromo.parseErrors, 0);
+    assert.equal(sheets.skipped[0].reason, 'promotional');
+
+    // 3. Unparseable non-promotional email records structured parse_error
+    for (const k of Object.keys(sheets)) delete sheets[k];
+    ctx.listMessageIds_ = () => ['bad1'];
+    ctx.fetchMessages_ = () => [
+      { id: 'bad1', internalDate: String(Date.parse('2026-11-30T03:00:00Z')), subject: 'Your Transaction Receipt', from: 'Mystery Bank <receipt@bank.id>', text: 'Thank you for your payment. Details attached as PDF.' },
+    ];
+    const rParseErr = vm.runInContext('syncGmail_', ctx)();
+    assert.equal(rParseErr.outcome, 'parse_error');
+    assert.equal(rParseErr.parseErrors, 1);
+    assert.equal(rParseErr.log.errors[0].stage, 'parse');
+    assert.equal(rParseErr.log.errors[0].subject, 'Your Transaction Receipt');
+    assert.equal(JSON.parse(propMap.gmail).lastStatus, 'parse_error');
+
+    // 4. API connection failure logs structured api_error and saves lastStatus = 'api_error'
+    ctx.listMessageIds_ = () => {
+      throw new Error('Request to https://gmail.googleapis.com failed: ETIMEDOUT');
+    };
+    assert.throws(() => vm.runInContext('syncGmail_', ctx)(), /ETIMEDOUT/);
+    const savedState = JSON.parse(propMap.gmail);
+    assert.equal(savedState.lastStatus, 'api_error');
+    assert.equal(savedState.lastLog.outcome, 'api_error');
+    assert.equal(savedState.lastLog.apiError.code, 'network_error');
+    assert.equal(syncLogs[syncLogs.length - 1].level, 'error');
+
+    ctx.logSync_ = origLogSync;
+    console.log('ok   syncGmail_ detailed logging distinguishes api_error, parse_error, promotional skips, and no_new_data');
+  } catch (e) {
+    failed++;
+    console.log('FAIL syncGmail_ logging —', e.message);
+  }
+}
+
 if (failed) {
   console.log(`\n${failed} failed`);
   process.exit(1);

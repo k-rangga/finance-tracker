@@ -5,7 +5,7 @@ import { Toast } from './components/ui';
 import { Logo } from './components/Logo';
 import { SettingsDialog } from './components/SettingsDialog';
 import { CategoryDialog } from './components/CategoryDialog';
-import { GmailDialog, syncedAgo } from './components/GmailDialog';
+import { GmailDialog } from './components/GmailDialog';
 import { ONBOARDING_STEP_KEY, OnboardingWizard } from './components/OnboardingWizard';
 import { KEYS, storage } from './lib/storage';
 import { getCycle, paydayRule, paydayShiftInfo, type Cycle } from './lib/cycle';
@@ -41,6 +41,7 @@ import { useIsPhone } from './lib/media';
 import { PULL_TO_SYNC, usePageGestures } from './lib/gestures';
 import { haptic } from './lib/haptics';
 import { syncNow } from './lib/gmail';
+import { classifyClientSyncError, formatSyncSummary, getSyncButtonState, type SyncApiError } from './lib/syncState';
 import { buildBootHint, writeBootHint } from './lib/bootHint';
 import { useLiveAtmosphere } from './lib/useAtmosphere';
 
@@ -436,20 +437,30 @@ export default function App() {
 
   // Phones: swipe sideways between tabs; pull down from the top to sync Gmail.
   const [syncNote, setSyncNote] = useState<string | null>(null);
+  const [syncingNow, setSyncingNow] = useState(false);
+  const [liveSyncError, setLiveSyncError] = useState<SyncApiError | null>(null);
   const [tabDir, setTabDir] = useState<-1 | 0 | 1>(0);
   const pullSync = async () => {
     if (!ready) return setGmailOpen(true);
+    setSyncingNow(true);
+    setLiveSyncError(null);
     setSyncNote('Syncing…');
     try {
       const r = await syncNow();
       await refreshImports();
-      haptic('success', settings.quietMode);
-      setSyncNote(r.busy ? 'Already syncing — hang tight!' : r.imported ? `Synced! ${r.imported} new ${r.imported === 1 ? 'entry' : 'entries'} in.` : 'All caught up — nothing new.');
-    } catch {
+      const summary = formatSyncSummary(r, false);
+      haptic(summary.outcome === 'parse_error' ? 'warn' : 'success', settings.quietMode);
+      setSyncNote(summary.headline);
+    } catch (err) {
+      const apiErr = classifyClientSyncError(err);
+      setLiveSyncError(apiErr);
+      await refreshImports().catch(() => {});
       haptic('warn', settings.quietMode);
-      setSyncNote("Couldn't sync. Try again from the Synced button.");
+      setSyncNote(`Sync API error — ${apiErr.message.slice(0, 70)}`);
+    } finally {
+      setSyncingNow(false);
     }
-    setTimeout(() => setSyncNote(null), 2200);
+    setTimeout(() => setSyncNote(null), 2600);
   };
   /** Phones: the header sticks to the top; what else sticks (Transactions' filters) sits under it. */
   // A state ref: the header appears after loading, and the effect must see it when it does.
@@ -483,8 +494,7 @@ export default function App() {
     onPull: pullSync,
     quiet: settings.quietMode,
   });
-  const syncLabel = !ready ? 'Connect Gmail' : gmail.last_sync_status?.startsWith('error') ? 'Gmail sync failed' : `Synced ${syncedAgo(gmail.last_synced_at)}`;
-  const syncWarn = !ready || !!gmail.last_sync_status?.startsWith('error');
+  const syncBtn = getSyncButtonState(gmail, { syncing: syncingNow, liveError: liveSyncError });
   const setNav = (mini: boolean) => {
     storage.setRaw(KEYS.nav, mini ? 'mini' : 'full');
     setCollapsed(mini);
@@ -652,14 +662,17 @@ export default function App() {
               </button>
               <button
                 type="button"
-                className={s.chip}
+                className={`${s.chip} ${s.syncChip}`}
+                data-sync-state={syncBtn.state}
+                data-sync-tone={syncBtn.tone}
                 onClick={() => setGmailOpen(true)}
-                style={syncWarn ? { borderColor: 'var(--amber)', color: 'var(--amber-ink)', fontWeight: 600 } : undefined}
-                title={syncLabel}
-                aria-label={syncLabel}
+                title={syncBtn.detail}
+                aria-label={syncBtn.label}
               >
-                <Icon d={IC.refresh} size={14} />
-                <span className={s.desktopOnly}>{syncLabel}</span>
+                <span className={syncBtn.state === 'syncing' ? s.syncSpin : s.syncIconWrap} aria-hidden="true">
+                  <Icon d={syncBtn.icon === 'alert' ? IC.alert : syncBtn.icon === 'check' ? IC.check : IC.refresh} size={14} />
+                </span>
+                <span className={s.desktopOnly}>{syncBtn.label}</span>
               </button>
               <button type="button" className={`${s.chip} ${s.mobileOnly}`} onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings">
                 <Icon d={IC.settings} size={14} />
@@ -676,7 +689,7 @@ export default function App() {
             </div>
           )}
 
-          {(!ready || txRows.length === 0) && tab !== 'invest' && (
+          {(!ready || txRows.length === 0) && tab !== 'invest' && !(tab === 'summary' && !settings.quickStartDismissed) && (
             <div className={s.note} style={{ background: 'var(--accent-tint)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <span style={{ marginRight: 'auto' }}>
                 {!ready
@@ -782,7 +795,14 @@ export default function App() {
           }}
         />
       )}
-      {gmailOpen && <GmailDialog notice={googleNotice} onClose={() => setGmailOpen(false)} />}
+      {gmailOpen && (
+        <GmailDialog
+          notice={googleNotice}
+          onClose={() => setGmailOpen(false)}
+          onSyncBusy={setSyncingNow}
+          onSyncError={setLiveSyncError}
+        />
+      )}
       {billUndo && (
         <Toast
           text={billUndo.text}

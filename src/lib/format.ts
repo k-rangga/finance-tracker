@@ -20,6 +20,15 @@ export function fmtShort(v: number, cur: Currency, signed = false): string {
   return sign(v, signed) + body;
 }
 
+/** Clean compact approximate range for uncertain end-of-cycle projections (e.g. `~Rp3.4M–Rp4.3M`, `~$1.2K–$1.5K`). */
+export function fmtApproxRange(low: number, high: number, cur: Currency): string {
+  const loVal = Math.min(low, high);
+  const hiVal = Math.max(low, high);
+  const lo = fmtShort(loVal, cur);
+  const hi = fmtShort(hiVal, cur);
+  return lo === hi ? `~${lo}` : `~${lo}–${hi}`;
+}
+
 /** Signed percentage with one decimal: `+4.2%`, `−1.0%`. */
 export const fmtPct = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';
 

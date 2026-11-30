@@ -11,7 +11,7 @@ import { cycleKey, hasPlan, nextCycleOf } from '../lib/cyclePlans';
 import { changeBadge, isEverydaySpend, type Budget, type TxView } from '../lib/budget';
 import type { Cycle } from '../lib/cycle';
 import { billLandingDay, paceInsight, weekendSafeSplit } from '../lib/pace';
-import { addDays, dayLabel, dayMonth, sum, tidyName, toISO } from '../lib/format';
+import { addDays, dayLabel, dayMonth, fmtApproxRange, fmtShort, pc, sum, tidyName, toISO } from '../lib/format';
 import { haptic } from '../lib/haptics';
 import { useData, useIsBooting } from '../lib/data';
 import { useSettings } from '../lib/settings';
@@ -395,7 +395,7 @@ function MaxieGreeting({
             ? `Masih ada ${short(left)} ruang lega.`
             : `${short(left)} of breathing room.`;
 
-  const hasActions = todaySpend === 0 || !!quickAsk || keptYesterday || b.txs.length > 0;
+  const hasActions = !settings.quietMode || todaySpend === 0 || !!quickAsk || keptYesterday;
 
   return (
     <section
@@ -430,10 +430,10 @@ function MaxieGreeting({
         <p className={s.mxGreetingText}>{line}</p>
         {hasActions && (
           <div className={s.vigMetaRow}>
-            {b.txs.length > 0 && (
+            {!settings.quietMode && (
               <button type="button" className={s.vigStoryBtn} onClick={onOpenStory}>
                 <Icon d={IC.sparkle} size={13} />
-                Cycle story
+                {id ? 'Cerita siklus' : 'Cycle story'}
               </button>
             )}
             {todaySpend === 0 && (
@@ -619,6 +619,10 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
   const cum: number[] = [];
   perDay.reduce((acc, v, i) => (cum[i] = acc + v), 0);
   const spentNow = cum[today] ?? b.spent;
+  const todaySpend = sum(b.txs.filter(t => t.offset === today && isEverydaySpend(t)).map(t => t.net));
+  const todayCap = Math.max(0, b.safeDay);
+  const todayPct = todayCap > 0 ? (todaySpend / todayCap) * 100 : todaySpend > 0 ? 100 : 0;
+  const todayTone: 'calm' | 'near' | 'over' = todayCap > 0 && todaySpend > todayCap ? 'over' : todayPct >= 82 ? 'near' : 'calm';
   const end = Math.max(b.projTotal, spentNow);
   const endLow = Math.max(spentNow, spentNow + (b.proj.bandLow[days - 1] ?? 0));
   const endHigh = Math.max(end, spentNow + (b.proj.bandHigh[days - 1] ?? 0));
@@ -678,7 +682,8 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
     .filter(Boolean)
     .join(', ');
 
-  // One-line calm wise-spending guidance.
+  const cur = settings.currency;
+  // Crisp one-line guidance with essential numbers only.
   const minSpare = Math.max(b.budget * 0.05, idr ? 100_000 : 10);
   const guidance: { tone?: 'good' | 'near' | 'over'; node: ReactNode } | null = (() => {
     if (b.budget <= 0 || cycle.daysLeft <= 0) return null;
@@ -686,7 +691,7 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
       return {
         node: (
           <>
-            Everyday pace is steady — <strong>{short(b.proj.oneOffs)}</strong> in one-offs accounts for the overage.
+            Steady pace · <strong>{fmtShort(b.proj.oneOffs, cur)}</strong> one-off
           </>
         ),
       };
@@ -696,17 +701,14 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
         tone: insight.tier === 'over' ? 'over' : 'near',
         node: (
           <>
-            Ease back <strong>~{short(insight.trimPerDay)} a day</strong>
-            {insight.topDriver ? <> (mostly {insight.topDriver.name})</> : null}
+            Trim <strong>~{fmtShort(insight.trimPerDay, cur)}/day</strong>
+            {insight.topDriver ? <> ({insight.topDriver.name})</> : null}
             {insight.zeroDaysToFix > 0 && insight.zeroDaysToFix <= 5 ? (
               <>
-                {' or try '}
-                <strong>
-                  {insight.zeroDaysToFix} quiet zero-spend {insight.zeroDaysToFix === 1 ? 'day' : 'days'}
-                </strong>
+                {' or '}
+                <strong>{insight.zeroDaysToFix} zero-spend d</strong>
               </>
             ) : null}
-            {' to finish comfortably on plan.'}
           </>
         ),
       };
@@ -716,7 +718,7 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
         tone: 'good',
         node: (
           <>
-            On track for <strong>{short(insight.spareBy)} spare</strong> — room to enjoy, or tuck into Savings on payday.
+            On track · <strong>{fmtShort(insight.spareBy, cur)}</strong> spare
           </>
         ),
       };
@@ -725,7 +727,7 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
       return {
         node: (
           <>
-            Overall on pace — just keep a gentle eye on <strong>{insight.topDriver.name}</strong>.
+            On pace · watch <strong>{insight.topDriver.name}</strong>
           </>
         ),
       };
@@ -742,26 +744,32 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
     const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
     setHover(Math.round(frac * (days - 1)));
   };
+  const estLabel = showRange ? fmtApproxRange(endLow, endHigh, cur) : fmtShort(end, cur);
   return (
-    <ChartCard hero title="This cycle" right={`${cycle.daysLeft + 1} ${cycle.daysLeft === 0 ? 'day' : 'days'} to payday`}>
+    <ChartCard hero title="This cycle" right={`${cycle.daysLeft + 1}d left`}>
       <div className={s.sxLeftHead}>
         <span className={s.sxLeftBig} style={{ color: left < 0 ? C.redInk : C.text }}>
           {short(shownLeft)}
         </span>
-        <span className={s.sxLeftLabel}>{left < 0 ? 'above plan' : 'left'}</span>
+        <span className={s.sxLeftLabel}>{left < 0 ? 'over' : 'left'}</span>
         {hasDayTip ? (
           <button
             type="button"
             className={s.sxLeftDayBtn}
             aria-expanded={showTip}
             onClick={() => setShowTip(v => !v)}
-            title="See daily allowance tips"
+            title={`Safe daily cap: ${full(b.safeDay)}/day`}
           >
-            <strong style={{ color: tone.ink }}>{short(b.safeDay)}</strong> a day
+            <span>
+              <strong style={{ color: tone.ink }}>{fmtShort(b.safeDay, cur)}</strong>/day
+            </span>
+            <span className={s.sxDayChev} data-open={showTip || undefined} aria-hidden="true">
+              <Icon d={IC.chevDown} size={13} strokeWidth={2.2} />
+            </span>
           </button>
         ) : (
           <span className={s.sxLeftDay}>
-            <strong style={{ color: tone.ink }}>{short(b.safeDay)}</strong> a day
+            <strong style={{ color: tone.ink }}>{fmtShort(b.safeDay, cur)}</strong>/day
           </span>
         )}
       </div>
@@ -769,17 +777,45 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
         <span className={s.sxPaceBonus}>
           {wkSplit && (
             <>
-              Weekdays: <strong>{short(wkSplit.weekdaySafe)} a day</strong>, weekends: <strong>{short(wkSplit.weekendSafe)} a day</strong> ({wkSplit.weekendsLeft} weekend {wkSplit.weekendsLeft === 1 ? 'day' : 'days'} left).
-              {tomorrowSafe > b.safeDay + 1 ? ' ' : ''}
+              Weekdays <strong>{fmtShort(wkSplit.weekdaySafe, cur)}</strong> · Weekends <strong>{fmtShort(wkSplit.weekendSafe, cur)}</strong>
+              {tomorrowSafe > b.safeDay + 1 ? ' · ' : ''}
             </>
           )}
           {tomorrowSafe > b.safeDay + 1 && (
             <>
-              A zero-spend day today lifts tomorrow to <strong>{short(tomorrowSafe)} a day</strong> (+{short(tomorrowSafe - b.safeDay)}).
+              Zero-spend today → <strong>{fmtShort(tomorrowSafe, cur)}</strong> tomorrow
             </>
           )}
         </span>
       )}
+      <div className={s.sxParamWrap}>
+        <div
+          className={s.sxParamRow}
+          role="group"
+          aria-label={`Today ${full(todaySpend)} of ${full(todayCap)}, Plan ${full(b.budget)}, Estimated ${estLabel}`}
+        >
+          {todayCap > 0 && (
+            <span className={s.sxParamItem} data-tone={todayTone}>
+              Today <strong>{fmtShort(todaySpend, cur)}</strong>/{fmtShort(todayCap, cur)}
+            </span>
+          )}
+          {todayCap > 0 && b.budget > 0 && <span className={s.sxParamDot} aria-hidden="true">·</span>}
+          {b.budget > 0 && (
+            <span className={s.sxParamItem}>
+              Plan <strong>{fmtShort(b.budget, cur)}</strong>
+            </span>
+          )}
+          <span className={s.sxParamDot} aria-hidden="true">·</span>
+          <span className={s.sxParamItem} title={projNote}>
+            Est. <strong style={{ color: projInk }}>{estLabel}</strong>
+          </span>
+        </div>
+        {todayCap > 0 && (
+          <span className={s.sxTodayBar} aria-hidden="true">
+            <span className={s.sxTodayFill} data-tone={todayTone} style={{ width: pc(todayPct) }} />
+          </span>
+        )}
+      </div>
       <div className={s.sxLine} data-own-gestures onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setHover(null)} onPointerCancel={() => setHover(null)}>
         <svg viewBox={`0 0 ${CW} ${CH}`} preserveAspectRatio="none" role="img" aria-label={`Spent ${full(spentNow)} so far; heading for ${full(end)} by payday, plan ${full(b.budget)}`}>
           <defs>
@@ -798,7 +834,7 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
               stroke="var(--line-strong)"
               strokeWidth={1}
               strokeDasharray="3 4"
-              opacity={0.6}
+              opacity={0.55}
               vectorEffect="non-scaling-stroke"
             />
           )}
@@ -811,7 +847,7 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
               stroke="var(--line-strong)"
               strokeWidth={1}
               strokeDasharray="2 4"
-              opacity={0.35}
+              opacity={0.32}
               vectorEffect="non-scaling-stroke"
             />
           )}
@@ -838,20 +874,33 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
           data-over={shownFuture != null && insight.tier === 'over' ? true : undefined}
           style={{ left: `${(x(dotDay) / CW) * 100}%`, top: `${(y(dotVal) / CH) * 100}%` }}
         />
+        {activeDay == null && (
+          <span
+            className={s.sxLineToday}
+            data-below={y(cum[today]) < CH * 0.34 || undefined}
+            style={{
+              left: `${Math.max(8, Math.min(92, (x(today) / CW) * 100))}%`,
+              top: `${(y(cum[today]) / CH) * 100}%`,
+            }}
+            aria-hidden="true"
+          >
+            Today
+          </span>
+        )}
         {b.budget > 0 && (
-          <span className={s.sxLinePlan} style={{ top: `${(y(b.budget) / CH) * 100}%` }}>
-            Plan {short(b.budget)}
+          <span className={s.sxLinePlan} style={{ top: `${(y(b.budget) / CH) * 100}%` }} aria-hidden="true">
+            Plan
           </span>
         )}
       </div>
       <div className={s.sxDayAxis} aria-hidden="true">
         <span>{dayMonth(cycle.start)}</span>
-        <span>Payday {dayMonth(cycle.next)}</span>
+        <span>{dayMonth(cycle.next)}</span>
       </div>
-      <div className={s.sxLineFoot}>
+      <div className={s.sxPaceInsight} data-tone={activeDay != null ? undefined : guidance?.tone}>
         {shownPast != null ? (
           <span>
-            {dayMonth(cycle.dateOf(shownPast))} — <strong style={{ color: C.text }}>{short(cum[shownPast])}</strong> spent so far
+            {dayMonth(cycle.dateOf(shownPast))} · <strong>{fmtShort(cum[shownPast], cur)}</strong> spent
           </span>
         ) : shownFuture != null ? (
           (() => {
@@ -860,14 +909,14 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
             const due = billsOnDay(shownFuture);
             return (
               <span>
-                Projected by {dayMonth(cycle.dateOf(shownFuture))}: <strong style={{ color: projInk }}>{short(val)}</strong>
+                {dayMonth(cycle.dateOf(shownFuture))} · Est. <strong style={{ color: projInk }}>{fmtShort(val, cur)}</strong>
                 {b.budget > 0 && (
                   <>
                     {' ('}
                     <strong style={{ color: rem >= 0 ? C.good : rem >= -b.budget * 0.05 ? C.amberInk : C.redInk }}>
-                      {rem >= 0 ? `${short(rem)} left` : `${short(-rem)} over`}
+                      {rem >= 0 ? `${fmtShort(rem, cur)} left` : `${fmtShort(-rem, cur)} over`}
                     </strong>
-                    {due.length > 0 ? `, including ${due.join(', ')}` : ''}
+                    {due.length > 0 ? ` · ${due.join(', ')}` : ''}
                     {')'}
                   </>
                 )}
@@ -876,9 +925,14 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
           })()
         ) : (
           <span className={s.sxLineFootRow}>
-            <span title={projNote}>
-              <strong style={{ color: C.text }}>{short(spentNow)}</strong> spent so far, heading toward{' '}
-              <strong style={{ color: projInk }}>{showRange ? `~${short(endLow)}–${short(endHigh)}` : short(end)}</strong>
+            <span>
+              <strong>{fmtShort(spentNow, cur)}</strong> spent
+              {guidance ? (
+                <>
+                  {' · '}
+                  {guidance.node}
+                </>
+              ) : null}
             </span>
             {vsLast && (
               <span className={s.sxDeltaBadge} style={{ background: vsLast.bg, color: vsLast.ink }} title="Compared to the same point last cycle">
@@ -888,11 +942,6 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
           </span>
         )}
       </div>
-      {guidance && (
-        <div className={s.sxPaceInsight} data-tone={guidance.tone}>
-          {guidance.node}
-        </div>
-      )}
     </ChartCard>
   );
 }

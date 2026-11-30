@@ -26,6 +26,14 @@ import {
 } from '../lib/gmail';
 import { onVercel } from '../lib/supabase';
 import { C } from '../lib/tokens';
+import {
+  apiErrorTitle,
+  classifyClientSyncError,
+  formatSyncSummary,
+  type SyncApiError,
+  type SyncLog,
+  type SyncOutcome,
+} from '../lib/syncState';
 
 export function syncedAgo(iso: string | null): string {
   if (!iso) return 'never';
@@ -38,16 +46,10 @@ export function syncedAgo(iso: string | null): string {
   return d + (d === 1 ? ' day ago' : ' days ago');
 }
 
-export const resultText = (r: SyncResult) =>
-  r.busy
-    ? 'An import is already running in the background. Check back in a few minutes.'
-    : `Read ${r.scanned} ${r.scanned === 1 ? 'email' : 'emails'}, imported ${r.imported} new ${r.imported === 1 ? 'receipt' : 'receipts'}` +
-      (r.duplicates ? `, ${r.duplicates} ${r.duplicates === 1 ? 'duplicate' : 'duplicates'} merged` : '') +
-      (r.reversed ? `, ${r.reversed} cancelled ${r.reversed === 1 ? 'charge' : 'charges'} removed` : '') +
-      '.' +
-      (r.more
-        ? ` ${r.remaining != null ? r.remaining + ' more' : 'More'} to read${r.paused ? ' (Gmail asked to slow down)' : ''}: ${onVercel ? 'press Sync now again, or it continues at the next hourly sync.' : 'it continues on its own in about 2 minutes, until done.'}`
-        : '');
+export const resultText = (r: SyncResult) => {
+  const s = formatSyncSummary(r, onVercel);
+  return `${s.headline}. ${s.detail}`;
+};
 
 /** What Google's return to the app (?google=…) means. */
 const GOOGLE_NOTICE: Record<string, string> = {
@@ -61,7 +63,17 @@ const GOOGLE_NOTICE: Record<string, string> = {
 export const suggestLabel = (labels: string[]) =>
   labels.find(l => /receipt|struk|finance|bank|spend|transaksi|expense|keuangan|bayar/i.test(l)) ?? '';
 
-export function GmailDialog({ onClose, notice }: { onClose: () => void; notice?: string }) {
+export function GmailDialog({
+  onClose,
+  notice,
+  onSyncBusy,
+  onSyncError,
+}: {
+  onClose: () => void;
+  notice?: string;
+  onSyncBusy?: (busy: boolean) => void;
+  onSyncError?: (err: SyncApiError | null) => void;
+}) {
   const { gmail, refreshImports } = useData();
   const initialMode: 'auto' | 'label' = !gmail.label_name || gmail.label_name === AUTO_LABEL ? 'auto' : 'label';
   const [mode, setMode] = useState<'auto' | 'label'>(initialMode);
@@ -72,22 +84,38 @@ export function GmailDialog({ onClose, notice }: { onClose: () => void; notice?:
   const [progress, setProgress] = useState<SyncResult | null>(null);
   const [copiedFilter, setCopiedFilter] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState('');
-  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState<SyncApiError | null>(null);
+  const [msg, setMsg] = useState<{ outcome: SyncOutcome; headline: string; detail: string } | null>(null);
 
   const target = mode === 'auto' ? AUTO_LABEL : pick;
 
-  const run = async (what: string, fn: () => Promise<string>) => {
+  const run = async (what: string, fn: () => Promise<{ outcome: SyncOutcome; headline: string; detail: string } | string>) => {
+    const syncOp = what === 'label' || what === 'sync' || what === 'range' || what === 'reimport';
     setBusy(what);
-    setErr('');
-    setMsg('');
+    if (syncOp) {
+      onSyncBusy?.(true);
+      onSyncError?.(null);
+    }
+    setErr(null);
+    setMsg(null);
     setProgress(null);
     try {
-      setMsg(await fn());
+      const out = await fn();
+      if (typeof out === 'string') {
+        if (out) setMsg({ outcome: 'ok', headline: out, detail: '' });
+      } else if (out.headline) {
+        setMsg(out);
+      }
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      const classified = classifyClientSyncError(e);
+      setErr(classified);
+      if (syncOp) {
+        onSyncError?.(classified);
+        await refreshImports().catch(() => {});
+      }
     } finally {
       setBusy(null);
+      if (syncOp) onSyncBusy?.(false);
       setProgress(null);
     }
   };
@@ -104,7 +132,7 @@ export function GmailDialog({ onClose, notice }: { onClose: () => void; notice?:
       .catch(e => {
         const m = e instanceof Error ? e.message : String(e);
         if (/google_not_connected/.test(m)) setNeedsGoogle(true);
-        else setErr(m);
+        else setErr(classifyClientSyncError(e));
       });
   }, [needsGoogle]);
 
@@ -185,15 +213,20 @@ export function GmailDialog({ onClose, notice }: { onClose: () => void; notice?:
             <strong>Advanced → Continue</strong> — you&apos;ll come right back here to preview &amp; import.
           </span>
         </div>
-        {err && <span className={s.error}>{err}</span>}
+        {err && <span className={s.error}>{err.message}</span>}
         <button type="button" className={s.btnPrimary} style={{ alignSelf: 'flex-start' }} disabled={!!busy} onClick={connectGoogle}>
           {busy === 'google' ? 'Opening Google…' : 'Connect Google account'}
         </button>
       </Modal>
     );
 
-  const lastError = gmail.last_sync_status?.startsWith('error') ? gmail.last_sync_status.replace(/^error:\s*/, '') : null;
-  const partial = gmail.last_sync_status === 'partial';
+  const syncLog: SyncLog | null = gmail.last_sync_log ?? null;
+  const legacyError = gmail.last_sync_status?.startsWith('error') ? gmail.last_sync_status.replace(/^error:\s*/, '') : null;
+  const isApiError = !!(err || gmail.last_sync_status === 'api_error' || legacyError || syncLog?.outcome === 'api_error');
+  const isParseError = !isApiError && (gmail.last_sync_status === 'parse_error' || syncLog?.outcome === 'parse_error' || (syncLog?.parseErrors ?? 0) > 0);
+  const isNoNewData = !isApiError && !isParseError && (gmail.last_sync_status === 'no_new_data' || syncLog?.outcome === 'no_new_data');
+  const partial = gmail.last_sync_status === 'partial' || syncLog?.outcome === 'partial';
+  const apiErrInfo = err ?? syncLog?.apiError ?? (legacyError ? classifyClientSyncError(legacyError) : null);
   const changed = !!target && target !== gmail.label_name;
   const isBusySync = busy === 'label' || busy === 'sync' || busy === 'range' || busy === 'reimport';
 
@@ -206,11 +239,11 @@ export function GmailDialog({ onClose, notice }: { onClose: () => void; notice?:
       )}
 
       {gmail.label_name && (
-        <div className={s.note} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5 }}>
+        <div className={s.note} style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13.5 }}>
           <span>
             Connected to <strong>{gmail.google_email ?? 'your Google account'}</strong> · Source:{' '}
             <strong>{labelDisplay(gmail.label_name)}</strong> · Synced {syncedAgo(gmail.last_synced_at)}
-            {gmail.last_sync_count != null && !lastError ? ` (${gmail.last_sync_count} emails checked)` : ''}
+            {gmail.last_sync_count != null && !isApiError ? ` (${gmail.last_sync_count} emails checked)` : ''}
           </span>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             <span className={s.gmTrustPill}>
@@ -228,8 +261,78 @@ export function GmailDialog({ onClose, notice }: { onClose: () => void; notice?:
               </span>
             )}
           </div>
-          {lastError && <span style={{ fontSize: 13, fontWeight: 600, color: C.redInk }}>Last sync failed: {lastError}</span>}
-          {partial && <span style={{ fontSize: 13, fontWeight: 600, color: C.amberInk }}>Import still finishing in the background.</span>}
+
+          {isApiError && apiErrInfo && (
+            <div className={s.gmBannerErr} role="alert">
+              <Icon d={IC.alert} size={15} strokeWidth={2.2} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <strong>
+                  {apiErrorTitle(apiErrInfo.code)} ({apiErrInfo.stage})
+                </strong>
+                <span>{apiErrInfo.message}</span>
+              </div>
+            </div>
+          )}
+
+          {isParseError && (
+            <div className={s.gmBannerWarn} role="status">
+              <Icon d={IC.alert} size={15} strokeWidth={2.2} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <strong>
+                  {syncLog?.parseErrors ?? 1} parsing {(syncLog?.parseErrors ?? 1) === 1 ? 'error' : 'errors'}
+                  {syncLog && syncLog.imported > 0 ? ` · ${syncLog.imported} imported` : ''}
+                </strong>
+                <span>Connected to Gmail, but some emails could not be parsed into transactions.</span>
+              </div>
+            </div>
+          )}
+
+          {isNoNewData && (
+            <div className={s.gmBannerNeutral} role="status">
+              <Icon d={IC.check} size={14} strokeWidth={2.4} />
+              <span>
+                <strong>Up to date — no new data</strong>
+                {syncLog ? ` (${syncLog.matched} checked, 0 new receipts)` : ''}.
+              </span>
+            </div>
+          )}
+
+          {partial && (
+            <div className={s.gmBannerWarn} role="status">
+              <Icon d={IC.refresh} size={14} strokeWidth={2.2} />
+              <span>
+                Import paused partway through{syncLog?.apiError ? ` (${apiErrorTitle(syncLog.apiError.code)})` : ''}. Press Sync now to continue.
+              </span>
+            </div>
+          )}
+
+          {syncLog && (syncLog.errors.length > 0 || syncLog.scanned > 0) && (
+            <details className={s.gmLogDetails} open={isParseError || isApiError}>
+              <summary>
+                Last sync log · {syncLog.outcome.replace(/_/g, ' ')} · {syncLog.durationMs}ms
+              </summary>
+              <div className={s.gmLogBody}>
+                <span className={s.caption}>
+                  Matched {syncLog.matched} · Read {syncLog.scanned} · Imported {syncLog.imported} · Skipped {syncLog.skipped}
+                  {syncLog.parseErrors ? ` · Parse errors ${syncLog.parseErrors}` : ''}
+                </span>
+                {syncLog.errors.map((item, i) => (
+                  <div key={item.id ?? i} className={s.gmLogRow}>
+                    <span className={s.gmLogTag} data-stage={item.stage}>
+                      {item.stage}
+                    </span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                      {item.subject && <strong className={s.gmLogSubj}>{item.subject}</strong>}
+                      <span className={s.caption}>
+                        {item.from ? `${item.from} · ` : ''}
+                        {item.message}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
         </div>
       )}
 
@@ -350,7 +453,7 @@ export function GmailDialog({ onClose, notice }: { onClose: () => void; notice?:
               run('label', async () => {
                 const r = await syncAllBatches(() => chooseLabel(target), acc => setProgress(acc));
                 await refreshImports();
-                return resultText(r);
+                return formatSyncSummary(r, onVercel);
               })
             }
           >
@@ -365,11 +468,11 @@ export function GmailDialog({ onClose, notice }: { onClose: () => void; notice?:
               run('sync', async () => {
                 const r = await syncAllBatches(() => syncNow(), acc => setProgress(acc));
                 await refreshImports();
-                return resultText(r);
+                return formatSyncSummary(r, onVercel);
               })
             }
           >
-            {busy === 'sync' ? 'Syncing…' : 'Sync now'}
+            {busy === 'sync' ? 'Syncing…' : isApiError ? 'Retry sync' : 'Sync now'}
           </button>
         )}
         {gmail.label_name && !changed && (
@@ -377,12 +480,13 @@ export function GmailDialog({ onClose, notice }: { onClose: () => void; notice?:
             type="button"
             className={s.btnOutline}
             disabled={!!busy}
-            title="Read the last 2 months again and add any receipts that are missing. Nothing is cleared."
+            title="Read the last 2 months again and add any receipts that are missing (also retries previously unparsed emails)."
             onClick={() =>
               run('range', async () => {
                 const r = await syncAllBatches(() => syncRange(), acc => setProgress(acc));
                 await refreshImports();
-                return 'Checked the last 2 months. ' + resultText(r);
+                const summary = formatSyncSummary(r, onVercel);
+                return { ...summary, detail: `Checked the last 2 months. ${summary.detail}` };
               })
             }
           >
@@ -400,7 +504,8 @@ export function GmailDialog({ onClose, notice }: { onClose: () => void; notice?:
                 if (!window.confirm('Re-import clears imported transactions and reads again with the latest rules. Your category changes are kept. Continue?')) return '';
                 const r = await syncAllBatches(() => reimportGmail(), acc => setProgress(acc));
                 await refreshImports();
-                return 'Re-imported. ' + resultText(r);
+                const summary = formatSyncSummary(r, onVercel);
+                return { ...summary, detail: `Re-imported. ${summary.detail}` };
               })
             }
           >
@@ -479,14 +584,30 @@ export function GmailDialog({ onClose, notice }: { onClose: () => void; notice?:
         </div>
       </details>
       {msg && (
-        <span role="status" className={s.gmBannerGood}>
-          {msg}
-        </span>
+        <div
+          role="status"
+          className={
+            msg.outcome === 'parse_error' || msg.outcome === 'partial'
+              ? s.gmBannerWarn
+              : msg.outcome === 'no_new_data'
+                ? s.gmBannerNeutral
+                : s.gmBannerGood
+          }
+        >
+          <Icon d={msg.outcome === 'parse_error' ? IC.alert : IC.check} size={14} strokeWidth={2.3} />
+          <span>
+            <strong>{msg.headline}</strong>
+            {msg.detail ? ` — ${msg.detail}` : ''}
+          </span>
+        </div>
       )}
-      {err && (
-        <span className={s.error} role="alert">
-          {err}
-        </span>
+      {err && !gmail.label_name && (
+        <div className={s.gmBannerErr} role="alert">
+          <Icon d={IC.alert} size={15} strokeWidth={2.2} />
+          <span>
+            <strong>{apiErrorTitle(err.code)}</strong> — {err.message}
+          </span>
+        </div>
       )}
     </Modal>
   );

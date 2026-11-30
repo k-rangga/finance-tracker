@@ -64,7 +64,15 @@ async function devApi(action: string, p: unknown): Promise<unknown> {
     }
     return true;
   };
-  const gmail = { google_email: 'dev@localhost', label_name: (d.label as string) ?? null, last_synced_at: null, last_sync_status: null, last_sync_count: null };
+  const gmail = {
+    google_email: 'dev@localhost',
+    label_name: (d.label as string) ?? null,
+    last_synced_at: (d.lastSyncedAt as string) ?? null,
+    last_sync_status: (d.lastSyncStatus as string) ?? null,
+    last_sync_count: (d.lastSyncCount as number) ?? null,
+    last_sync_log: (d.lastSyncLog as Record<string, unknown>) ?? null,
+    paused: !!d.gmailPaused,
+  };
   switch (action) {
     case 'getState':
       return { email: 'dev@localhost', settings: d.settings ?? null, recat: d.overrides, links: d.links ?? {}, shares: d.shares ?? {}, notes: d.notes ?? {}, removed: d.removed ?? [], installments: d.installments ?? {}, rules: d.rules ?? {}, ruleSubs: d.ruleSubs ?? {}, subs: d.subs ?? {}, receipts: d.receipts ?? {}, subscriptions: d.subscriptions ?? {}, trades: d.trades, updates: d.updates ?? [], prices: d.prices ?? null, snaps: d.snapshots, txRows: d.txRows ?? [], cardStatements: d.cardStatements ?? [], gmail };
@@ -310,15 +318,64 @@ async function devApi(action: string, p: unknown): Promise<unknown> {
       return { paused: d.gmailPaused };
     case 'deactivateAccount':
       return { status: 'inactive' };
-    case 'chooseLabel':
+    case 'chooseLabel': {
       d.label = q.name;
+      const nowIso = new Date().toISOString();
+      const log = { at: nowIso, outcome: 'no_new_data', durationMs: 220, matched: 12, scanned: 0, imported: 0, skipped: 0, duplicates: 0, reversed: 0, parseErrors: 0, apiError: null, errors: [] };
+      d.lastSyncedAt = nowIso;
+      d.lastSyncStatus = 'no_new_data';
+      d.lastSyncCount = 12;
+      d.lastSyncLog = log;
       save();
-      return { imported: 0, skipped: 0, scanned: 0 };
+      return { outcome: 'no_new_data', imported: 0, skipped: 0, parseErrors: 0, scanned: 0, log };
+    }
     case 'syncNow':
     case 'syncRange':
-      return { imported: 0, skipped: 0, scanned: 0 };
+    case 'reimportGmail': {
+      await new Promise(r => setTimeout(r, 250));
+      const nowIso = new Date().toISOString();
+      const demo = String(d.syncDemo || 'no_new_data');
+      if (demo === 'api_error') {
+        const apiError = { code: 'network_error', stage: 'api', message: 'Request to gmail.googleapis.com failed: network timeout (503)' };
+        const log = { at: nowIso, outcome: 'api_error', durationMs: 410, matched: 0, scanned: 0, imported: 0, skipped: 0, duplicates: 0, reversed: 0, parseErrors: 0, apiError, errors: [apiError] };
+        d.lastSyncStatus = 'api_error';
+        d.lastSyncLog = log;
+        save();
+        throw new Error(apiError.message);
+      }
+      if (demo === 'parse_error') {
+        const parseErr = { id: 'dev-msg-1', subject: 'FW: Your Transaction with blu Was Successful', from: 'Kalaka Rangga', stage: 'parse', code: 'no_amount', message: 'No transaction amount detected in email' };
+        const log = { at: nowIso, outcome: 'parse_error', durationMs: 340, matched: 14, scanned: 2, imported: 1, skipped: 1, duplicates: 0, reversed: 0, parseErrors: 1, apiError: null, errors: [parseErr] };
+        d.lastSyncedAt = nowIso;
+        d.lastSyncStatus = 'parse_error';
+        d.lastSyncCount = 14;
+        d.lastSyncLog = log;
+        save();
+        return { outcome: 'parse_error', imported: 1, skipped: 1, parseErrors: 1, scanned: 2, log };
+      }
+      if (demo === 'ok') {
+        const log = { at: nowIso, outcome: 'ok', durationMs: 280, matched: 15, scanned: 2, imported: 2, skipped: 0, duplicates: 0, reversed: 0, parseErrors: 0, apiError: null, errors: [] };
+        d.lastSyncedAt = nowIso;
+        d.lastSyncStatus = 'ok';
+        d.lastSyncCount = 15;
+        d.lastSyncLog = log;
+        save();
+        return { outcome: 'ok', imported: 2, skipped: 0, parseErrors: 0, scanned: 2, log };
+      }
+      const log = { at: nowIso, outcome: 'no_new_data', durationMs: 180, matched: 12, scanned: 0, imported: 0, skipped: 0, duplicates: 0, reversed: 0, parseErrors: 0, apiError: null, errors: [] };
+      d.lastSyncedAt = nowIso;
+      d.lastSyncStatus = 'no_new_data';
+      d.lastSyncCount = 12;
+      d.lastSyncLog = log;
+      save();
+      return { outcome: 'no_new_data', imported: 0, skipped: 0, parseErrors: 0, scanned: 0, log };
+    }
     case 'disconnectGmail':
       delete d.label;
+      delete d.lastSyncedAt;
+      delete d.lastSyncStatus;
+      delete d.lastSyncCount;
+      delete d.lastSyncLog;
       return save();
     default:
       throw new Error('Unknown action: ' + action);
