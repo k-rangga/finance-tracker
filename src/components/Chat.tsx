@@ -17,6 +17,8 @@ import {
   COMPACT_KEEP_RECENT,
   COMPACT_MIN_ACTIVE,
   askGeminiStream,
+  friendlyErrorDetail,
+  isBusyAnswer,
   buildLocalCompactedSummary,
   chatContext,
   compactChat,
@@ -55,6 +57,9 @@ import type { FortAssetsAlert, ImpulseSummary, LifestyleCreepSignal, WealthSnaps
 
 /** Stop waiting after this long; per-model fetches abort at 22s and fall back automatically. */
 const TIMEOUT_MS = 45_000;
+/** Tries in all when Gemini is too busy (503), and the pause before each retry. */
+const BUSY_ATTEMPTS = 3;
+const BUSY_WAIT_MS = [2500, 5000];
 
 /** What Maxie is doing, by how long it's been working: warm and grounded, zero emojis. */
 export const thinkingLabel = (secs: number, deep = false) =>
@@ -389,7 +394,11 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
   const [draggingFile, setDraggingFile] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState('');
-  const [problem, setProblem] = useState<{ kind: 'no_key' | 'api' | 'blocked' | 'quota' | 'network' | 'slow'; detail?: string } | null>(null);
+  const [problem, setProblem] = useState<{ kind: 'no_key' | 'api' | 'blocked' | 'quota' | 'busy' | 'network' | 'slow'; detail?: string } | null>(null);
+  /** Set while Maxie is asking again after Gemini said it was too busy. */
+  const [retrying, setRetrying] = useState<{ attempt: number; of: number } | null>(null);
+  /** The reply whose follow-up card is unfolded to show every idea. */
+  const [moreChips, setMoreChips] = useState<number | null>(null);
   /** Seconds waited for the current answer, shown while thinking. */
   const [waited, setWaited] = useState(0);
   /** Which message index was just copied to the clipboard. */
@@ -609,7 +618,6 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
-    const timeout = new Promise<'slow'>(r => setTimeout(() => r('slow'), TIMEOUT_MS));
     try {
       const userQs = convo.filter(x => x.role === 'user').map(x => x.text);
       const lastUserMsg = [...convo].reverse().find(x => x.role === 'user');
@@ -656,24 +664,38 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
       }
 
       const payloadMessages = convo.slice(usedCompacted);
-      const a = await Promise.race([
-        askGeminiStream(payloadMessages, freshCtx, {
-          deep: useDeep,
-          insightLevel,
-          summary: usedSummary,
-          signal: ac.signal,
-          onDelta: partial => {
-            if (id === asking.current) setStreamingText(partial);
-          },
-        }),
-        timeout,
-      ]);
-      if (id !== asking.current) return;
+      // Gemini is sometimes briefly overloaded (503 "high demand"): ask again by itself a couple of times, with a
+      // warm note in the chat, before showing a problem.
+      let a: Awaited<ReturnType<typeof askGeminiStream>> | 'slow' = 'slow';
+      for (let attempt = 1; attempt <= BUSY_ATTEMPTS; attempt++) {
+        a = await Promise.race([
+          askGeminiStream(payloadMessages, freshCtx, {
+            deep: useDeep,
+            insightLevel,
+            summary: usedSummary,
+            signal: ac.signal,
+            onDelta: partial => {
+              if (id === asking.current) {
+                setRetrying(null);
+                setStreamingText(partial);
+              }
+            },
+          }),
+          new Promise<'slow'>(r => setTimeout(() => r('slow'), TIMEOUT_MS)),
+        ]);
+        if (id !== asking.current) return;
+        if (a === 'slow' || !('error' in a) || !isBusyAnswer(a) || attempt === BUSY_ATTEMPTS) break;
+        setStreamingText('');
+        setRetrying({ attempt: attempt + 1, of: BUSY_ATTEMPTS });
+        await new Promise(r => setTimeout(r, BUSY_WAIT_MS[attempt - 1] ?? 4000));
+        if (id !== asking.current) return;
+      }
+      setRetrying(null);
       if (a === 'slow') {
         ac.abort();
         setProblem({ kind: 'slow' });
       } else if ('error' in a) {
-        setProblem({ kind: a.error, detail: a.detail });
+        setProblem({ kind: isBusyAnswer(a) ? 'busy' : a.error, detail: a.detail });
       } else {
         const clean = extractFollowUps(a.reply, a.followUps);
         const resolvedScenario = hasImage || catMath ? undefined : parsedScenario ?? normalizeWhatIfSpec(a.scenario, budget, settings) ?? undefined;
@@ -747,6 +769,7 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
       if (id === asking.current) {
         setBusy(false);
         setStreamingText('');
+        setRetrying(null);
       }
     }
   };
@@ -782,6 +805,7 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
     abortRef.current?.abort();
     setBusy(false);
     setStreamingText('');
+    setRetrying(null);
   };
 
   const copyReply = (i: number, replyText: string) => {
@@ -1159,20 +1183,42 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
                       ) : null}
                     </span>
                     </div>
-                    {i === lastModelIdx && !busy && clean.followUps.length > 0 && (
-                      <div className={s.chatFollowUps} aria-label="Suggested follow-ups">
-                        {clean.followUps.map(q => {
-                          const isWhatIf = /^(what if|kalau|seandainya|andaikan)\b/i.test(q);
-                          return (
-                            <button key={q} type="button" className={s.chatFollowUp} onClick={() => send(q)} title={isWhatIf ? 'Opens an interactive chart' : undefined}>
-                              {isWhatIf && <Icon d={IC.trend} size={12} />}
-                              <span>{q}</span>
-                              <Icon d={IC.arrowUpRight} size={12} />
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
+                    {i === lastModelIdx && !busy && clean.followUps.length > 0 && (() => {
+                      // Soft pills: the first step shows, the rest unfold on "+2 more".
+                      const open = moreChips === i || clean.followUps.length === 1;
+                      const shown = open ? clean.followUps : clean.followUps.slice(0, 1);
+                      let ownN = 0;
+                      const steps = clean.followUps.map(q => {
+                        const isWhatIf = /^(what if|kalau|seandainya|andaikan)\b/i.test(q);
+                        const kind = isWhatIf ? 'whatIf' : ownN++ === 0 ? 'deeper' : 'act';
+                        return { q, kind } as const;
+                      });
+                      const icon = { deeper: IC.search, act: IC.sparkle, whatIf: IC.trend } as const;
+                      return (
+                        <div className={s.chatFollowUps} aria-label="Suggested follow-ups">
+                          <span className={s.chatFollowLabel}>{isId ? 'Mau ngulik lagi?' : 'Want to sniff around a bit more?'}</span>
+                          <div className={s.chatFollowRow}>
+                            {steps.filter(x => shown.includes(x.q)).map(({ q, kind }) => (
+                              <button
+                                key={q}
+                                type="button"
+                                className={s.chatFollowUp}
+                                onClick={() => send(q)}
+                                title={kind === 'whatIf' ? 'Opens an interactive chart' : undefined}
+                              >
+                                <Icon d={icon[kind]} size={12} />
+                                <span>{q}</span>
+                              </button>
+                            ))}
+                            {!open && (
+                              <button type="button" className={s.chatFollowMore} onClick={() => setMoreChips(i)} aria-expanded={false}>
+                                {isId ? `+${clean.followUps.length - 1} lagi` : `+${clean.followUps.length - 1} more`}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                 </div>
               </div>
             );
@@ -1190,7 +1236,13 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
                 </div>
               ) : (
                 <span className={s.thinking}>
-                  <span className={s.thinkLabel}>{thinkingLabel(waited, thinkingDeep)}</span>
+                  <span className={s.thinkLabel}>
+                    {retrying
+                      ? isId
+                        ? `Lagi ramai nih, aku coba lagi ya (${retrying.attempt} dari ${retrying.of})…`
+                        : `Lots of folks chatting right now, trying again (${retrying.attempt} of ${retrying.of})…`
+                      : thinkingLabel(waited, thinkingDeep)}
+                  </span>
                   <ThinkingArcs />
                 </span>
               )}
@@ -1669,11 +1721,23 @@ export function Problem({ p, onRetry }: { p: { kind: string; detail?: string }; 
         </button>
       </div>
     );
+  if (p.kind === 'busy')
+    return (
+      <div className={s.chatNote}>
+        <strong>Maxie's a little swamped right now.</strong>
+        <span>Lots of people are chatting with Gemini at the moment. I tried a few times, so give it a minute and we'll go again.</span>
+        <button type="button" className={s.textBtnSm} onClick={onRetry} style={{ alignSelf: 'flex-start', padding: 0 }}>
+          Try again
+        </button>
+      </div>
+    );
+  const detail = friendlyErrorDetail(p.detail);
   return (
-    <div className={s.chatNote} style={{ background: 'var(--red-tint)', color: 'var(--red-ink)' }}>
-      <strong>{p.kind === 'blocked' ? "Maxie didn't answer that." : "Couldn't reach Maxie."}</strong>
-      {p.detail && <span style={{ wordBreak: 'break-word' }}>{p.detail}</span>}
-      <button type="button" className={s.textBtnSm} onClick={onRetry} style={{ alignSelf: 'flex-start', color: 'inherit', padding: 0 }}>
+    <div className={s.chatNote}>
+      <strong>{p.kind === 'blocked' ? "Hmm, I can't answer that one." : "Oops, my answer got lost on the way."}</strong>
+      <span>{p.kind === 'blocked' ? 'Try asking it a little differently.' : "It's not you, it's the connection. Let's try that again."}</span>
+      {detail && <span className={s.chatNoteDetail}>{detail}</span>}
+      <button type="button" className={s.textBtnSm} onClick={onRetry} style={{ alignSelf: 'flex-start', padding: 0 }}>
         Try again
       </button>
     </div>

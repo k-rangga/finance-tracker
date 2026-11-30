@@ -92,7 +92,7 @@ export type ChatAnswer =
       promptTokens?: number;
       scenario?: WhatIfSpec;
     }
-  | { error: 'no_key' | 'api' | 'blocked' | 'quota'; detail?: string };
+  | { error: 'no_key' | 'api' | 'blocked' | 'quota' | 'busy'; detail?: string };
 
 /**
  * Safety net: if a model ever places follow-up questions as trailing bullet lines inside `reply`,
@@ -281,6 +281,22 @@ function serializeMessagesForServer(messages: ChatMessage[]) {
   }));
 }
 
+/**
+ * True when Maxie's model was just too busy (Gemini's 503 "high demand"), so asking again shortly usually works.
+ * Also catches the raw message from a server that predates the 'busy' label.
+ */
+export function isBusyAnswer(a: { error: string; detail?: string }): boolean {
+  return a.error === 'busy' || /\b503\b|unavailable|high demand|overloaded/i.test(a.detail ?? '');
+}
+
+/** An error's plain message: Gemini's JSON ({"error":{"message":"..."}}) reduced to its message, cut short. */
+export function friendlyErrorDetail(detail?: string): string | undefined {
+  if (!detail) return undefined;
+  const m = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(detail);
+  const text = (m ? m[1] : detail).replace(/\\"/g, '"').trim();
+  return text.length > 160 ? text.slice(0, 157) + '…' : text;
+}
+
 /** JSON headers for Maxie's endpoints, with the Supabase session on Vercel (they're signed-in only there). */
 async function maxieHeaders(): Promise<Record<string, string>> {
   const token = onVercel ? await accessToken() : null;
@@ -326,7 +342,7 @@ export async function askGeminiStream(
       try {
         const errJson = (await res.json()) as { error?: string; detail?: string };
         if (errJson.detail) detail = errJson.detail;
-        if (errJson.error === 'no_key' || errJson.error === 'quota' || errJson.error === 'blocked') {
+        if (errJson.error === 'no_key' || errJson.error === 'quota' || errJson.error === 'blocked' || errJson.error === 'busy') {
           return { error: errJson.error, detail };
         }
       } catch {
@@ -349,7 +365,7 @@ export async function askGeminiStream(
     let mood: 'happy' | 'curious' | 'steady' | undefined;
     let model: string | undefined;
     let promptTokens: number | undefined;
-    let streamError: { error: 'no_key' | 'api' | 'blocked' | 'quota'; detail?: string } | null = null;
+    let streamError: { error: 'no_key' | 'api' | 'blocked' | 'quota' | 'busy'; detail?: string } | null = null;
 
     const processLine = (rawLine: string) => {
       const line = rawLine.trim();
@@ -366,7 +382,7 @@ export async function askGeminiStream(
           mood?: 'happy' | 'curious' | 'steady';
           model?: string;
           promptTokens?: number;
-          error?: 'no_key' | 'api' | 'blocked' | 'quota';
+          error?: 'no_key' | 'api' | 'blocked' | 'quota' | 'busy';
           detail?: string;
         };
         if (ev.type === 'delta' && typeof ev.text === 'string') {

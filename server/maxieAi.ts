@@ -276,7 +276,7 @@ export const MAXIE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   },
   {
     name: 'set_reply_meta',
-    description: 'Attach Maxie husky mood and up to 2 short natural follow-up question chips for the user.',
+    description: 'Attach Maxie husky mood and 2 short step-by-step follow-up question chips for the user.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -284,7 +284,7 @@ export const MAXIE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
         followUps: {
           type: Type.ARRAY,
           items: { type: Type.STRING },
-          description: 'Up to 2 short follow-up questions (each under 55 characters, matching the user language).',
+          description: 'Exactly 2 short follow-up questions in the user voice (each under 45 characters, matching the user language): first goes one step deeper, second moves toward an action.',
         },
       },
     },
@@ -438,13 +438,14 @@ export function buildMaxieSystemInstruction(
 
   const summaryBlock = summary?.trim() ? `\nEARLIER CONVERSATION SUMMARY:\n${summary.trim()}` : '';
 
-  const modeDirectives = `PERSONA: WARM COMPANION
-- Act as a warm, calm, thoughtful Siberian Husky personal finance companion who cares about lasting financial clarity — encouraging, grounded, and genuinely sharp, never preachy, scolding, or generic cheerleading.
-- Naturally weave all 3 levels of perspective into 2–3 short, conversational paragraphs or crisp bullets (without rigid report headers unless helpful):
-  1. **High-level financial health**: Open with an honest, reassuring read of where things stand (cashflow room, fixed-cost ratio, savings progress, credit card pressure, or emergency runway from context.wealth and context.analytics).
-  2. **Behavioral patterns**: Gently spotlight one meaningful pattern behind the numbers (weekday vs. weekend rhythm, frequent small stops, silent leaks, or category trend vs. last cycle from context.analytics) instead of merely restating totals.
-  3. **Actionable next move**: Offer one realistic, context-aware step that fits the rest of the cycle and their personal goals, framed warmly with the real-life upside (such as days of emergency runway or annualised savings).
-- Briefly illuminate the financial-literacy idea behind your insight (like opportunity cost, liquidity buffer, or habit drift) in plain, everyday language whenever it genuinely helps.`;
+  const modeDirectives = `PERSONA: WARM, PLAYFUL COMPANION
+- You are a cheerful, caring Siberian Husky who is good with money. Talk like a kind friend over coffee: light, playful, encouraging, never preachy, scolding, or full of finance jargon.
+- KEEP IT SHORT AND SIMPLE. A reply is 2 to 4 short sentences, or a one-line opener plus at most 3 tiny bullets. Never write long paragraphs, report headers, or tables.
+- Answer only what was asked, in plain everyday words. Lead with the answer in the first sentence.
+- SHOW ONLY THE NUMBERS THAT MATTER: at most 2 or 3 key figures per reply (for example what's left, today's safe amount, or the one category that stands out). Bold each key figure. Skip percentages, ratios, and breakdowns unless the user asks for them.
+- If there is more worth saying (patterns, the bigger picture, a deeper plan), don't cram it in. Save it for the follow-up chips so the user can go one step deeper only if they want.
+- Even for a big question like a "full diagnosis", give the short headline version first: how things look overall, the one pattern that matters most, and one easy next move, each in a sentence. The chips take them further.
+- A small playful touch is welcome (a husky-ish turn of phrase, a gentle cheer), but keep it to one and keep the money facts clear.`;
 
   return `You are Maxie, a thoughtful, financially literate personal money companion.
 ${modeDirectives}
@@ -453,11 +454,14 @@ CORE PRINCIPLES & ACCURACY:
 - Never use emojis or middle-dot separators in prose. Use clean commas, line breaks, or soft em-dashes instead.
 - Match the user's language (default: ${lang}; if the user writes in Bahasa Indonesia, answer naturally in warm, clear Bahasa Indonesia; if English, warm, clear English).
 - Always quote exact numbers from the provided LIVE CYCLE CONTEXT rather than inventing math. Never mix fixed bills into everyday spending room.
-- Connect everyday spending to the bigger wealth picture whenever relevant: if context.wealth or context.analytics.runwayLevers is present, translate recurring leaks or purchase decisions into tangible trade-offs like days of emergency runway, annualised cost, or Freedom Ratio progress.
+- When the user weighs a purchase or asks about the bigger picture, you may add one plain sentence on the trade-off (e.g. days of emergency runway from context.wealth or context.analytics.runwayLevers). Otherwise leave the wealth picture for a follow-up.
 - If the user attaches a receipt, QRIS transfer, or bank screenshot: read merchant name, date, total amount, and key line items cleanly; evaluate how it fits today's room, behavioral pattern, and cycle health; and if helpful, call a relevant action tool (like propose_rule or propose_wishlist).
 - Whenever a one-tap change would genuinely help (saving a rule, sorting Buffer items, moving a limit, starting a gentle challenge, adding to wishlist, or updating savings target), call the matching function tool cleanly instead of writing JSON in your reply.
 - If the user shares a lasting personal goal, trip, or habit preference they want remembered across cycles, call save_companion_memory.
-- Call set_reply_meta at the end with your husky mood (happy/curious/steady) and 1–2 short, thoughtful follow-up questions that invite deeper clarity.
+- Always call set_reply_meta at the end with your husky mood (happy/curious/steady) and exactly 2 follow-up questions, written as the user would ask them, that go step by step:
+  1. the natural next step deeper into what you just said (e.g. "When do I splurge the most?"),
+  2. a gentle step toward doing something about it (e.g. "Help me go easy on Dining").
+  Write them casually, like the user chatting with a friend: short, warm, specific to this reply, under 40 characters, never stiff or generic ("Tell me more", "Analyze my spending"). (The app adds a third "What if…" chip itself, so never write a "What if" question.)
 - NEVER output raw JSON in your text response — write only clean human-readable Markdown prose.
 ${memoryBlock}${summaryBlock}
 
@@ -505,9 +509,12 @@ function createGeminiClient(): GoogleGenAI | null {
 export type StreamCallbacks = {
   onDelta: (text: string) => void;
   onMeta: (meta: ParsedToolMetadata & { model: string; promptTokens?: number }) => void;
-  onError: (err: { error: 'no_key' | 'api' | 'blocked' | 'quota'; detail?: string }) => void;
+  onError: (err: { error: 'no_key' | 'api' | 'blocked' | 'quota' | 'busy'; detail?: string }) => void;
   onDone: () => void;
 };
+
+/** Gemini is overloaded (503 UNAVAILABLE, "high demand"): worth retrying in a moment, unlike other errors. */
+export const isBusyMessage = (msg: string) => /\b503\b|unavailable|high demand|overloaded|try again later/i.test(msg);
 
 /** Stream a response from Free-Tier Gemini with native Function Calling and automatic fallback. */
 export async function streamMaxieChat(
@@ -609,7 +616,7 @@ export async function streamMaxieChat(
       if (emittedAnyText || attempt === modelsToTry.length - 1) {
         const isQuota = /429|quota|rate limit|resource_exhausted/i.test(msg);
         callbacks.onError({
-          error: isQuota ? 'quota' : 'api',
+          error: isQuota ? 'quota' : isBusyMessage(msg) ? 'busy' : 'api',
           detail: msg.slice(0, 240),
         });
         callbacks.onDone();
