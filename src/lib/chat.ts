@@ -1,4 +1,5 @@
 import { run } from './gas';
+import { accessToken, onVercel } from './supabase';
 import { spendWindows, todayRoom, type Budget, type TxView } from './budget';
 import type { Cycle } from './cycle';
 import type { MaxieInsightLevel, Settings } from './settings';
@@ -280,6 +281,12 @@ function serializeMessagesForServer(messages: ChatMessage[]) {
   }));
 }
 
+/** JSON headers for Maxie's endpoints, with the Supabase session on Vercel (they're signed-in only there). */
+async function maxieHeaders(): Promise<Record<string, string>> {
+  const token = onVercel ? await accessToken() : null;
+  return { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) };
+}
+
 /**
  * Stream a response from Maxie's server-side Free-Tier Gemini endpoint (`/api/maxie/chat`) with live token chunks,
  * structured Function Calling actions, companion memory proposals, and multimodal receipt analysis.
@@ -303,7 +310,7 @@ export async function askGeminiStream(
   try {
     const res = await fetch('/api/maxie/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await maxieHeaders(),
       signal: opts.signal,
       body: JSON.stringify({
         messages: serializeMessagesForServer(messages),
@@ -436,7 +443,7 @@ export async function compactChat(
   try {
     const res = await fetch('/api/maxie/compact', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await maxieHeaders(),
       body: JSON.stringify({
         messages: messages.map(m => ({ role: m.role, text: m.text })),
         previousSummary,
