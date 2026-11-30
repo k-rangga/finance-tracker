@@ -11,6 +11,7 @@ import { applyTheme, getTheme } from './lib/theme';
 import { onVercel } from './lib/supabase';
 import { AuthGate } from './components/SignIn';
 import { pickBootReflection, readBootHint } from './lib/bootHint';
+import { isCycleStoryPreloaded, preloadCycleStory } from './screens/story3d/preload';
 
 // Before the first paint, so the page never flashes the other theme.
 applyTheme(getTheme());
@@ -35,12 +36,36 @@ function Centered({ children }: { children: ReactNode }) {
  * 4 subtle mood variations rotate by time of day & session, and a 3s minimum display window gives
  * you time to enjoy your personalized behavioral reflection before the app settles in.
  */
-function EditorialLoader({ ready = false, onEnter }: { ready?: boolean; onEnter?: () => void }) {
+function EditorialLoader({
+  ready = false,
+  preloadDone = false,
+  onEnter,
+}: {
+  ready?: boolean;
+  preloadDone?: boolean;
+  onEnter?: () => void;
+}) {
   const hint = useMemo(() => readBootHint(), []);
   const reflection = useMemo(() => pickBootReflection(hint), [hint]);
   const [hovered, setHovered] = useState(false);
   const [progress, setProgress] = useState(8);
   const [slow, setSlow] = useState(false);
+  const [localStoryReady, setLocalStoryReady] = useState(() => isCycleStoryPreloaded());
+
+  // Also kick off preload when EditorialLoader renders inside AuthGate before DataProvider mounts.
+  useEffect(() => {
+    if (preloadDone || localStoryReady) return;
+    let live = true;
+    preloadCycleStory().finally(() => {
+      if (live) setLocalStoryReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [preloadDone, localStoryReady]);
+
+  const storyReady = preloadDone || localStoryReady;
+  const allReady = ready && storyReady;
 
   // Smooth progress glide: reaches ~88% over the 3s minimum, eases to 96% up to 5s, and snaps to 100% when ready.
   useEffect(() => {
@@ -48,17 +73,17 @@ function EditorialLoader({ ready = false, onEnter }: { ready?: boolean; onEnter?
     const tick = () => {
       const elapsed = Date.now() - BOOT_AT;
       if (elapsed >= MAX_PROGRESS_MS) setSlow(true);
-      const target = ready
+      const target = allReady
         ? Math.min(100, Math.max(85, (elapsed / MIN_LOAD_MS) * 100))
         : elapsed < MIN_LOAD_MS
           ? 8 + (elapsed / MIN_LOAD_MS) * 76
           : 84 + Math.min(1, (elapsed - MIN_LOAD_MS) / (MAX_PROGRESS_MS - MIN_LOAD_MS)) * 12;
       setProgress(target);
-      if (elapsed < MAX_PROGRESS_MS + 400 || !ready) raf = requestAnimationFrame(tick);
+      if (elapsed < MAX_PROGRESS_MS + 400 || !allReady) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [ready]);
+  }, [allReady]);
 
   const id = hint?.lang === 'id';
   const hr = new Date().getHours();
@@ -99,7 +124,7 @@ function EditorialLoader({ ready = false, onEnter }: { ready?: boolean; onEnter?
             : 'Good evening';
   const greeting = `${baseHi}${hint?.name ? `, ${hint.name}` : ''}.`;
 
-  const statusText = ready
+  const statusText = allReady
     ? id
       ? 'Siap — ketuk untuk masuk'
       : 'Ready — tap anywhere to enter'
@@ -107,9 +132,13 @@ function EditorialLoader({ ready = false, onEnter }: { ready?: boolean; onEnter?
       ? id
         ? 'Hampir siap — menyinkronkan catatanmu…'
         : 'Almost ready — finishing up…'
-      : id
-        ? 'Menyiapkan siklusmu…'
-        : 'Setting up your cycle…';
+      : ready && !storyReady
+        ? id
+          ? 'Menyiapkan perjalanan siklusmu…'
+          : 'Warming up your cycle story…'
+        : id
+          ? 'Menyiapkan siklusmu…'
+          : 'Setting up your cycle…';
 
   const screenRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef({ x: 50, y: 42 });
@@ -193,8 +222,8 @@ function EditorialLoader({ ready = false, onEnter }: { ready?: boolean; onEnter?
         if (e.pointerType !== 'touch') moveGlow(e.clientX, e.clientY);
       }}
       onPointerDown={handlePointerDown}
-      onClick={ready && onEnter ? onEnter : undefined}
-      style={ready && onEnter ? { cursor: 'pointer' } : undefined}
+      onClick={allReady && onEnter ? onEnter : undefined}
+      style={allReady && onEnter ? { cursor: 'pointer' } : undefined}
     >
       <div className={s.bootGlow} aria-hidden="true" />
       <div className={s.bootSpotlight} aria-hidden="true" />
@@ -244,7 +273,10 @@ const app = (
     backend={backend}
     minLoadMs={MIN_LOAD_MS}
     bootAt={BOOT_AT}
-    loading={({ ready, enterNow }) => <EditorialLoader ready={ready} onEnter={enterNow} />}
+    preload={preloadCycleStory}
+    loading={({ ready, preloadDone, enterNow }) => (
+      <EditorialLoader ready={ready} preloadDone={preloadDone} onEnter={enterNow} />
+    )}
     failed={(msg, retry) => (
       <Centered>
         <h1 style={{ fontSize: 22 }}>Couldn't load your data</h1>

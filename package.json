@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "tsx server.ts",
+    "start": "node server.ts",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.server.json",
     "test": "node apps-script/test/parse.test.mjs && npm run test:server && npm run test:account && npm run test:google && npm run test:plans && npm run test:bills && npm run test:cycle && npm run test:proj && npm run test:pace && npm run test:boot && npm run test:cal && npm run test:journal && npm run test:wealth && npm run test:chat && npm run test:whatif",
@@ -26,15 +27,19 @@
     "test:journal": "esbuild src/lib/journal.test.ts --bundle --platform=node --format=esm --packages=external --define:import.meta.env='{}' --outfile=node_modules/.cache/journal.test.mjs --log-level=warning && node node_modules/.cache/journal.test.mjs"
   },
   "dependencies": {
+    "@google/genai": "^3.6.1",
     "@supabase/supabase-js": "^2.119.2",
     "@tiptap/extension-placeholder": "^3.35.0",
     "@tiptap/pm": "^3.35.0",
     "@tiptap/react": "^3.35.0",
     "@tiptap/starter-kit": "^3.35.0",
+    "@types/express": "^5.0.6",
     "@types/three": "^0.187.0",
+    "express": "^5.3.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

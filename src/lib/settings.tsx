@@ -97,7 +97,11 @@ export type Settings = {
   assetCashflows?: AssetCashflow[];
   /** Trade idea origin by trade id ("Own analysis" vs "Tips / social noise"). */
   tradeSources?: Record<string, TradeIdeaSource>;
+  /** Cross-cycle personal goals and preferences Maxie remembers across pay cycles. */
+  maxieMemories?: MaxieMemory[];
 };
+
+export type MaxieMemory = { id: string; text: string; tag?: string; createdAt: string };
 
 export type ChatFeedback = { q: string; a: string; good: boolean; at: string };
 

@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
+  type ReactNode,
+} from 'react';
 import s from '../styles/ui.module.css';
 import { IC, Icon } from './Icon';
 import { Logo, type MaxieMood } from './Logo';
@@ -7,7 +16,7 @@ import {
   AUTO_COMPACT_THRESHOLD_PCT,
   COMPACT_KEEP_RECENT,
   COMPACT_MIN_ACTIVE,
-  askGemini,
+  askGeminiStream,
   buildLocalCompactedSummary,
   chatContext,
   compactChat,
@@ -22,6 +31,7 @@ import {
   type AppliedActionUndo,
   type AppliedScenarioState,
   type ChatAction,
+  type ChatAttachment,
   type ChatMessage,
 } from '../lib/chat';
 import { normalizeWhatIfSpec, parseWhatIfPrompt, simulateWhatIf } from '../lib/whatIf';
@@ -343,6 +353,12 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
   const [compactedCount, setCompactedCount] = useState<number>(() => initial.compactedCount ?? 0);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
+  const [attachment, setAttachment] = useState<ChatAttachment | null>(null);
+  const [attachNotice, setAttachNotice] = useState<string | null>(null);
+  const [draggingFile, setDraggingFile] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryDraft, setMemoryDraft] = useState('');
   const [problem, setProblem] = useState<{ kind: 'no_key' | 'api' | 'blocked' | 'quota' | 'network' | 'slow'; detail?: string } | null>(null);
   /** Seconds waited for the current answer, shown while thinking. */
   const [waited, setWaited] = useState(0);
@@ -351,12 +367,15 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
   const [savedToJournal, setSavedToJournal] = useState<number | null>(null);
   const [listening, setListening] = useState(false);
   const recRef = useRef<{ stop: () => void } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   /** The question being answered; an answer for an older one (after Stop, timeout, or New chat) is dropped. */
   const asking = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const isId = settings.maxieLanguage === 'id';
+  const memories = settings.maxieMemories ?? [];
   const starters = useMemo(() => buildStarters(cycle, budget, short, isId, wealth), [cycle, budget, short, isId, wealth]);
   const openingPulse = useMemo(() => buildOpeningPulse(cycle, budget, short, isId), [cycle, budget, short, isId]);
   const left = budget.budget - budget.spent - budget.fixedDue;
@@ -414,7 +433,7 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
         id: newJournalId('je'),
         account: 'all',
         title,
-        subtitle: `Saved from Ask Maxie · Day ${cycle.dayN} of ${cycle.cycleDays}`,
+        subtitle: `Saved from Ask Maxie on Day ${cycle.dayN} of ${cycle.cycleDays}`,
         body: replyText,
         coverPath: null,
         tags: ['Maxie', 'Cycle reflection'],
@@ -429,8 +448,94 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
     }
   };
 
+  const addMemory = (rawText: string, tag?: string) => {
+    const clean = rawText.trim().slice(0, 140);
+    if (!clean) return null;
+    const existing = settings.maxieMemories ?? [];
+    if (existing.some(m => m.text.toLowerCase() === clean.toLowerCase())) return null;
+    const entry = {
+      id: `mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      text: clean,
+      ...(tag ? { tag } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    update({ maxieMemories: [...existing, entry].slice(-20) });
+    return entry;
+  };
+
+  const removeMemory = (id: string) => {
+    const next = (settings.maxieMemories ?? []).filter(m => m.id !== id);
+    update({ maxieMemories: next });
+  };
+
+  const attachImageFile = (file: File | null | undefined) => {
+    if (!file) return;
+    setAttachNotice(null);
+    const allowed = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    if (!allowed.has(file.type)) {
+      setAttachNotice(isId ? 'Gunakan gambar JPG, PNG, atau WebP ya.' : 'Please pick a JPG, PNG, or WebP image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setAttachNotice(isId ? 'Ukuran gambar maksimal 5 MB.' : 'Image must be 5 MB or smaller.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      setAttachment({
+        name: file.name || 'receipt.jpg',
+        mimeType: file.type,
+        dataUrl,
+      });
+      input.current?.focus();
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const onFilePick = (e: ChangeEvent<HTMLInputElement>) => {
+    attachImageFile(e.target.files?.[0]);
+    e.target.value = '';
+  };
+
+  const onPasteImage = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const f = items[i].getAsFile();
+        if (f) {
+          e.preventDefault();
+          attachImageFile(f);
+          return;
+        }
+      }
+    }
+  };
+
+  const onDragOver = (e: DragEvent) => {
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+      setDraggingFile(true);
+    }
+  };
+
+  const onDragLeave = (e: DragEvent) => {
+    if (e.currentTarget === e.target) setDraggingFile(false);
+  };
+
+  const onDropFile = (e: DragEvent) => {
+    e.preventDefault();
+    setDraggingFile(false);
+    const f = e.dataTransfer?.files?.[0];
+    if (f) attachImageFile(f);
+  };
+
   useEffect(() => {
-    writeSession(sessionKey, { messages, summary, compactedCount });
+    // Strip heavy base64 receipt thumbnails before persisting chat history to sessionStorage
+    const compactMsgs = messages.map(m => (m.attachment ? { ...m, attachment: undefined } : m));
+    writeSession(sessionKey, { messages: compactMsgs, summary, compactedCount });
   }, [sessionKey, messages, summary, compactedCount]);
 
   const compactNow = async (
@@ -467,17 +572,23 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
   const request = async (convo: ChatMessage[]) => {
     setProblem(null);
     setBusy(true);
+    setStreamingText('');
     setWaited(0);
     const id = ++asking.current;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     const timeout = new Promise<'slow'>(r => setTimeout(() => r('slow'), TIMEOUT_MS));
     try {
       const userQs = convo.filter(x => x.role === 'user').map(x => x.text);
-      const lastUserQ = userQs[userQs.length - 1] ?? '';
+      const lastUserMsg = [...convo].reverse().find(x => x.role === 'user');
+      const lastUserQ = lastUserMsg?.text ?? '';
+      const hasImage = Boolean(lastUserMsg?.attachment);
       // Per-category questions ("5 more cafe visits", "an 80k coffee today") are worked out in code first;
       // only when it isn't one does the question go to the What-If parser.
-      const catMath = categoryMath(lastUserQ, budget, cycle, settings.currency, userQs.slice(0, -1));
-      const parsedScenario = catMath ? null : parseWhatIfPrompt(lastUserQ, budget, settings, wealth);
-      const useDeep = shouldUseDeepMode(lastUserQ, Boolean(parsedScenario));
+      const catMath = hasImage ? null : categoryMath(lastUserQ, budget, cycle, settings.currency, userQs.slice(0, -1));
+      const parsedScenario = hasImage || catMath ? null : parseWhatIfPrompt(lastUserQ, budget, settings, wealth);
+      const useDeep = hasImage || shouldUseDeepMode(lastUserQ, Boolean(parsedScenario));
       setThinkingDeep(useDeep);
       const whatIfSim = parsedScenario ? simulateWhatIf(parsedScenario, { cycle, budget, settings, wealth }) : null;
       const freshCtx = chatContext({
@@ -512,13 +623,26 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
       }
 
       const payloadMessages = convo.slice(usedCompacted);
-      const a = await Promise.race([askGemini(payloadMessages, freshCtx, useDeep, usedSummary), timeout]);
+      const a = await Promise.race([
+        askGeminiStream(payloadMessages, freshCtx, {
+          deep: useDeep,
+          summary: usedSummary,
+          signal: ac.signal,
+          onDelta: partial => {
+            if (id === asking.current) setStreamingText(partial);
+          },
+        }),
+        timeout,
+      ]);
       if (id !== asking.current) return;
-      if (a === 'slow') setProblem({ kind: 'slow' });
-      else if ('error' in a) setProblem({ kind: a.error, detail: a.detail });
-      else {
+      if (a === 'slow') {
+        ac.abort();
+        setProblem({ kind: 'slow' });
+      } else if ('error' in a) {
+        setProblem({ kind: a.error, detail: a.detail });
+      } else {
         const clean = extractFollowUps(a.reply, a.followUps);
-        const resolvedScenario = catMath ? undefined : parsedScenario ?? normalizeWhatIfSpec(a.scenario, budget, settings) ?? undefined;
+        const resolvedScenario = hasImage || catMath ? undefined : parsedScenario ?? normalizeWhatIfSpec(a.scenario, budget, settings) ?? undefined;
         const chip = whatIfChip({
           question: catMath ? catMath.rows[0].name : lastUserQ,
           budget,
@@ -526,10 +650,40 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
           isId,
           shown: resolvedScenario,
         });
+
+        // Auto-save any durable cross-cycle companion memories proposed via Gemini Function Calling
+        const savedMemories: Array<{ id: string; text: string; tag?: string }> = [];
+        if (a.memories?.length) {
+          const existing = settings.maxieMemories ?? [];
+          const added: Array<{ id: string; text: string; tag?: string; createdAt: string }> = [];
+          for (const mem of a.memories) {
+            const txt = mem.text.trim().slice(0, 140);
+            if (!txt) continue;
+            if (
+              existing.some(e => e.text.toLowerCase() === txt.toLowerCase()) ||
+              added.some(e => e.text.toLowerCase() === txt.toLowerCase())
+            ) {
+              continue;
+            }
+            const item = {
+              id: `mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              text: txt,
+              ...(mem.tag ? { tag: mem.tag } : {}),
+              createdAt: new Date().toISOString(),
+            };
+            added.push(item);
+            savedMemories.push({ id: item.id, text: item.text, tag: item.tag });
+          }
+          if (added.length) {
+            update({ maxieMemories: [...existing, ...added].slice(-20) });
+          }
+        }
+
         const replyMsg: ChatMessage = {
           role: 'model',
           text: clean.reply,
           actions: a.actions,
+          ...(savedMemories.length ? { savedMemories } : {}),
           scenario: resolvedScenario,
           ...(catMath ? { categoryMath: catMath } : {}),
           followUps: withWhatIfChip(clean.followUps, chip),
@@ -538,6 +692,7 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
         };
         const nextMsgs = [...convo, replyMsg];
         setMessages(nextMsgs);
+        setStreamingText('');
 
         const activeAfterReply = nextMsgs.slice(usedCompacted);
         const totalTokensAfterReply =
@@ -555,16 +710,30 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
     } catch (e) {
       if (id === asking.current) setProblem({ kind: 'network', detail: e instanceof Error ? e.message : String(e) });
     } finally {
-      if (id === asking.current) setBusy(false);
+      if (id === asking.current) {
+        setBusy(false);
+        setStreamingText('');
+      }
     }
   };
 
   const send = async (q: string) => {
     const question = q.trim();
-    if (!question || busy) return;
-    const next: ChatMessage[] = [...messages, { role: 'user', text: question }];
+    const pendingAtt = attachment;
+    if ((!question && !pendingAtt) || busy) return;
+    const finalQuestion =
+      question ||
+      (isId
+        ? 'Baca struk atau tangkapan layar ini dan cek dampaknya ke ruang aman hari ini.'
+        : 'Read this receipt or screenshot and see how it fits my room today.');
+    const next: ChatMessage[] = [
+      ...messages,
+      { role: 'user', text: finalQuestion, ...(pendingAtt ? { attachment: pendingAtt } : {}) },
+    ];
     setMessages(next);
     setText('');
+    setAttachment(null);
+    setAttachNotice(null);
     if (input.current) input.current.style.height = 'auto';
     await request(next);
   };
@@ -576,7 +745,9 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
 
   const stop = () => {
     asking.current++;
+    abortRef.current?.abort();
     setBusy(false);
+    setStreamingText('');
   };
 
   const copyReply = (i: number, replyText: string) => {
@@ -637,7 +808,9 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
 
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, busy, problem, vp.keyboardOpen]);
+  }, [messages, busy, streamingText, problem, vp.keyboardOpen]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const lastModelIdx = [...messages].map((m, i) => (m.role === 'model' ? i : -1)).filter(i => i >= 0).pop() ?? -1;
 
@@ -649,6 +822,10 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
     >
       <section
         className={`${s.chatPanel} fade-in`}
+        data-dragging={draggingFile || undefined}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDropFile}
         style={
           pageMode && vp.height != null
             ? { height: vp.height, marginTop: vp.top }
@@ -670,22 +847,36 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
               <strong style={{ color: left < 0 ? C.redInk : C.text, fontWeight: 600 }}>
                 {short(Math.abs(left))} {left < 0 ? 'over' : 'left'}
               </strong>
-              {' · '}
-              {cycle.daysLeft + 1}d left
-              {bufferCount > 0 ? ` · ${bufferCount} Buffer` : ` · ${Math.round(budget.savedPct)}% saved`}
+              {`, ${cycle.daysLeft + 1}d left`}
+              {bufferCount > 0 ? `, ${bufferCount} in Buffer` : `, ${Math.round(budget.savedPct)}% saved`}
             </span>
           </span>
+          <button
+            type="button"
+            className={s.chatMemBtn}
+            data-on={memoryOpen || memories.length > 0 || undefined}
+            aria-expanded={memoryOpen}
+            aria-label={isId ? 'Tujuan yang diingat Maxie' : 'Remembered goals'}
+            title={isId ? 'Tujuan yang diingat lintas siklus' : 'Goals Maxie remembers across cycles'}
+            onClick={() => setMemoryOpen(v => !v)}
+          >
+            <Icon d={IC.bookmark} size={14} />
+            <span>{memories.length > 0 ? `${memories.length}` : isId ? 'Ingatan' : 'Goals'}</span>
+          </button>
           {messages.length > 0 && (
             <button
               type="button"
               className={s.textBtnSm}
               onClick={() => {
                 asking.current++;
+                abortRef.current?.abort();
                 setMessages([]);
                 setSummary('');
                 setCompactedCount(0);
                 setProblem(null);
                 setBusy(false);
+                setStreamingText('');
+                setAttachment(null);
                 writeSession(sessionKey, { messages: [], summary: '', compactedCount: 0 });
               }}
             >
@@ -696,6 +887,58 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
             <Icon d={IC.close} size={18} />
           </button>
         </header>
+
+        {memoryOpen && (
+          <div className={s.chatMemTray} aria-label={isId ? 'Tujuan lintas siklus' : 'Remembered goals across cycles'}>
+            <div className={s.chatMemHead}>
+              <span>
+                {isId
+                  ? 'Maxie mengingat tujuan ini di setiap siklus gajian.'
+                  : 'Maxie keeps these goals in mind across every pay cycle.'}
+              </span>
+            </div>
+            {memories.length > 0 && (
+              <div className={s.chatMemList}>
+                {memories.map(mem => (
+                  <span key={mem.id} className={s.chatMemChip}>
+                    {mem.tag && <span className={s.chatMemTag}>{mem.tag}</span>}
+                    <span>{mem.text}</span>
+                    <button
+                      type="button"
+                      className={s.chatMemDel}
+                      aria-label={`Remove memory ${mem.text}`}
+                      onClick={() => removeMemory(mem.id)}
+                    >
+                      <Icon d={IC.close} size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <form
+              className={s.chatMemForm}
+              onSubmit={e => {
+                e.preventDefault();
+                if (!memoryDraft.trim()) return;
+                addMemory(memoryDraft, isId ? 'Tujuan' : 'Goal');
+                setMemoryDraft('');
+              }}
+            >
+              <input
+                type="text"
+                className={s.chatMemInput}
+                value={memoryDraft}
+                maxLength={140}
+                onChange={e => setMemoryDraft(e.target.value)}
+                aria-label={isId ? 'Tambah tujuan untuk diingat Maxie' : 'Add a goal for Maxie to remember'}
+                placeholder={isId ? 'Contoh: Nabung liburan ke Jepang Oktober' : 'e.g. Saving for an autumn Japan trip'}
+              />
+              <button type="submit" className={s.chatMemAddBtn} disabled={!memoryDraft.trim()}>
+                {isId ? 'Simpan' : 'Remember'}
+              </button>
+            </form>
+          </div>
+        )}
 
         <div ref={list} className={s.chatList} aria-live="polite">
           {messages.length === 0 && !busy && (() => {
@@ -741,7 +984,17 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
           })()}
 
           {messages.map((m, i) => {
-            if (m.role === 'user') return <div key={i} className={s.chatMine}>{m.text}</div>;
+            if (m.role === 'user')
+              return (
+                <div key={i} className={s.chatMine}>
+                  {m.attachment && (
+                    <div className={s.chatMineImgWrap}>
+                      <img src={m.attachment.dataUrl} alt={m.attachment.name} className={s.chatMineImg} />
+                    </div>
+                  )}
+                  <span>{m.text}</span>
+                </div>
+              );
             const clean = extractFollowUps(m.text, m.followUps);
             const mood = m.appliedScenario || m.rating === 'up' ? 'happy' : m.mood ?? inferMood(clean.reply);
             const prevUserQ = [...messages.slice(0, i)].reverse().find(x => x.role === 'user')?.text ?? '';
@@ -774,6 +1027,32 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
                         <CategoryMathCard math={mathCard} short={short} isId={isId} />
                       ) : (
                         <ReplyWidget question={prevUserQ} cycle={cycle} budget={budget} wealth={wealth} short={short} isId={isId} />
+                      )}
+                      {m.savedMemories && m.savedMemories.length > 0 && (
+                        <div className={s.chatSavedMemBar}>
+                          {m.savedMemories.map(sm => {
+                            const stillSaved = memories.some(x => x.id === sm.id);
+                            return (
+                              <div key={sm.id} className={s.chatSavedMemItem}>
+                                <Icon d={IC.bookmark} size={12} color={C.clayInk} />
+                                <span>
+                                  {stillSaved
+                                    ? isId
+                                      ? `Diingat: ${sm.text}`
+                                      : `Remembered: ${sm.text}`
+                                    : isId
+                                      ? `Dihapus: ${sm.text}`
+                                      : `Removed: ${sm.text}`}
+                                </span>
+                                {stillSaved && (
+                                  <button type="button" className={s.chatSavedMemUndo} onClick={() => removeMemory(sm.id)}>
+                                    {isId ? 'Batal' : 'Undo'}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       )}
                       {m.actions && m.actions.length > 0 && (
                         <ActionGroup
@@ -847,11 +1126,20 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
 
           {busy && (
             <div className={s.chatTheirsRow} role="status" aria-live="polite">
-              <Logo size={26} mood="curious" />
-              <span className={s.thinking}>
-                <span className={s.thinkLabel}>{thinkingLabel(waited, thinkingDeep)}</span>
-                <ThinkingArcs />
-              </span>
+              <Logo size={26} mood={streamingText ? 'happy' : 'curious'} />
+              {streamingText ? (
+                <div className={s.chatTheirsCol}>
+                  <div className={s.chatTheirs}>
+                    <Rich text={streamingText} />
+                    <span className={s.chatStreamCaret} aria-hidden="true" />
+                  </div>
+                </div>
+              ) : (
+                <span className={s.thinking}>
+                  <span className={s.thinkLabel}>{thinkingLabel(waited, thinkingDeep)}</span>
+                  <ThinkingArcs />
+                </span>
+              )}
             </div>
           )}
           {problem && <Problem p={problem} onRetry={retry} />}
@@ -865,16 +1153,75 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
             else void send(text);
           }}
         >
+          {attachNotice && (
+            <div className={s.chatAttachNotice} role="status">
+              <span>{attachNotice}</span>
+              <button type="button" className={s.chatMemDel} aria-label="Dismiss notice" onClick={() => setAttachNotice(null)}>
+                <Icon d={IC.close} size={11} />
+              </button>
+            </div>
+          )}
+          {attachment && (
+            <div className={s.chatAttachPreview}>
+              <img src={attachment.dataUrl} alt={attachment.name} className={s.chatAttachThumb} />
+              <div className={s.chatAttachMeta}>
+                <strong>{attachment.name}</strong>
+                <span>{isId ? 'Siap dibaca Maxie' : 'Ready for Maxie to read'}</span>
+              </div>
+              <button
+                type="button"
+                className={s.chatAttachRemove}
+                aria-label="Remove attachment"
+                onClick={() => setAttachment(null)}
+              >
+                <Icon d={IC.close} size={13} />
+              </button>
+            </div>
+          )}
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={onFilePick}
+            style={{ display: 'none' }}
+            aria-hidden="true"
+            tabIndex={-1}
+          />
           <div className={s.chatComposer}>
+            {!busy && (
+              <button
+                type="button"
+                className={s.chatMicBtn}
+                data-on={attachment ? '1' : undefined}
+                onClick={() => fileInput.current?.click()}
+                aria-label={isId ? 'Lampirkan struk atau screenshot' : 'Attach receipt or screenshot'}
+                title={isId ? 'Scan struk atau bukti transfer' : 'Scan a receipt or screenshot'}
+              >
+                <Icon d={IC.image} size={17} />
+              </button>
+            )}
             <textarea
               ref={input}
               className={s.chatInput}
               rows={1}
               value={text}
               maxLength={1000}
-              placeholder={listening ? (isId ? 'Mendengarkan…' : 'Listening…') : isId ? 'Tanya Maxie…' : 'Ask Maxie…'}
+              placeholder={
+                listening
+                  ? isId
+                    ? 'Mendengarkan…'
+                    : 'Listening…'
+                  : attachment
+                    ? isId
+                      ? 'Tambah catatan (opsional)…'
+                      : 'Add a note about this receipt (optional)…'
+                    : isId
+                      ? 'Tanya Maxie atau tempel struk…'
+                      : 'Ask Maxie or paste a receipt…'
+              }
               aria-label="Your question"
               onChange={e => setText(e.target.value)}
+              onPaste={onPasteImage}
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
@@ -899,7 +1246,7 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
                 <span className={s.chatStopSquare} aria-hidden="true" />
               </button>
             ) : (
-              <button type="submit" className={s.chatSend} disabled={!text.trim()} aria-label="Send">
+              <button type="submit" className={s.chatSend} disabled={!text.trim() && !attachment} aria-label="Send">
                 <Icon d={IC.arrowUp} size={18} strokeWidth={2.25} />
               </button>
             )}

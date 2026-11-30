@@ -51,6 +51,12 @@ type Ctx = UserData & {
 };
 
 const DataCtx = createContext<Ctx | null>(null);
+const BootCtx = createContext<boolean>(false);
+
+/** True while the initial loading screen overlay is still visible above the pre-rendered app. */
+export function useIsBooting(): boolean {
+  return useContext(BootCtx);
+}
 
 /** Loads the signed-in user's data and writes changes through to the backend (optimistic). */
 export function DataProvider({
@@ -60,21 +66,47 @@ export function DataProvider({
   failed,
   minLoadMs = 0,
   bootAt,
+  preload,
+  maxPreloadMs = 4200,
 }: {
   backend: Backend;
   children: ReactNode;
-  loading: ReactNode | ((state: { ready: boolean; enterNow: () => void }) => ReactNode);
+  loading: ReactNode | ((state: { ready: boolean; preloadDone: boolean; enterNow: () => void }) => ReactNode);
   failed: (msg: string, retry: () => void) => ReactNode;
   /** Optional minimum display time (ms) from `bootAt` so the initial loading quote stays readable. */
   minLoadMs?: number;
   bootAt?: number;
+  /** Optional async warm-up work (e.g. 3D Cycle Story preload) completed during the boot screen. */
+  preload?: () => Promise<unknown>;
+  /** Upper bound (ms from `bootAt`) to wait for `preload` so slow/no-WebGL devices never stall. */
+  maxPreloadMs?: number;
 }) {
   const [data, setData] = useState<UserData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [minElapsed, setMinElapsed] = useState(() => minLoadMs <= 0);
+  const [preloadDone, setPreloadDone] = useState(() => !preload);
   const [startedAt] = useState(() => bootAt ?? Date.now());
+
+  useEffect(() => {
+    if (!preload) return;
+    let live = true;
+    const rem = Math.max(0, maxPreloadMs - (Date.now() - startedAt));
+    const cap = setTimeout(() => {
+      if (live) setPreloadDone(true);
+    }, rem);
+    Promise.resolve(preload())
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(cap);
+        if (live) setPreloadDone(true);
+      });
+    return () => {
+      live = false;
+      clearTimeout(cap);
+    };
+  }, [preload, maxPreloadMs, startedAt]);
 
   useEffect(() => {
     if (minLoadMs <= 0) return;
@@ -274,10 +306,29 @@ export function DataProvider({
   }, [data, backend, saveError, write]);
 
   if (loadError) return <>{failed(loadError, () => setAttempt(a => a + 1))}</>;
-  if (!value || !minElapsed) {
-    return <>{typeof loading === 'function' ? loading({ ready: !!value, enterNow: () => setMinElapsed(true) }) : loading}</>;
+  const renderLoading = (ready: boolean) =>
+    typeof loading === 'function'
+      ? loading({ ready, preloadDone, enterNow: () => setMinElapsed(true) })
+      : loading;
+
+  if (!value) {
+    return <>{renderLoading(false)}</>;
   }
-  return <DataCtx.Provider value={value}>{children}</DataCtx.Provider>;
+
+  const booting = !minElapsed || !preloadDone;
+  return (
+    <BootCtx.Provider value={booting}>
+      <DataCtx.Provider value={value}>
+        <div
+          aria-hidden={booting || undefined}
+          style={booting ? { pointerEvents: 'none', userSelect: 'none' } : undefined}
+        >
+          {children}
+        </div>
+        {booting && renderLoading(true)}
+      </DataCtx.Provider>
+    </BootCtx.Provider>
+  );
 }
 
 export function useData(): Ctx {

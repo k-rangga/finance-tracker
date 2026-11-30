@@ -12,7 +12,7 @@ import { getCycle, paydayRule, paydayShiftInfo, type Cycle } from './lib/cycle';
 import { computeBudget, txViews } from './lib/budget';
 import { addDays, dayLabel, dayMonth, ordinal, startOfToday, sum, tidyName, toISO } from './lib/format';
 import { useSettings } from './lib/settings';
-import { useData } from './lib/data';
+import { useData, useIsBooting } from './lib/data';
 import { billKey, merchantKey, expectedBills, inCycle, installmentPayments, resolveSubs, toTransaction, withMerchantRules, type Bill, type Transaction } from './data/transactions';
 import { CATEGORIES, CC_PAYMENT_CATEGORY, INSTALLMENT_CATEGORY, INSTALLMENTS_CATEGORY, SAVINGS_CATEGORY } from './data/categories';
 import { InstallmentsAhead } from './screens/InstallmentsAhead';
@@ -61,6 +61,7 @@ export default function App() {
     return t && TABS.some(x => x.key === t) ? t : 'summary';
   });
   const { recat: fixed, links, shares, removed, installments, rules, ruleSubs, subs: picked, setOverride, setLink, setShare, setRemoved, saveError, dismissError, txRows, gmail, email, refreshImports, subscriptions, notes, journal, updates, prices } = useData();
+  const isBooting = useIsBooting();
   // Transactions remembers your last dates, category and search on this device.
   const [txFilter, setTxFilterState] = useState<ActivityFilter>(() => storage.get<ActivityFilter>(KEYS.txFilter, { range: 'week', cat: '', q: '' }));
   const setTxFilter = useCallback((f: ActivityFilter) => {
@@ -770,7 +771,7 @@ export default function App() {
         </div>
       </main>
 
-      {(onboardingReplay || resumeOnboarding || (!onboardingDismissed && !settings.onboardingDone && txRows.length === 0 && !gmail.label_name)) && (
+      {!isBooting && (onboardingReplay || resumeOnboarding || (!onboardingDismissed && !settings.onboardingDone && txRows.length === 0 && !gmail.label_name)) && (
         <OnboardingWizard
           initialStep={resumeOnboarding ? 2 : 1}
           googleNotice={googleNotice}

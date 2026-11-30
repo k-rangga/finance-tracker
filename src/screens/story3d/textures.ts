@@ -225,6 +225,12 @@ function getCachedSources() {
   return cachedSources;
 }
 
+/** Pre-generate all 2D procedural canvas textures once during app boot so 3D startup has zero canvas lag. */
+export function preloadStoryTextures(): void {
+  if (typeof document === 'undefined') return;
+  getCachedSources();
+}
+
 export function createStoryTextures(renderer: THREE.WebGLRenderer): StoryTextureSet {
   const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   const src = getCachedSources();

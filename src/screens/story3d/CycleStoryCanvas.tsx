@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WeatherMood } from '../../lib/atmosphere';
-import { CycleStoryScene, dayBackdropCss, type DayPhase, type MaxieReactionType } from './CycleStoryScene';
+import { dayBackdropCss, type CycleStoryScene, type DayPhase, type MaxieReactionType } from './CycleStoryScene';
+import { acquireCycleStory, isCycleStoryPreloaded, releaseCycleStory } from './preload';
 
 export interface CycleStoryCanvasProps {
   chapter: number;
@@ -11,6 +12,7 @@ export interface CycleStoryCanvasProps {
   plantWilted: boolean;
   isChristmas: boolean;
   reactionSeq: number;
+  treatSeq?: number;
   resetCamSeq: number;
   onPetMaxie?: (reaction: MaxieReactionType) => void;
   className?: string;
@@ -18,8 +20,8 @@ export interface CycleStoryCanvasProps {
 
 /**
  * Stable React wrapper around CycleStoryScene.
- * Paints a matching warm sky backdrop immediately on frame 0 so the modal opens with zero lag,
- * then initializes WebGL on the next animation frame and fades the live 3D scene in smoothly.
+ * Claims the pre-warmed 3D scene compiled during the boot loading screen for instant zero-lag opening,
+ * and parks it paused (0% CPU/GPU) when closed so reopening is also instantaneous.
  */
 export function CycleStoryCanvas({
   chapter,
@@ -30,33 +32,36 @@ export function CycleStoryCanvas({
   plantWilted,
   isChristmas,
   reactionSeq,
+  treatSeq = 0,
   resetCamSeq,
   onPetMaxie,
   className,
 }: CycleStoryCanvasProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<CycleStoryScene | null>(null);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(() => isCycleStoryPreloaded());
   const onPetRef = useRef(onPetMaxie);
   onPetRef.current = onPetMaxie;
 
   const initialRef = useRef({ chapter, dayPhase, weather, zeroDays, plantStage, plantWilted, isChristmas });
   const prevReactionRef = useRef(reactionSeq);
+  const prevTreatRef = useRef(treatSeq);
   const prevResetRef = useRef(resetCamSeq);
 
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
     let cancelled = false;
+    let frameId: number | null = null;
 
-    const frameId = requestAnimationFrame(() => {
+    const mountScene = () => {
       if (cancelled || !mountRef.current) return;
       const reducedMotion =
         typeof window !== 'undefined' &&
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 
       const init = initialRef.current;
-      const controller = new CycleStoryScene(mountRef.current, {
+      const controller = acquireCycleStory(mountRef.current, {
         zeroDays: init.zeroDays,
         plantStage: init.plantStage,
         plantWilted: init.plantWilted,
@@ -71,13 +76,23 @@ export function CycleStoryCanvas({
         },
       });
       sceneRef.current = controller;
-    });
+    };
+
+    // If already pre-warmed during boot, attach synchronously on frame 0 for zero lag;
+    // otherwise yield 1 frame so the sky backdrop paints before cold WebGL init.
+    if (isCycleStoryPreloaded()) {
+      mountScene();
+    } else {
+      frameId = requestAnimationFrame(mountScene);
+    }
 
     return () => {
       cancelled = true;
-      cancelAnimationFrame(frameId);
-      sceneRef.current?.dispose();
-      sceneRef.current = null;
+      if (frameId !== null) cancelAnimationFrame(frameId);
+      if (sceneRef.current) {
+        releaseCycleStory(sceneRef.current);
+        sceneRef.current = null;
+      }
     };
   }, []);
 
@@ -91,6 +106,13 @@ export function CycleStoryCanvas({
       sceneRef.current?.triggerReaction();
     }
   }, [reactionSeq]);
+
+  useEffect(() => {
+    if (treatSeq !== prevTreatRef.current) {
+      prevTreatRef.current = treatSeq;
+      sceneRef.current?.tossTreat();
+    }
+  }, [treatSeq]);
 
   useEffect(() => {
     if (resetCamSeq !== prevResetRef.current) {
@@ -111,7 +133,7 @@ export function CycleStoryCanvas({
           width: '100%',
           height: '100%',
           opacity: ready ? 1 : 0,
-          transition: 'opacity 260ms ease-out',
+          transition: 'opacity 180ms ease-out',
         }}
       />
     </div>

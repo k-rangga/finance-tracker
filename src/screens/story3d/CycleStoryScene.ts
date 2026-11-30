@@ -3,11 +3,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   buildTerrainGeometry,
-  distanceToTrail,
   groundHeightAt,
   LAKE_CENTER_X,
   LAKE_CENTER_Z,
-  lakeDistance,
   seededRand,
   WATER_LEVEL,
 } from './terrain';
@@ -15,36 +13,82 @@ import { createStoryTextures, type StoryTextureSet } from './textures';
 import type { WeatherMood } from '../../lib/atmosphere';
 import {
   createAlpineBird,
+  createBoulderCluster,
   createButterfly,
   createCampfire,
+  createCampFirewoodStack,
   createCampLogBench,
   createCampTent,
+  createDogTreat,
   createGlidingOwl,
+  createLakeDuck,
   createLakeFish,
   createLakesideFrog,
   createMaxieHusky,
   createMeadowPlant,
+  createMooredRowboat,
+  createMossyStump,
   createPaydaySignpost,
   createPerchedOwl,
+  createRusticFence,
   createSongbird,
   createTrailCairn,
+  createTrailJumpLog,
+  createTrailJumpStone,
   createTrailLantern,
   createWoodenPier,
+  createWoodlandRabbit,
   type FishRig,
   type FrogRig,
+  type LakeDuckRig,
   type LegRig,
   type MaxieRig,
   type OwlRig,
+  type RabbitRig,
   type SongbirdRig,
   type WingedCreatureRig,
 } from './models';
 import {
+  buildChapterTravelWaypoints,
+  buildSmoothTravelPath,
+  CAMP_BENCH_POS,
+  CAMP_FIREWOOD_POS,
+  CANINE_RUN_STRIDE_LENGTH,
   CANINE_STRIDE_LENGTH,
+  computeTreatChonkProfile,
+  evaluateHurdleJump,
   FRONT_LEG,
+  generatePinePlacements,
+  generateShrubPlacements,
+  generateWildflowerPlacements,
   HIND_LEG,
+  LAKESIDE_REED_COORDS,
+  MAXIE_COLLIDER_RADIUS,
+  MEADOW_LANTERN_POS,
   neutralStandPose,
+  OVERFED_FLOAT_TREATS,
+  PINE_RIDGE_CAIRN_COORDS,
+  projectOntoPier,
+  resolveObstacleAvoidance,
   resolveWildlifeSchedule,
+  RIDGE_ARRIVAL_THETA,
+  RIDGE_LANTERN_POS,
+  RIDGE_LOOP_RX,
+  RIDGE_LOOP_RZ,
+  sampleTravelPathAt,
+  solveCanineGaitLeg,
+  solveCanineJumpLeg,
   solveCanineWalkLeg,
+  STATIC_WORLD_OBSTACLES,
+  TRAIL_JUMP_HURDLES,
+  VALLEY_BOULDER_PLACEMENTS,
+  VALLEY_FENCE_PLACEMENTS,
+  VALLEY_STUMP_PLACEMENTS,
+  type CircleObstacle,
+  type LegJointPose,
+  type PinePlacement,
+  type SampledTravelPath,
+  type WildflowerPlacement,
 } from './kinematics';
 
 export type DayPhase = 'morning' | 'afternoon' | 'sunset' | 'night';
@@ -82,6 +126,8 @@ export interface StorySceneConfig {
   weather: WeatherMood;
   initialChapter: number;
   reducedMotion: boolean;
+  /** When true, compiles shaders and renders 1 warmup frame without starting the RAF loop (used during boot preload). */
+  paused?: boolean;
   onPetMaxie?: (reaction: MaxieReactionType) => void;
   onReady?: () => void;
 }
@@ -347,6 +393,25 @@ interface LilyPadAnim {
   phase: number;
 }
 
+interface LakeDuckAnim {
+  rig: LakeDuckRig;
+  cx: number;
+  cz: number;
+  rx: number;
+  rz: number;
+  speed: number;
+  phase: number;
+}
+
+interface RabbitAnim {
+  rig: RabbitRig;
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+  baseYaw: number;
+  phase: number;
+}
+
 /** Detect software WebGL renderers (SwiftShader / llvmpipe / Mesa) via WebGL renderer string, never UA. */
 function detectSoftwareWebGL(): boolean {
   try {
@@ -402,6 +467,9 @@ export class CycleStoryScene {
   private lakesideFrog: FrogAnim | null = null;
   private leapingFish: FishLeapAnim[] = [];
   private songbirds: SongbirdAnim[] = [];
+  private mooredBoat: THREE.Group | null = null;
+  private lakeDucks: LakeDuckAnim[] = [];
+  private rabbits: RabbitAnim[] = [];
   private shootingStar: THREE.Line | null = null;
   private shootingStarMat: THREE.LineBasicMaterial | null = null;
   private nextMeteorAt = 6.5;
@@ -416,6 +484,8 @@ export class CycleStoryScene {
   private tentInteriorMat: THREE.MeshStandardMaterial;
   private lanternGlowMat: THREE.MeshStandardMaterial;
   private meadowPlant: THREE.Group;
+  private cairnGroup: THREE.Group;
+  private worldObstacles: CircleObstacle[] = [];
 
   // Instanced motes & celebration burst sparks
   private moteMesh: THREE.InstancedMesh;
@@ -425,6 +495,21 @@ export class CycleStoryScene {
   private sparkOrigins: THREE.Vector3[] = [];
   private sparkVels: THREE.Vector3[] = [];
   private sparkLife = 0;
+
+  // Interactive tossed dog treat biscuit, natural catch-chew-swallow & body fattening / low-float state
+  private treatMesh: THREE.Group;
+  private treatState: 'idle' | 'flight' | 'chew' | 'swallow' = 'idle';
+  private treatTimer = 0;
+  private readonly treatFlightDuration = 0.72;
+  private readonly treatChewDuration = 1.05;
+  private readonly treatSwallowDuration = 0.45;
+  private treatStart = new THREE.Vector3();
+  private treatEnd = new THREE.Vector3();
+  private treatLivePos = new THREE.Vector3();
+  private treatCount = 0;
+  private smoothChonk = 0;
+  private floatBlend = 0;
+  private overfedStruggleTimer = 0;
 
   // State, camera glide & varied Maxie reactions
   private chapter: number;
@@ -438,8 +523,18 @@ export class CycleStoryScene {
   private walkPhase = 0;
   private walkTheta = 0;
   private walkPauseBlend = 1;
-  private clock = new THREE.Clock();
+  private travelPath: SampledTravelPath | null = null;
+  private travelDist = 0;
+  private travelSpeed = 0;
+  private travelRunBlend = 0;
+  private travelYaw = 0.7;
+  private travelTurnBank = 0;
+  private travelCamStartPos = new THREE.Vector3();
+  private travelCamStartTarget = new THREE.Vector3();
+  private sitBlend = 0;
+  private lastFrameMs = 0;
   private elapsed = 0;
+  private paused = false;
   private disposed = false;
   private rafId: number | null = null;
   private timeoutId: number | null = null;
@@ -484,7 +579,7 @@ export class CycleStoryScene {
       powerPreference: 'high-performance',
       alpha: false,
     });
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.75));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.setSize(width, height, false);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -564,9 +659,22 @@ export class CycleStoryScene {
     this.buildDriftingClouds(day);
     this.buildPrecipitation();
 
-    this.buildInstancedPineForest();
-    this.buildInstancedWildflowers();
+    const pinePlacements = this.buildInstancedPineForest();
+    this.worldObstacles = [
+      ...STATIC_WORLD_OBSTACLES,
+      ...pinePlacements.map(p => ({
+        id: p.id,
+        x: p.x,
+        z: p.z,
+        radius: p.trunkRadius,
+        kind: 'tree' as const,
+      })),
+    ];
+    const flowerPlacements = this.buildInstancedWildflowers(pinePlacements);
+    this.buildInstancedShrubs(pinePlacements, flowerPlacements);
+    this.buildValleyProps();
     this.buildLakesideReeds();
+    this.buildTrailJumpHurdles();
 
     // 7. Place Hero Landmarks across the 4 chapters
     const landmarks = this.buildLandmarks(day, chCam);
@@ -575,6 +683,7 @@ export class CycleStoryScene {
     this.tentInteriorMat = landmarks.tentInteriorMat;
     this.lanternGlowMat = landmarks.lanternGlowMat;
     this.meadowPlant = landmarks.meadowPlant;
+    this.cairnGroup = landmarks.cairnGroup;
     this.fireLight = landmarks.fireLight;
     this.lanternLight = landmarks.lanternLight;
     this.trailLanternLights = landmarks.trailLanternLights;
@@ -595,6 +704,10 @@ export class CycleStoryScene {
     const sparks = this.buildJoySparks();
     this.sparkMesh = sparks.mesh;
     this.sparkMat = sparks.mat;
+
+    this.treatMesh = createDogTreat();
+    this.treatMesh.visible = false;
+    this.scene.add(this.treatMesh);
 
     // 10. Pointer interaction (click/tap Maxie for varied warm reactions!)
     this.raycaster.layers.set(1);
@@ -623,12 +736,16 @@ export class CycleStoryScene {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.container);
 
-    // Render frame 1 immediately and signal readiness for smooth instant fade-in
-    this.clock.start();
+    // Pre-compile all GPU shaders & render warmup frame 0 so opening is instant
+    this.paused = Boolean(config.paused);
+    this.lastFrameMs = performance.now();
     this.animateMaxie(0, 0);
+    this.renderer.compile(this.scene, this.camera);
     this.renderer.render(this.scene, this.camera);
     this.config.onReady?.();
-    this.scheduleNextFrame();
+    if (!this.paused) {
+      this.scheduleNextFrame();
+    }
   }
 
   private computeChapterSky(day: DayLighting, ch: ChapterCamera, out: THREE.Color) {
@@ -986,62 +1103,11 @@ export class CycleStoryScene {
     };
   }
 
-  private buildInstancedPineForest() {
-    const rand = seededRand(7721);
-    const placements: { x: number; y: number; z: number; s: number; rot: number; tint: number }[] = [];
-
-    const stageZones = [
-      [-11.5, 6.2, 3.8],
-      [-2.2, -3.5, 3.6],
-      [11.2, -5.2, 4.4],
-      [3.0, 9.5, 4.2],
-      [-15.5, 10.6, 3.2],
-      [-5.6, 1.0, 3.0],
-      [7.4, -0.8, 3.2],
-      [-0.8, 13.0, 3.2],
-    ];
-
-    for (let attempt = 0; attempt < 460 && placements.length < 68; attempt++) {
-      const r = 4.6 + rand() * 22.5;
-      const a = rand() * Math.PI * 2;
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
-      if (lakeDistance(x, z) < 1.38) continue;
-      if (distanceToTrail(x, z) < 2.2) continue;
-
-      let blocked = false;
-      for (const [zx, zz, zr] of stageZones) {
-        if (Math.hypot(x - zx, z - zz) < zr) {
-          blocked = true;
-          break;
-        }
-      }
-      if (blocked) continue;
-
-      let tooClose = false;
-      for (const p of placements) {
-        if (Math.hypot(x - p.x, z - p.z) < 2.2) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose) continue;
-
-      const y = groundHeightAt(x, z);
-      if (y < WATER_LEVEL + 0.35 || y > 7.2) continue;
-
-      placements.push({
-        x,
-        y,
-        z,
-        s: 0.86 + rand() * 0.4,
-        rot: rand() * Math.PI * 2,
-        tint: rand(),
-      });
-    }
+  private buildInstancedPineForest(): PinePlacement[] {
+    const placements = generatePinePlacements(STATIC_WORLD_OBSTACLES, TRAIL_JUMP_HURDLES);
 
     const count = placements.length;
-    if (count === 0) return;
+    if (count === 0) return placements;
 
     const trunkGeo = new THREE.CylinderGeometry(0.11, 0.17, 1.05, 6);
     trunkGeo.translate(0, 0.52, 0);
@@ -1100,11 +1166,14 @@ export class CycleStoryScene {
       mesh.computeBoundingSphere();
       this.scene.add(mesh);
     }
+    return placements;
   }
 
-  private buildInstancedWildflowers() {
-    const rand = seededRand(9913);
-    const count = 44;
+  private buildInstancedWildflowers(pines: readonly PinePlacement[]): WildflowerPlacement[] {
+    const placements = generateWildflowerPlacements(STATIC_WORLD_OBSTACLES, TRAIL_JUMP_HURDLES, pines);
+    const count = placements.length;
+    if (count === 0) return placements;
+
     const stemGeo = new THREE.CylinderGeometry(0.014, 0.018, 0.24, 5);
     stemGeo.translate(0, 0.12, 0);
     const headGeo = new THREE.DodecahedronGeometry(0.062, 0);
@@ -1126,23 +1195,14 @@ export class CycleStoryScene {
 
     const dummy = new THREE.Object3D();
     for (let i = 0; i < count; i++) {
-      const inMeadow = i < 28;
-      const cx = inMeadow ? 3.0 : -11.5;
-      const cz = inMeadow ? 9.5 : 6.2;
-      const r = 1.4 + rand() * 5.0;
-      const a = rand() * Math.PI * 2;
-      const x = cx + Math.cos(a) * r;
-      const z = cz + Math.sin(a) * r;
-      const y = groundHeightAt(x, z);
-      const sc = 0.8 + rand() * 0.5;
-
-      dummy.position.set(x, y - 0.01, z);
-      dummy.rotation.set((rand() - 0.5) * 0.2, rand() * Math.PI * 2, (rand() - 0.5) * 0.2);
-      dummy.scale.setScalar(sc);
+      const f = placements[i];
+      dummy.position.set(f.x, f.y - 0.01, f.z);
+      dummy.rotation.set(f.rotX, f.rotY, f.rotZ);
+      dummy.scale.setScalar(f.scale);
       dummy.updateMatrix();
       stems.setMatrixAt(i, dummy.matrix);
       heads.setMatrixAt(i, dummy.matrix);
-      heads.setColorAt(i, palette[i % palette.length]);
+      heads.setColorAt(i, palette[f.colorIdx % palette.length]);
     }
     stems.instanceMatrix.needsUpdate = true;
     heads.instanceMatrix.needsUpdate = true;
@@ -1150,24 +1210,162 @@ export class CycleStoryScene {
     stems.computeBoundingSphere();
     heads.computeBoundingSphere();
     this.scene.add(stems, heads);
+    return placements;
+  }
+
+  /** Instanced lush alpine shrubs & woodland fern mounds scattered strictly off the dirt road. */
+  private buildInstancedShrubs(pines: readonly PinePlacement[], flowers: readonly WildflowerPlacement[]) {
+    const placements = generateShrubPlacements(STATIC_WORLD_OBSTACLES, pines, flowers);
+    const count = placements.length;
+    if (count === 0) return;
+
+    const lobeAGeo = new THREE.DodecahedronGeometry(0.28, 1);
+    lobeAGeo.scale(1.18, 0.72, 1.05);
+    lobeAGeo.translate(0, 0.16, 0);
+
+    const lobeBGeo = new THREE.DodecahedronGeometry(0.21, 1);
+    lobeBGeo.scale(1.12, 0.68, 0.96);
+    lobeBGeo.translate(0.21, 0.13, 0.11);
+
+    const lobeCGeo = new THREE.DodecahedronGeometry(0.19, 1);
+    lobeCGeo.scale(1.06, 0.76, 1.08);
+    lobeCGeo.translate(-0.18, 0.14, -0.1);
+
+    const shrubMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0.01 });
+    this.attachWindSway(shrubMat, 0.04, 0.055);
+
+    const meshA = new THREE.InstancedMesh(lobeAGeo, shrubMat, count);
+    const meshB = new THREE.InstancedMesh(lobeBGeo, shrubMat, count);
+    const meshC = new THREE.InstancedMesh(lobeCGeo, shrubMat, count);
+
+    meshA.castShadow = !this.isSoftwareGl;
+    meshA.receiveShadow = true;
+    meshB.receiveShadow = true;
+    meshC.receiveShadow = true;
+
+    const dummy = new THREE.Object3D();
+    const cDeepFern = new THREE.Color('#3f6137');
+    const cSageBush = new THREE.Color('#587944');
+    const cWarmLeaf = new THREE.Color('#708a4c');
+    const cCol = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      const sh = placements[i];
+      dummy.position.set(sh.x, sh.y - 0.03, sh.z);
+      dummy.rotation.set(0, sh.rotY, 0);
+      dummy.scale.setScalar(sh.scale);
+      dummy.updateMatrix();
+      meshA.setMatrixAt(i, dummy.matrix);
+      meshB.setMatrixAt(i, dummy.matrix);
+      meshC.setMatrixAt(i, dummy.matrix);
+
+      cCol.copy(cDeepFern).lerp(cSageBush, sh.tint);
+      meshA.setColorAt(i, cCol);
+      cCol.lerp(cWarmLeaf, 0.38);
+      meshB.setColorAt(i, cCol);
+      cCol.offsetHSL(0.01, -0.02, 0.04);
+      meshC.setColorAt(i, cCol);
+    }
+
+    for (const m of [meshA, meshB, meshC]) {
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      m.computeBoundingSphere();
+      this.scene.add(m);
+    }
+  }
+
+  /** Place rustic off-road split-rail cedar fences, mossy stumps with mushrooms, boulder outcrops, firewood & moored rowboat. */
+  private buildValleyProps() {
+    const placeSlopeAligned = (obj: THREE.Object3D, x: number, z: number, yaw: number, halfSpan = 0.5) => {
+      const y = groundHeightAt(x, z);
+      obj.rotation.order = 'YXZ';
+      obj.position.set(x, y - 0.02, z);
+      obj.rotation.y = yaw;
+      const fx = Math.sin(yaw);
+      const fz = Math.cos(yaw);
+      const sx = Math.cos(yaw);
+      const sz = -Math.sin(yaw);
+      const hF = groundHeightAt(x + fx * halfSpan, z + fz * halfSpan);
+      const hB = groundHeightAt(x - fx * halfSpan, z - fz * halfSpan);
+      const hR = groundHeightAt(x + sx * halfSpan, z + sz * halfSpan);
+      const hL = groundHeightAt(x - sx * halfSpan, z - sz * halfSpan);
+      obj.rotation.x = THREE.MathUtils.clamp(-Math.atan2(hF - hB, halfSpan * 2), -0.24, 0.24);
+      obj.rotation.z = THREE.MathUtils.clamp(Math.atan2(hR - hL, halfSpan * 2), -0.24, 0.24);
+      this.scene.add(obj);
+    };
+
+    for (const f of VALLEY_FENCE_PLACEMENTS) {
+      const fence = createRusticFence(this.textures, f.length);
+      placeSlopeAligned(fence, f.x, f.z, f.yaw, f.length * 0.42);
+    }
+
+    for (const st of VALLEY_STUMP_PLACEMENTS) {
+      const stump = createMossyStump(this.textures);
+      stump.scale.setScalar(st.scale);
+      placeSlopeAligned(stump, st.x, st.z, st.yaw, 0.35);
+    }
+
+    for (const b of VALLEY_BOULDER_PLACEMENTS) {
+      const outcrop = createBoulderCluster(this.textures);
+      outcrop.scale.setScalar(b.scale);
+      placeSlopeAligned(outcrop, b.x, b.z, b.yaw, 0.45);
+    }
+
+    const firewood = createCampFirewoodStack(this.textures);
+    placeSlopeAligned(firewood, CAMP_FIREWOOD_POS.x, CAMP_FIREWOOD_POS.z, -0.82, 0.35);
+
+    // Gently moored wooden lakeside rowboat + rustic mooring stake resting in the far bay of Mirror Lake
+    const boat = createMooredRowboat(this.textures);
+    boat.position.set(5.45, WATER_LEVEL + 0.02, -5.55);
+    boat.rotation.y = -2.35;
+    this.scene.add(boat);
+    this.mooredBoat = boat;
+
+    const stakeMat = new THREE.MeshStandardMaterial({
+      map: this.textures.woodColor,
+      color: '#5f4632',
+      roughness: 0.92,
+    });
+    const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.072, 1.35, 8), stakeMat);
+    stake.position.set(6.2, WATER_LEVEL + 0.12, -6.15);
+    stake.rotation.z = 0.06;
+    stake.castShadow = !this.isSoftwareGl;
+    this.scene.add(stake);
+  }
+
+  /** Place 3 sparse, low natural trail hurdles (mossy fallen cedar logs & stepping stone) for Maxie to leap cleanly over. */
+  private buildTrailJumpHurdles() {
+    for (const h of TRAIL_JUMP_HURDLES) {
+      const mesh =
+        h.kind === 'log'
+          ? createTrailJumpLog(this.textures, h.length, h.height * 0.5)
+          : createTrailJumpStone(this.textures, h.length, h.height);
+
+      const y = groundHeightAt(h.x, h.z);
+      mesh.rotation.order = 'YXZ';
+      mesh.position.set(h.x, y, h.z);
+      mesh.rotation.y = h.yaw;
+
+      // Gently align the hurdle base to the hillside slope so neither end ever floats above dirt
+      const fwdX = Math.sin(h.yaw);
+      const fwdZ = Math.cos(h.yaw);
+      const sideX = Math.cos(h.yaw);
+      const sideZ = -Math.sin(h.yaw);
+      const hFwd = groundHeightAt(h.x + fwdX * 0.25, h.z + fwdZ * 0.25);
+      const hBack = groundHeightAt(h.x - fwdX * 0.25, h.z - fwdZ * 0.25);
+      const hPosX = groundHeightAt(h.x + sideX * (h.length * 0.42), h.z + sideZ * (h.length * 0.42));
+      const hNegX = groundHeightAt(h.x - sideX * (h.length * 0.42), h.z - sideZ * (h.length * 0.42));
+      mesh.rotation.x = THREE.MathUtils.clamp(-Math.atan2(hFwd - hBack, 0.5), -0.26, 0.26);
+      mesh.rotation.z = THREE.MathUtils.clamp(Math.atan2(hPosX - hNegX, h.length * 0.84), -0.26, 0.26);
+
+      this.scene.add(mesh);
+    }
   }
 
   /** Swaying lakeside cattail reeds framing the Mirror Lake shoreline. */
   private buildLakesideReeds() {
-    const clusters: [number, number][] = [
-      [-3.3, -2.1],
-      [-3.5, -2.4],
-      [-3.1, -1.9],
-      [-2.1, -5.2],
-      [-1.8, -5.5],
-      [-2.3, -4.9],
-      [-0.4, -1.6],
-      [-0.1, -1.4],
-      [0.2, -1.7],
-      [4.5, -2.2],
-      [4.8, -2.5],
-      [5.1, -2.1],
-    ];
+    const clusters = LAKESIDE_REED_COORDS;
     const stalkGeo = new THREE.CylinderGeometry(0.014, 0.022, 0.72, 5);
     stalkGeo.translate(0, 0.36, 0);
     const tipGeo = new THREE.CapsuleGeometry(0.028, 0.14, 4, 6);
@@ -1221,22 +1419,9 @@ export class CycleStoryScene {
       trailLanternLights.push(pt);
     };
 
-    const cairnCount = Math.max(1, Math.min(5, this.config.zeroDays || 2));
-    const cairnCoords: [number, number][] = [
-      [-10.2, 4.7],
-      [-13.1, 5.1],
-      [-9.5, 7.1],
-      [-12.6, 7.6],
-      [-10.9, 3.9],
-    ];
-    for (let i = 0; i < cairnCount; i++) {
-      const [cx, cz] = cairnCoords[i];
-      const cairn = createTrailCairn(this.textures.contactShadow, i === 0 ? 4 : 3);
-      cairn.position.set(cx, groundHeightAt(cx, cz), cz);
-      cairn.rotation.y = i * 1.15;
-      this.scene.add(cairn);
-    }
-    addTrailLantern(-9.75, 5.35, -2.2);
+    const cairnGroup = this.buildPineRidgeCairns(this.config.zeroDays);
+    this.scene.add(cairnGroup);
+    addTrailLantern(RIDGE_LANTERN_POS.x, RIDGE_LANTERN_POS.z, -2.2);
 
     // Chapter 1: Mirror Lake wooden pier & warm cafe lantern
     const pierStartX = -2.75;
@@ -1278,8 +1463,8 @@ export class CycleStoryScene {
     campfire.group.position.set(fireX, fireY, fireZ);
     this.scene.add(campfire.group);
 
-    const benchX = 11.7;
-    const benchZ = -3.4;
+    const benchX = CAMP_BENCH_POS.x;
+    const benchZ = CAMP_BENCH_POS.z;
     const bench = createCampLogBench(this.textures);
     bench.position.set(benchX, groundHeightAt(benchX, benchZ), benchZ);
     bench.rotation.y = 0.72;
@@ -1313,7 +1498,7 @@ export class CycleStoryScene {
     const meadowCairn = createTrailCairn(this.textures.contactShadow, 3);
     meadowCairn.position.set(4.95, groundHeightAt(4.95, 8.2), 8.2);
     this.scene.add(meadowCairn);
-    addTrailLantern(3.45, 7.65, -0.8);
+    addTrailLantern(MEADOW_LANTERN_POS.x, MEADOW_LANTERN_POS.z, -0.8);
 
     this.meadowPos.set(2.55, groundHeightAt(2.55, 9.45), 9.45);
 
@@ -1323,12 +1508,39 @@ export class CycleStoryScene {
       tentInteriorMat: tent.interiorMat,
       lanternGlowMat: pier.lanternGlowMat,
       meadowPlant,
+      cairnGroup,
       fireLight,
       lanternLight,
       trailLanternLights,
       trailLanternMats,
       lanternPivots,
     };
+  }
+
+  private buildPineRidgeCairns(zeroDays: number): THREE.Group {
+    const group = new THREE.Group();
+    const cairnCount = Math.max(1, Math.min(5, zeroDays || 2));
+    for (let i = 0; i < cairnCount; i++) {
+      const [cx, cz] = PINE_RIDGE_CAIRN_COORDS[i];
+      const cairn = createTrailCairn(this.textures.contactShadow, i === 0 ? 4 : 3);
+      cairn.position.set(cx, groundHeightAt(cx, cz), cz);
+      cairn.rotation.y = i * 1.15;
+      group.add(cairn);
+    }
+    return group;
+  }
+
+  private disposeSubtree(root: THREE.Object3D) {
+    root.traverse(obj => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      const mat = mesh.material;
+      if (Array.isArray(mat)) {
+        for (const m of mat) m.dispose();
+      } else if (mat) {
+        mat.dispose();
+      }
+    });
   }
 
   /** Soft drifting campfire smoke puffs rising calmly in both day and night. */
@@ -1382,8 +1594,9 @@ export class CycleStoryScene {
 
     // 2. Perky perched woodland songbirds on Pine Ridge & Meadow cairns (morning & afternoon)
     if (schedule.perchedSongbirds) {
+      const [ridgeCairnX, ridgeCairnZ] = PINE_RIDGE_CAIRN_COORDS[0];
       const perchSpots: { x: number; z: number; yOff: number; yaw: number; breast: string }[] = [
-        { x: -10.2, z: 4.7, yOff: 0.61, yaw: -0.9, breast: '#d6744c' }, // Pine Ridge cairn
+        { x: ridgeCairnX, z: ridgeCairnZ, yOff: 0.61, yaw: -0.9, breast: '#d6744c' }, // Pine Ridge cairn
         { x: 4.95, z: 8.2, yOff: 0.49, yaw: -1.6, breast: '#7aa3c2' }, // Golden Meadow cairn
       ];
       const count = this.config.dayPhase === 'morning' ? 2 : 1;
@@ -1494,9 +1707,9 @@ export class CycleStoryScene {
       if (isNight) {
         // Pine Ridge trail lantern stake top (Chapter 0 — immediately visible when opening at night!)
         owlPerches.push({
-          x: -9.75,
-          y: groundHeightAt(-9.75, 5.35) + 1.12,
-          z: 5.35,
+          x: RIDGE_LANTERN_POS.x,
+          y: groundHeightAt(RIDGE_LANTERN_POS.x, RIDGE_LANTERN_POS.z) + 1.12,
+          z: RIDGE_LANTERN_POS.z,
           yaw: -1.1,
         });
       }
@@ -1526,6 +1739,50 @@ export class CycleStoryScene {
         phase: 0.6,
         flapSpeed: 2.3,
       };
+    }
+
+    // 8. Gliding pair of Mirror Lake ducks (drake & hen) swimming peacefully across the water
+    if (schedule.lakeDucks) {
+      const duckSpecs = [
+        { isDrake: true, cx: 2.25, cz: -4.85, rx: 1.85, rz: 1.15, speed: 0.24, phase: 0.4 },
+        { isDrake: false, cx: 2.25, cz: -4.85, rx: 1.72, rz: 1.05, speed: 0.24, phase: -0.18 },
+      ];
+      for (const ds of duckSpecs) {
+        const rig = createLakeDuck(ds.isDrake);
+        this.scene.add(rig.group);
+        this.lakeDucks.push({
+          rig,
+          cx: ds.cx,
+          cz: ds.cz,
+          rx: ds.rx,
+          rz: ds.rz,
+          speed: ds.speed,
+          phase: ds.phase,
+        });
+      }
+    }
+
+    // 9. Charming alpine woodland rabbits nibbling & hopping gently on grassy clearings off the road
+    if (schedule.woodlandRabbits) {
+      const rabbitSpecs = [
+        { x: -13.9, z: 7.45, yaw: 1.15, coat: '#9e846b', phase: 0.6 }, // Pine Ridge meadow grass
+        { x: 5.45, z: 9.85, yaw: -2.1, coat: '#b59c82', phase: 3.2 }, // Golden Meadow clearing
+      ];
+      for (const rs of rabbitSpecs) {
+        const rig = createWoodlandRabbit(rs.coat);
+        const by = groundHeightAt(rs.x, rs.z);
+        rig.group.position.set(rs.x, by, rs.z);
+        rig.group.rotation.y = rs.yaw;
+        this.scene.add(rig.group);
+        this.rabbits.push({
+          rig,
+          baseX: rs.x,
+          baseY: by,
+          baseZ: rs.z,
+          baseYaw: rs.yaw,
+          phase: rs.phase,
+        });
+      }
     }
   }
 
@@ -1591,33 +1848,274 @@ export class CycleStoryScene {
   }
 
   private snapMaxieToChapter(ch: number) {
+    this.travelPath = null;
+    this.travelDist = 0;
+    this.travelSpeed = 0;
+    this.travelRunBlend = 0;
+    this.travelTurnBank = 0;
+    this.sitBlend = ch === 2 || ch === 3 ? 1 : 0;
+
     if (ch === 0) {
-      const x = -11.4;
-      const z = 6.2;
+      const x = -11.4 + Math.cos(this.walkTheta) * RIDGE_LOOP_RX;
+      const z = 6.05 + Math.sin(this.walkTheta) * RIDGE_LOOP_RZ;
       this.maxie.root.position.set(x, groundHeightAt(x, z), z);
-      this.maxie.root.rotation.y = 0.7;
+      this.travelYaw = Math.atan2(-Math.sin(this.walkTheta) * RIDGE_LOOP_RX, Math.cos(this.walkTheta) * RIDGE_LOOP_RZ);
+      this.maxie.root.rotation.y = this.travelYaw;
     } else if (ch === 1) {
       this.maxie.root.position.copy(this.pierMaxiePos);
-      this.maxie.root.rotation.y = this.pierMaxieYaw;
+      this.travelYaw = this.pierMaxieYaw;
+      this.maxie.root.rotation.set(0, this.pierMaxieYaw, 0);
     } else if (ch === 2) {
       this.maxie.root.position.copy(this.campPos);
-      this.maxie.root.rotation.y = Math.atan2(10.65 - this.campPos.x, -4.25 - this.campPos.z);
+      this.travelYaw = Math.atan2(10.65 - this.campPos.x, -4.25 - this.campPos.z);
+      this.maxie.root.rotation.y = this.travelYaw;
     } else {
       this.maxie.root.position.copy(this.meadowPos);
-      this.maxie.root.rotation.y = -0.62;
+      this.travelYaw = -0.62;
+      this.maxie.root.rotation.y = this.travelYaw;
     }
   }
 
   public setChapter(idx: number) {
     const clamped = Math.max(0, Math.min(CHAPTER_CAMERAS.length - 1, idx));
     if (clamped === this.chapter) return;
+    const prevChapter = this.chapter;
     this.chapter = clamped;
     this.cameraAutoGlide = true;
-    this.snapMaxieToChapter(clamped);
+
+    // If Maxie is already blissfully overfed and low-floating, she CANNOT MOVE to the next landmark!
+    // Instead she stays hovering in place and paddles her little paws helplessly in mid-air.
+    if (this.treatCount >= OVERFED_FLOAT_TREATS) {
+      this.travelPath = null;
+      this.travelSpeed = 0;
+      this.travelRunBlend = 0;
+      this.overfedStruggleTimer = 1.45;
+      return;
+    }
+
+    if (this.treatState === 'flight') {
+      this.treatState = 'idle';
+      this.treatMesh.visible = false;
+    }
+
+    if (this.config.reducedMotion) {
+      this.snapMaxieToChapter(clamped);
+      return;
+    }
+
+    // Launch the exact same Maxie on a natural, dry-land run from her live position to the new landmark
+    this.travelCamStartPos.copy(this.camera.position);
+    this.travelCamStartTarget.copy(this.controls.target);
+
+    const fromPos = { x: this.maxie.root.position.x, z: this.maxie.root.position.z };
+    const waypoints = buildChapterTravelWaypoints(fromPos, clamped);
+    const path = buildSmoothTravelPath(waypoints, this.worldObstacles);
+    if (path.totalLength < 0.25) {
+      this.snapMaxieToChapter(clamped);
+      return;
+    }
+
+    this.travelPath = path;
+    this.travelDist = 0;
+    this.travelYaw = this.maxie.root.rotation.y;
+    if (this.travelSpeed < 0.15) {
+      this.travelSpeed = prevChapter === 0 ? 0.42 : 0.08;
+    }
+    if (this.reactionTimer > 0.25) {
+      this.reactionTimer = 0.25;
+    }
   }
 
   public resetCamera() {
     this.cameraAutoGlide = true;
+  }
+
+  /** Spawn warm toasted-oat biscuit crumbs bursting lightly from Maxie's snout on catch. */
+  private spawnTreatCrumbs(origin: THREE.Vector3) {
+    this.sparkLife = 0.92;
+    this.sparkMesh.visible = true;
+    this.sparkMat.color.set('#e8be7d');
+    for (let i = 0; i < this.sparkOrigins.length; i++) {
+      const a = (i / this.sparkOrigins.length) * Math.PI * 2 + (i % 3) * 0.3;
+      const spd = 0.35 + (i % 4) * 0.16;
+      this.sparkOrigins[i].set(
+        origin.x + Math.cos(a) * 0.04,
+        origin.y + 0.02,
+        origin.z + Math.sin(a) * 0.04,
+      );
+      this.sparkVels[i].set(
+        Math.cos(a) * spd,
+        0.55 + (i % 3) * 0.22,
+        Math.sin(a) * spd,
+      );
+    }
+  }
+
+  /** Toss a warm golden dog biscuit along a natural parabolic arc toward Maxie's tracking snout. */
+  public tossTreat() {
+    if (this.disposed) return;
+    // If a treat was already in flight or mid-chew when the user taps rapidly, count it so rapid clicks stay 1:1 with the treat counter
+    if (this.treatState === 'flight' || this.treatState === 'chew') {
+      this.treatCount += 1;
+      if (this.treatCount >= OVERFED_FLOAT_TREATS) {
+        this.travelPath = null;
+        this.travelSpeed = 0;
+        this.travelRunBlend = 0;
+      }
+    }
+    this.maxie.snoutAnchor.getWorldPosition(this.treatEnd);
+    // Launch naturally from a hand-toss point partway between viewer and Maxie so biscuit never looks oversized near the camera lens
+    this.treatStart.lerpVectors(this.camera.position, this.treatEnd, 0.42);
+    this.treatStart.y = Math.max(this.treatEnd.y + 0.35, this.treatStart.y - 0.15);
+    this.treatLivePos.copy(this.treatStart);
+    this.treatState = 'flight';
+    this.treatTimer = 0;
+    this.treatMesh.position.copy(this.treatStart);
+    this.treatMesh.scale.setScalar(0.62);
+    this.treatMesh.visible = true;
+  }
+
+  /** Check whether this pre-warmed scene matches the requested time-of-day, weather, and seasonal look. */
+  public matchesEnvironment(dayPhase: DayPhase, weather: WeatherMood, isChristmas: boolean): boolean {
+    return (
+      !this.disposed &&
+      this.config.dayPhase === dayPhase &&
+      this.config.weather === weather &&
+      this.config.isChristmas === isChristmas
+    );
+  }
+
+  /** Pause or resume animation so a parked preloaded scene uses zero CPU/GPU until opened. */
+  public setPaused(paused: boolean) {
+    if (this.disposed || this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+      if (this.timeoutId !== null) {
+        clearTimeout(this.timeoutId);
+        this.timeoutId = null;
+      }
+    } else {
+      this.lastFrameMs = performance.now();
+      this.scheduleNextFrame();
+    }
+  }
+
+  /** Update user-data props (cairn count & meadow plant stage) without rebuilding the 3D valley. */
+  public syncDynamicProps(opts: {
+    zeroDays: number;
+    plantStage: number;
+    plantWilted: boolean;
+    reducedMotion?: boolean;
+  }) {
+    if (this.disposed) return;
+    if (opts.reducedMotion !== undefined) {
+      this.config.reducedMotion = opts.reducedMotion;
+    }
+    const nextCairnCount = Math.max(1, Math.min(5, opts.zeroDays || 2));
+    const prevCairnCount = Math.max(1, Math.min(5, this.config.zeroDays || 2));
+    this.config.zeroDays = opts.zeroDays;
+    if (nextCairnCount !== prevCairnCount) {
+      this.scene.remove(this.cairnGroup);
+      this.disposeSubtree(this.cairnGroup);
+      this.cairnGroup = this.buildPineRidgeCairns(opts.zeroDays);
+      this.scene.add(this.cairnGroup);
+    }
+
+    if (opts.plantStage !== this.config.plantStage || opts.plantWilted !== this.config.plantWilted) {
+      this.config.plantStage = opts.plantStage;
+      this.config.plantWilted = opts.plantWilted;
+      const plantX = 3.85;
+      const plantZ = 8.95;
+      this.scene.remove(this.meadowPlant);
+      this.disposeSubtree(this.meadowPlant);
+      this.meadowPlant = createMeadowPlant(
+        this.textures.contactShadow,
+        opts.plantStage,
+        opts.plantWilted,
+      );
+      this.meadowPlant.position.set(plantX, groundHeightAt(plantX, plantZ), plantZ);
+      this.meadowPlant.scale.setScalar(1.18);
+      this.scene.add(this.meadowPlant);
+    }
+  }
+
+  /** Reparent the live WebGL canvas into a visible modal container with instant frame-0 render. */
+  public attachTo(
+    newContainer: HTMLElement,
+    opts: {
+      chapter: number;
+      zeroDays: number;
+      plantStage: number;
+      plantWilted: boolean;
+      reducedMotion: boolean;
+      onPetMaxie?: (reaction: MaxieReactionType) => void;
+      onReady?: () => void;
+    },
+  ) {
+    if (this.disposed) return;
+    this.resizeObserver.unobserve(this.container);
+    this.container = newContainer;
+    if (this.renderer.domElement.parentElement !== newContainer) {
+      newContainer.appendChild(this.renderer.domElement);
+    }
+    this.resizeObserver.observe(newContainer);
+
+    this.config.onPetMaxie = opts.onPetMaxie;
+    this.config.onReady = opts.onReady;
+    this.syncDynamicProps(opts);
+
+    // Snap cleanly to requested chapter, camera framing, and Maxie posture before frame 0
+    this.chapter = Math.max(0, Math.min(CHAPTER_CAMERAS.length - 1, opts.chapter));
+    this.cameraAutoGlide = true;
+    this.reactionTimer = 0;
+    this.treatState = 'idle';
+    this.treatTimer = 0;
+    this.treatCount = 0;
+    this.smoothChonk = 0;
+    this.floatBlend = 0;
+    this.overfedStruggleTimer = 0;
+    this.treatMesh.visible = false;
+    this.handleResize();
+
+    const day = DAY_LIGHTING[this.config.dayPhase];
+    const chCam = CHAPTER_CAMERAS[this.chapter];
+    this.computeChapterSky(day, chCam, this.desiredSky);
+    (this.scene.background as THREE.Color).copy(this.desiredSky);
+    this.fog.color.copy(this.desiredSky);
+    this.computeFraming(chCam, this.desiredCamPos, this.desiredTarget);
+    this.camera.position.copy(this.desiredCamPos);
+    this.controls.target.copy(this.desiredTarget);
+    this.controls.update();
+
+    this.snapMaxieToChapter(this.chapter);
+    this.animateMaxie(this.elapsed, 0);
+    this.renderer.render(this.scene, this.camera);
+    opts.onReady?.();
+    this.setPaused(false);
+  }
+
+  /** Pause and park the canvas in an offscreen staging host so reopening Cycle Story is instant. */
+  public detachToStaging(stagingEl: HTMLElement) {
+    if (this.disposed) return;
+    this.setPaused(true);
+    this.treatState = 'idle';
+    this.treatTimer = 0;
+    this.treatCount = 0;
+    this.smoothChonk = 0;
+    this.floatBlend = 0;
+    this.overfedStruggleTimer = 0;
+    this.treatMesh.visible = false;
+    this.config.onPetMaxie = undefined;
+    this.config.onReady = undefined;
+    this.resizeObserver.unobserve(this.container);
+    this.container = stagingEl;
+    if (this.renderer.domElement.parentElement !== stagingEl) {
+      stagingEl.appendChild(this.renderer.domElement);
+    }
   }
 
   private nextVariedReaction(): MaxieReactionType {
@@ -1699,8 +2197,29 @@ export class CycleStoryScene {
     this.renderer.setSize(width, height, false);
   }
 
-  /** Sample terrain pitch & roll under Maxie so paws follow hill slopes flush. */
-  private alignRootToTerrain(x: number, z: number, yaw: number) {
+  /** Sample vertical surface height + pier plank blend so Maxie steps smoothly onto level wooden boards. */
+  private sampleMaxieSurface(x: number, z: number): { y: number; pierBlend: number } {
+    const terrainY = groundHeightAt(x, z);
+    const { along, lateral } = projectOntoPier(x, z);
+    if (along > -0.45 && along < 3.9 && Math.abs(lateral) < 0.85) {
+      const t = THREE.MathUtils.clamp((along + 0.45) / 0.7, 0, 1);
+      const ramp = t * t * (3 - 2 * t);
+      const pierY = WATER_LEVEL + 0.538;
+      return { y: THREE.MathUtils.lerp(terrainY, pierY, ramp), pierBlend: ramp };
+    }
+    return { y: terrainY, pierBlend: 0 };
+  }
+
+  /** Shortest signed angular delta (-PI..PI) for smooth organic steering. */
+  private shortestAngleDelta(target: number, current: number): number {
+    let d = (target - current) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2;
+    if (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  }
+
+  /** Sample terrain pitch & roll under Maxie so paws follow hill slopes flush (level on pier planks). */
+  private alignRootToTerrain(x: number, z: number, yaw: number, pierBlend = 0) {
     const fwdX = Math.sin(yaw);
     const fwdZ = Math.cos(yaw);
     const leftX = Math.cos(yaw);
@@ -1711,9 +2230,10 @@ export class CycleStoryScene {
     const hLeft = groundHeightAt(x + leftX * 0.2, z + leftZ * 0.2);
     const hRight = groundHeightAt(x - leftX * 0.2, z - leftZ * 0.2);
 
+    const slopeWeight = 1 - pierBlend;
     this.maxie.root.rotation.y = yaw;
-    this.maxie.root.rotation.x = THREE.MathUtils.clamp(-Math.atan2(hFwd - hBack, 0.6), -0.32, 0.32);
-    this.maxie.root.rotation.z = THREE.MathUtils.clamp(Math.atan2(hLeft - hRight, 0.4), -0.26, 0.26);
+    this.maxie.root.rotation.x = THREE.MathUtils.clamp(-Math.atan2(hFwd - hBack, 0.6), -0.32, 0.32) * slopeWeight;
+    this.maxie.root.rotation.z = THREE.MathUtils.clamp(Math.atan2(hLeft - hRight, 0.4), -0.26, 0.26) * slopeWeight;
   }
 
   /**
@@ -1730,9 +2250,170 @@ export class CycleStoryScene {
     return { bodyY: -hipY + pose.reach, inStance: pose.inStance };
   }
 
+  /** Apply unified walk-to-canter 4-joint canine gait kinematics for smooth cross-valley running. */
+  private applyGaitLeg(
+    leg: LegRig,
+    phase: number,
+    isFront: boolean,
+    moveBlend: number,
+    runBlend: number,
+  ): { bodyY: number; inStance: boolean } {
+    const pose = solveCanineGaitLeg(phase, isFront, moveBlend, runBlend);
+    leg.hip.rotation.set(pose.hipX, 0, 0);
+    leg.knee.rotation.set(pose.kneeX, 0, 0);
+    leg.ankle.rotation.set(pose.ankleX, 0, 0);
+    leg.paw.rotation.set(pose.pawX, 0, 0);
+    const hipY = isFront ? FRONT_LEG.hipY : HIND_LEG.hipY;
+    return { bodyY: -hipY + pose.reach, inStance: pose.inStance };
+  }
+
+  /** Smoothly blend a single 4-joint limb from its current gait angles into a ballistic airborne jump pose. */
+  private blendLegToPose(leg: LegRig, target: LegJointPose, weight: number) {
+    leg.hip.rotation.x = THREE.MathUtils.lerp(leg.hip.rotation.x, target.hipX, weight);
+    leg.knee.rotation.x = THREE.MathUtils.lerp(leg.knee.rotation.x, target.kneeX, weight);
+    leg.ankle.rotation.x = THREE.MathUtils.lerp(leg.ankle.rotation.x, target.ankleX, weight);
+    leg.paw.rotation.x = THREE.MathUtils.lerp(leg.paw.rotation.x, target.pawX, weight);
+  }
+
+  /** Smoothly blend a single 4-joint limb from its current standing/moving pose into seated angles. */
+  private blendLegTowardSeated(
+    leg: LegRig,
+    a1: number,
+    a2: number,
+    a3: number,
+    bodyPitch: number,
+    hipYRot: number,
+    pawXOverride: number | null,
+    sitWeight: number,
+  ) {
+    const sHip = a1 - bodyPitch;
+    const sKnee = a2 - a1;
+    const sAnkle = a3 - a2;
+    const sPaw = pawXOverride !== null ? pawXOverride : -a3;
+    leg.hip.rotation.x = THREE.MathUtils.lerp(leg.hip.rotation.x, sHip, sitWeight);
+    leg.hip.rotation.y = THREE.MathUtils.lerp(leg.hip.rotation.y, hipYRot, sitWeight);
+    leg.knee.rotation.x = THREE.MathUtils.lerp(leg.knee.rotation.x, sKnee, sitWeight);
+    leg.ankle.rotation.x = THREE.MathUtils.lerp(leg.ankle.rotation.x, sAnkle, sitWeight);
+    leg.paw.rotation.x = THREE.MathUtils.lerp(leg.paw.rotation.x, sPaw, sitWeight);
+  }
+
+  /** Apply smooth body-fattening morph from treats eaten (plump torso, snow-white belly dome, wider stance, fuller cheeks). */
+  private applyChonkMorph(c: number) {
+    const m = this.maxie;
+    m.torsoChonkGroup.scale.set(1 + 0.54 * c, 1 + 0.38 * c, 1 + 0.14 * c);
+    m.torsoChonkGroup.position.y = -0.042 * c;
+
+    m.bellyPlump.visible = c > 0.02;
+    if (m.bellyPlump.visible) {
+      m.bellyPlump.scale.set(0.46 + 0.74 * c, 0.4 + 0.78 * c, 0.44 + 0.72 * c);
+      m.bellyPlump.position.y = -0.045 - 0.04 * c;
+    }
+
+    const outset = 0.052 * c;
+    m.legFL.hip.position.x = -(0.126 + outset);
+    m.legFR.hip.position.x = 0.126 + outset;
+    m.legBL.hip.position.x = -(0.128 + outset);
+    m.legBR.hip.position.x = 0.128 + outset;
+
+    const neckS = 1 + 0.2 * c;
+    m.neckMesh.scale.set(neckS, 1, neckS);
+    const cheekS = 1 + 0.2 * c;
+    m.cheekL.scale.setScalar(cheekS);
+    m.cheekR.scale.setScalar(cheekS);
+    m.tailPivot.position.z = -0.43 - 0.05 * c;
+  }
+
+  /** Calm, fluid two-segment Siberian Husky sickle-tail wave (natural speeds — never frantic). */
+  private applyTailWag(
+    t: number,
+    pitchBase: number,
+    yawBase: number,
+    freq: number,
+    amp: number,
+    extraRoll = 0,
+  ) {
+    const m = this.maxie;
+    const wave = Math.sin(t * freq);
+    const tipWave = Math.sin(t * freq - 0.85);
+    const bob = Math.sin(t * freq * 2) * 0.032;
+    const tipBob = Math.sin(t * freq * 2 - 0.7) * 0.048;
+    m.tailPivot.rotation.set(pitchBase + bob, yawBase + wave * amp * 0.26, wave * amp + extraRoll);
+    m.tailTipPivot.rotation.set(tipBob, tipWave * amp * 0.24, tipWave * amp * 0.68);
+  }
+
+  /** Overlay natural head-tracking, catch snap, jaw chewing, and swallow gulp when Maxie is eating a treat. */
+  private applyTreatHeadOverlay(dt: number, baseHeadPitch: number, baseHeadYaw: number, baseHeadRoll: number) {
+    const m = this.maxie;
+    if (this.treatState === 'idle') {
+      m.chinGroup.rotation.x = THREE.MathUtils.damp(m.chinGroup.rotation.x, 0, 12, dt);
+      return;
+    }
+
+    if (this.treatState === 'flight') {
+      const u = THREE.MathUtils.clamp(this.treatTimer / this.treatFlightDuration, 0, 1);
+      // Compute live look direction from Maxie's head toward the arcing biscuit
+      this.maxie.headGroup.getWorldPosition(this.tmpVec);
+      const dx = this.treatLivePos.x - this.tmpVec.x;
+      const dy = this.treatLivePos.y - this.tmpVec.y;
+      const dz = this.treatLivePos.z - this.tmpVec.z;
+      const horiz = Math.max(0.08, Math.hypot(dx, dz));
+      const worldYawToTreat = Math.atan2(dx, dz);
+      const relYaw = THREE.MathUtils.clamp(this.shortestAngleDelta(worldYawToTreat, this.maxie.root.rotation.y), -0.68, 0.68);
+      const targetLookPitch = THREE.MathUtils.clamp(-Math.atan2(dy, horiz), -0.62, 0.28);
+
+      const trackWeight = Math.sin(Math.min(1, u * 1.15) * Math.PI * 0.5);
+      // Gentle crouch anticipation before catching, then slight upward lunge & jaw open right before impact
+      const catchSnap = u > 0.72 ? Math.sin(((u - 0.72) / 0.28) * Math.PI) : 0;
+      const crouchAnticipate = u < 0.75 ? Math.sin((u / 0.75) * Math.PI) * 0.032 : 0;
+      m.bodyGroup.position.y += catchSnap * 0.055 - crouchAnticipate;
+      m.headGroup.rotation.set(
+        THREE.MathUtils.lerp(baseHeadPitch, targetLookPitch, trackWeight * 0.85) - catchSnap * 0.14,
+        THREE.MathUtils.lerp(baseHeadYaw, relYaw, trackWeight * 0.85),
+        baseHeadRoll * 0.5,
+      );
+      m.chinGroup.rotation.x = catchSnap * 0.28;
+      // Perky attentive ears tracking the treat
+      m.earL.rotation.x = THREE.MathUtils.damp(m.earL.rotation.x, 0.14, 10, dt);
+      m.earR.rotation.x = THREE.MathUtils.damp(m.earR.rotation.x, 0.14, 10, dt);
+    } else if (this.treatState === 'chew') {
+      const u = THREE.MathUtils.clamp(this.treatTimer / this.treatChewDuration, 0, 1);
+      // 4 natural rhythmic canine munch chomps with soft head chew bob
+      const chomp = Math.max(0, Math.sin(u * Math.PI * 8));
+      const chompEase = chomp * chomp;
+      m.chinGroup.rotation.x = chompEase * 0.23;
+      m.headGroup.rotation.set(
+        baseHeadPitch + 0.08 + Math.sin(u * Math.PI * 8) * 0.065,
+        baseHeadYaw + Math.sin(u * Math.PI * 4) * 0.07,
+        baseHeadRoll + Math.sin(u * Math.PI * 4) * 0.06,
+      );
+      m.tongue.rotation.x = 0.18 + chomp * 0.12;
+    } else if (this.treatState === 'swallow') {
+      const u = THREE.MathUtils.clamp(this.treatTimer / this.treatSwallowDuration, 0, 1);
+      const gulp = Math.sin(u * Math.PI);
+      m.chinGroup.rotation.x = THREE.MathUtils.damp(m.chinGroup.rotation.x, 0.03 * gulp, 14, dt);
+      m.headGroup.rotation.set(
+        baseHeadPitch - gulp * 0.16,
+        baseHeadYaw * 0.5,
+        baseHeadRoll * 0.5,
+      );
+    }
+  }
+
   private animateMaxie(t: number, dt: number) {
     const m = this.maxie;
     const motionScale = this.config.reducedMotion ? 0.25 : 1.0;
+
+    // Smoothly damp physical fattening & overfed floating state from treats eaten
+    const chonkProfile = computeTreatChonkProfile(this.treatCount);
+    const chonkDamp = this.treatState === 'swallow' ? 6.5 : 4.2;
+    this.smoothChonk = dt > 0 ? THREE.MathUtils.damp(this.smoothChonk, chonkProfile.chonk, chonkDamp, dt) : chonkProfile.chonk;
+    const targetFloat = chonkProfile.isOverfedFloat ? 1 : 0;
+    this.floatBlend = dt > 0 ? THREE.MathUtils.damp(this.floatBlend, targetFloat, 4.2, dt) : targetFloat;
+    this.applyChonkMorph(this.smoothChonk);
+
+    if (this.overfedStruggleTimer > 0) {
+      this.overfedStruggleTimer = Math.max(0, this.overfedStruggleTimer - dt);
+    }
 
     let rp = 0; // reaction progress 0..1
     let rEnv = 0; // smooth bell envelope 0..1..0
@@ -1743,6 +2424,7 @@ export class CycleStoryScene {
     }
     const kind = this.activeReaction;
     const isReacting = rEnv > 0.001;
+    const isEating = this.treatState !== 'idle';
 
     // Derived reaction envelopes shared naturally across chapters
     const hopVal = isReacting && kind === 'happyHop' ? Math.abs(Math.sin(rp * Math.PI * 2)) * 0.32 * (1 - rp * 0.25) : 0;
@@ -1752,25 +2434,295 @@ export class CycleStoryScene {
     const waveVal = isReacting && kind === 'pawShake' ? Math.pow(rEnv, 0.65) : 0;
     const waveSwing = waveVal > 0 ? Math.sin(rp * Math.PI * 4) * 0.26 * waveVal : 0;
 
-    if (this.chapter === 0) {
-      // Smoothly pause Maxie's stroll during interactive reactions so bows/waves/spins read cleanly
-      const wantsPause = isReacting && (kind === 'playBow' || kind === 'headTilt' || kind === 'pawShake' || kind === 'happySpin');
-      this.walkPauseBlend = THREE.MathUtils.damp(this.walkPauseBlend, wantsPause ? 0 : 1, 7.5, dt);
+    // OVERFED LOW-FLOATING & IMMOBILIZED STATE (when fat enough: treatCount >= 5)
+    // Maxie hovers gently off the ground in place, cannot walk or run, and paddles her little paws helplessly in mid-air!
+    if (chonkProfile.isOverfedFloat || this.floatBlend > 0.05) {
+      this.travelPath = null;
+      this.travelSpeed = 0;
+      this.travelRunBlend = 0;
+      this.sitBlend = THREE.MathUtils.damp(this.sitBlend, 0, 5.0, dt);
 
-      const loopSpeed = 0.26 * motionScale * this.walkPauseBlend;
+      const fb = this.floatBlend;
+      const surface = this.sampleMaxieSurface(m.root.position.x, m.root.position.z);
+      m.root.position.y = surface.y;
+      // Gently level out from any hill slope as she buoys upward into low-float
+      m.root.rotation.x = THREE.MathUtils.damp(m.root.rotation.x, 0, 4.5, dt);
+      m.root.rotation.z = THREE.MathUtils.damp(m.root.rotation.z, 0, 4.5, dt);
+
+      const fStand = neutralStandPose(true);
+      const bStand = neutralStandPose(false);
+      const standBodyY = Math.max(-FRONT_LEG.hipY + fStand.reach, -HIND_LEG.hipY + bStand.reach);
+
+      // Helpless adorable air-paddle wiggle (faster cute flutter when trying to move or petted)
+      const isStruggling = this.overfedStruggleTimer > 0 || isReacting;
+      const paddleRate = isStruggling ? 6.6 : 2.3;
+      const paddleAmp = (isStruggling ? 0.34 : 0.14) * fb * motionScale;
+
+      const setDangleLeg = (leg: LegRig, isFront: boolean, side: number, phaseOff: number) => {
+        const sPose = isFront ? fStand : bStand;
+        const w = Math.sin(t * paddleRate + phaseOff);
+        const w2 = Math.sin(t * paddleRate + phaseOff - 0.65);
+        const targetHipX = (isFront ? 0.18 : 0.28) + w * paddleAmp;
+        const targetKneeX = (isFront ? 0.14 : 0.24) + Math.max(0, w2) * paddleAmp * 0.7;
+        const targetAnkleX = (isFront ? 0.12 : -0.18) + w2 * paddleAmp * 0.45;
+        const targetPawX = 0.22 + w2 * 0.14 * fb;
+        leg.hip.rotation.set(
+          THREE.MathUtils.lerp(sPose.hipX, targetHipX, fb),
+          side * 0.08 * fb,
+          side * (0.14 + Math.sin(t * paddleRate * 0.5 + phaseOff) * 0.06) * fb,
+        );
+        leg.knee.rotation.set(THREE.MathUtils.lerp(sPose.kneeX, targetKneeX, fb), 0, 0);
+        leg.ankle.rotation.set(THREE.MathUtils.lerp(sPose.ankleX, targetAnkleX, fb), 0, 0);
+        leg.paw.rotation.set(THREE.MathUtils.lerp(sPose.pawX, targetPawX, fb), 0, 0);
+      };
+      setDangleLeg(m.legFL, true, -1, 0.0);
+      setDangleLeg(m.legFR, true, 1, Math.PI * 0.85);
+      setDangleLeg(m.legBL, false, -1, Math.PI * 0.45);
+      setDangleLeg(m.legBR, false, 1, Math.PI * 1.35);
+
+      const hoverBob = Math.sin(t * 1.65) * 0.055 * motionScale;
+      const struggleWobble = isStruggling ? Math.sin(t * 7.2) * 0.055 * motionScale : 0;
+      const bodyPitch = (Math.cos(t * 0.95) * 0.065 + (isStruggling ? 0.05 : 0)) * fb * motionScale;
+      const bodyRoll = (Math.sin(t * 1.15) * 0.075 + struggleWobble) * fb * motionScale;
+      const bodyYaw = Math.sin(t * 0.75) * 0.06 * fb * motionScale;
+
+      m.bodyGroup.position.set(
+        Math.sin(t * 0.9) * 0.025 * fb * motionScale,
+        standBodyY + fb * (chonkProfile.floatHoverHeight + hoverBob),
+        0,
+      );
+      m.bodyGroup.rotation.set(bodyPitch, bodyYaw, bodyRoll);
+
+      const headPitch = -bodyPitch * 0.65 + 0.04 + Math.sin(t * 1.1) * 0.04 * motionScale;
+      const headYaw = Math.sin(t * 0.65) * 0.22 * motionScale + this.reactionTiltSign * 0.2 * tiltVal;
+      const headRoll = -bodyRoll * 0.55 + Math.sin(t * 0.85) * 0.08 * motionScale + this.reactionTiltSign * 0.32 * tiltVal;
+      m.headGroup.rotation.set(headPitch, headYaw, headRoll);
+      this.applyTreatHeadOverlay(dt, headPitch, headYaw, headRoll);
+
+      // Lazy content low-floating sickle-tail sway
+      const floatTailFreq = isEating ? 5.2 : isStruggling ? 3.8 : 1.85;
+      const floatTailAmp = isEating ? 0.3 : isStruggling ? 0.28 : 0.17;
+      this.applyTailWag(t, 0.08, 0, floatTailFreq, floatTailAmp, -bodyRoll * 0.6);
+
+      m.earL.rotation.x = THREE.MathUtils.damp(m.earL.rotation.x, 0.04, 6.0, dt);
+      m.earR.rotation.x = THREE.MathUtils.damp(m.earR.rotation.x, 0.04, 6.0, dt);
+      m.earL.rotation.z = 0.14 + Math.sin(t * 1.6) * 0.04 * motionScale;
+      m.earR.rotation.z = -0.14 - Math.sin(t * 1.6) * 0.04 * motionScale;
+
+      // Blissful heavy content pant
+      m.tongue.rotation.x = 0.24 + Math.sin(t * 3.4) * 0.06 * motionScale;
+      m.tongue.scale.set(1, 1.06 + 0.05 * Math.sin(t * 3.4), 1);
+      return;
+    }
+
+    // Active continuous cross-valley run when navigating Next / Back between chapters
+    if (this.travelPath) {
+      this.sitBlend = THREE.MathUtils.damp(this.sitBlend, 0, 12.0, dt);
+
+      const path = this.travelPath;
+      const total = path.totalLength;
+      const remaining = Math.max(0, total - this.travelDist);
+      const curSample = sampleTravelPathAt(path, this.travelDist);
+      const aheadSample = sampleTravelPathAt(path, Math.min(total, this.travelDist + 1.4));
+      const { pierBlend } = this.sampleMaxieSurface(curSample.x, curSample.z);
+
+      // Natural speed envelope scaled by Maxie's treat fullness (progressively slower & heavier as she gets plumper!)
+      const baseCruise = THREE.MathUtils.clamp(4.1 + total * 0.08, 4.1, 5.2);
+      const cruiseSpeed = baseCruise * chonkProfile.speedMultiplier;
+      const turnAhead = Math.abs(this.shortestAngleDelta(aheadSample.yaw, curSample.yaw));
+      const headingErr = Math.abs(this.shortestAngleDelta(curSample.yaw, this.travelYaw));
+      const cornerFactor = THREE.MathUtils.clamp(1 - Math.max(turnAhead, headingErr * 0.85) * 0.42, 0.42, 1.0);
+      const pierCap = pierBlend > 0.08 ? THREE.MathUtils.lerp(cruiseSpeed, 2.75 * chonkProfile.speedMultiplier, pierBlend) : cruiseSpeed;
+
+      let targetSpeed = Math.min(cruiseSpeed, pierCap) * cornerFactor;
+      const brakeDist = 3.0;
+      if (remaining < brakeDist) {
+        const minArrivalSpeed = (this.chapter === 0 ? 0.5 : 0.58) * Math.max(0.45, chonkProfile.speedMultiplier);
+        const brakeFrac = Math.sqrt(Math.max(0, remaining / brakeDist));
+        targetSpeed = Math.min(targetSpeed, Math.max(minArrivalSpeed, cruiseSpeed * brakeFrac));
+      }
+      // Give Maxie a brief natural push-off when springing up from seated posture
+      if (this.sitBlend > 0.38) {
+        targetSpeed *= 0.25;
+      }
+
+      const accelDamp = (this.travelSpeed < targetSpeed ? 4.8 : 7.4) * Math.max(0.45, chonkProfile.accelMultiplier);
+      this.travelSpeed = THREE.MathUtils.damp(this.travelSpeed, targetSpeed, accelDamp, dt);
+
+      const stepDist = Math.min(remaining, this.travelSpeed * dt);
+      this.travelDist += stepDist;
+
+      const sample = sampleTravelPathAt(path, this.travelDist);
+      const safePos = resolveObstacleAvoidance(
+        sample.x,
+        sample.z,
+        this.worldObstacles,
+        MAXIE_COLLIDER_RADIUS,
+        0.12,
+      );
+      const surface = this.sampleMaxieSurface(safePos.x, safePos.z);
+
+      // Smooth organic steering & subtle banking into curves
+      const yawErr = this.shortestAngleDelta(sample.yaw, this.travelYaw);
+      const prevYaw = this.travelYaw;
+      this.travelYaw += yawErr * (1 - Math.exp(-9.0 * dt));
+      const instTurnRate = dt > 1e-4 ? this.shortestAngleDelta(this.travelYaw, prevYaw) / dt : 0;
+      const targetBank = THREE.MathUtils.clamp(-instTurnRate * 0.075, -0.19, 0.19);
+      this.travelTurnBank = THREE.MathUtils.damp(this.travelTurnBank, targetBank, 7.2, dt);
+
+      // Evaluate ballistic parabolic jump over any hurdle (empty by default so roads remain clear)
+      const jump = evaluateHurdleJump(safePos.x, safePos.z, this.travelYaw, this.travelSpeed, TRAIL_JUMP_HURDLES);
+
+      m.root.position.set(safePos.x, surface.y, safePos.z);
+      const slopeDamp = Math.max(surface.pierBlend, jump.airWeight * 0.72);
+      this.alignRootToTerrain(safePos.x, safePos.z, this.travelYaw, slopeDamp);
+
+      // Smoothly transition walk -> trot -> husky lope (heavier Maxie stays closer to a lumbering heavy trot!)
+      const rawRun = THREE.MathUtils.clamp((this.travelSpeed - 1.2) / 2.4, 0, 1);
+      const targetRunBlend = rawRun * rawRun * (3 - 2 * rawRun);
+      this.travelRunBlend = THREE.MathUtils.damp(this.travelRunBlend, targetRunBlend, 6.4, dt);
+      const rb = this.travelRunBlend;
+      const moveBlend = THREE.MathUtils.clamp(this.travelSpeed / 0.48, 0, 1);
+
+      const strideLen =
+        THREE.MathUtils.lerp(CANINE_STRIDE_LENGTH, CANINE_RUN_STRIDE_LENGTH, rb) * chonkProfile.strideCompression;
+      this.walkPhase += stepDist / Math.max(0.28, strideLen);
+      const gp = this.walkPhase;
+
+      // Blend leg phase offsets cleanly from 4-beat walk -> rotary husky lope
+      const resBL = this.applyGaitLeg(m.legBL, gp + 0.0, false, moveBlend, rb);
+      const resFL = this.applyGaitLeg(m.legFL, gp + THREE.MathUtils.lerp(0.25, 0.5, rb), true, moveBlend, rb);
+      const resBR = this.applyGaitLeg(m.legBR, gp + THREE.MathUtils.lerp(0.5, 0.17, rb), false, moveBlend, rb);
+      const resFR = this.applyGaitLeg(m.legFR, gp + THREE.MathUtils.lerp(0.75, 0.67, rb), true, moveBlend, rb);
+
+      if (jump.airWeight > 0.002) {
+        const frontJumpL = solveCanineJumpLeg(Math.min(1, jump.u + 0.03), true);
+        const frontJumpR = solveCanineJumpLeg(Math.max(0, jump.u - 0.02), true);
+        const hindJumpL = solveCanineJumpLeg(Math.min(1, jump.u + 0.02), false);
+        const hindJumpR = solveCanineJumpLeg(Math.max(0, jump.u - 0.02), false);
+        this.blendLegToPose(m.legFL, frontJumpL, jump.airWeight);
+        this.blendLegToPose(m.legFR, frontJumpR, jump.airWeight);
+        this.blendLegToPose(m.legBL, hindJumpL, jump.airWeight);
+        this.blendLegToPose(m.legBR, hindJumpR, jump.airWeight);
+      }
+
+      const stanceYs = [resBL, resFL, resBR, resFR].filter(r => r.inStance).map(r => r.bodyY);
+      const baseBodyY = stanceYs.length > 0 ? Math.max(...stanceYs) : 0.555;
+
+      // Elastic canine suspension arc (flattens & adds weighty footfall thud + waddle roll as Maxie gets fatter!)
+      const lopeAngle = gp * Math.PI * 2;
+      const suspension =
+        Math.max(0, Math.sin(lopeAngle - 0.55)) *
+        0.072 *
+        chonkProfile.suspensionScale *
+        rb *
+        moveBlend *
+        (1 - jump.airWeight);
+      const heavyThud = Math.abs(Math.sin(lopeAngle)) * chonkProfile.heavyFootBounce * moveBlend;
+      const walkPitch = Math.sin(gp * Math.PI * 4 - 0.35) * 0.02 * (1 - rb) * moveBlend;
+      const runPitch = Math.sin(lopeAngle + 0.35) * (0.1 * chonkProfile.suspensionScale + 0.025) * rb * moveBlend * (1 - jump.airWeight * 0.65);
+      const bodyPitch = walkPitch + runPitch + jump.pitchDelta;
+      const bodyYaw = Math.sin(lopeAngle) * (0.032 * (1 - rb) + 0.025 * rb) * moveBlend * (1 - jump.airWeight * 0.7);
+      const walkRoll = Math.sin(lopeAngle - 0.5) * (0.024 * (1 - rb) + chonkProfile.waddleRoll) * moveBlend;
+      const bodyRoll = walkRoll + this.travelTurnBank * (1 - jump.airWeight * 0.45);
+
+      let finalBodyY = baseBodyY + suspension - heavyThud + jump.liftY - jump.landingSquash;
+      let finalBodyPitch = bodyPitch;
+
+      // Smoothly unfold out of seated posture during the first ~0.18s when leaving Campfire or Meadow
+      if (this.sitBlend > 0.005) {
+        const sb = this.sitBlend;
+        const sitPitch = -0.8;
+        finalBodyY = THREE.MathUtils.lerp(finalBodyY, 0.376, sb);
+        finalBodyPitch = THREE.MathUtils.lerp(finalBodyPitch, sitPitch, sb);
+        this.blendLegTowardSeated(m.legFL, 0.14, -0.03, -0.14, sitPitch, -0.03, null, sb);
+        this.blendLegTowardSeated(m.legFR, 0.14, -0.03, -0.14, sitPitch, 0.03, null, sb);
+        this.blendLegTowardSeated(m.legBL, -1.24, 1.18, -1.55, sitPitch, -0.28, null, sb);
+        this.blendLegTowardSeated(m.legBR, -1.24, 1.18, -1.55, sitPitch, 0.28, null, sb);
+      }
+
+      m.bodyGroup.position.set(
+        Math.sin(lopeAngle + 0.4) * (0.015 * (1 - rb) + 0.014 * this.smoothChonk) * moveBlend,
+        finalBodyY,
+        0,
+      );
+      m.bodyGroup.rotation.set(finalBodyPitch, bodyYaw, bodyRoll);
+
+      // Strong natural canine horizon head stabilization looking cleanly into turns
+      const lookIntoTurn = THREE.MathUtils.clamp(yawErr * 0.4, -0.34, 0.34);
+      const runHeadPitch =
+        -0.02 - finalBodyPitch * 0.86 + Math.sin(lopeAngle - 0.8) * 0.032 * moveBlend + 0.04 * rb - jump.airWeight * 0.08;
+      const runHeadYaw = -bodyYaw * 0.58 + lookIntoTurn;
+      const runHeadRoll = -this.travelTurnBank * 0.55 - bodyRoll * 0.35;
+      m.headGroup.rotation.set(runHeadPitch, runHeadYaw, runHeadRoll);
+      this.applyTreatHeadOverlay(dt, runHeadPitch, runHeadYaw, runHeadRoll);
+
+      // Natural calm running tail carriage (3.4–4.1 rad/s — rhythmic, never frantic)
+      const runTailFreq = 3.2 + 0.9 * rb;
+      this.applyTailWag(t, 0.06 + 0.22 * rb + jump.airWeight * 0.22, 0, runTailFreq, 0.17 + 0.09 * rb, -bodyYaw * 1.2);
+
+      const earBounce = Math.sin(lopeAngle - 0.4) * 0.045 * rb;
+      m.earL.rotation.x = -0.15 * rb - jump.airWeight * 0.12;
+      m.earR.rotation.x = -0.15 * rb - jump.airWeight * 0.12;
+      m.earL.rotation.z = 0.11 + 0.06 * rb + earBounce;
+      m.earR.rotation.z = -0.11 - 0.06 * rb - earBounce;
+
+      // Happy running pant (heavier breathing when plumper!)
+      const heavyPant = 1 + this.smoothChonk * 0.45;
+      m.tongue.rotation.x = 0.22 + 0.07 * rb + 0.04 * this.smoothChonk + Math.sin(t * (5.2 + 2.8 * rb) * heavyPant) * 0.075;
+      m.tongue.scale.set(1, 1 + 0.08 * rb + 0.06 * this.smoothChonk + 0.04 * Math.sin(t * 7.5), 1);
+
+      // Clean arrival handoff into destination chapter's natural rhythm
+      if (total - this.travelDist <= 0.06) {
+        this.travelPath = null;
+        this.travelTurnBank = 0;
+        if (this.chapter === 0) {
+          this.walkTheta = RIDGE_ARRIVAL_THETA;
+          this.walkPauseBlend = 1;
+        } else {
+          this.travelSpeed = 0;
+          this.travelRunBlend = 0;
+        }
+      }
+      return;
+    }
+
+    // Relax ear tilt smoothly when not running or tracking a treat
+    if (this.treatState !== 'flight') {
+      m.earL.rotation.x = THREE.MathUtils.damp(m.earL.rotation.x, 0, 9.0, dt);
+      m.earR.rotation.x = THREE.MathUtils.damp(m.earR.rotation.x, 0, 9.0, dt);
+    }
+
+    if (this.chapter === 0) {
+      this.sitBlend = THREE.MathUtils.damp(this.sitBlend, 0, 9.0, dt);
+      // Smoothly pause Maxie's stroll during interactive reactions OR while catching/chewing a treat
+      const wantsPause =
+        isEating ||
+        (isReacting && (kind === 'playBow' || kind === 'headTilt' || kind === 'pawShake' || kind === 'happySpin'));
+      this.walkPauseBlend = THREE.MathUtils.damp(this.walkPauseBlend, wantsPause ? 0 : 1, 6.5, dt);
+
+      // Natural unhurried husky stroll pace (0.46 rad/s lean -> slower heavier waddle as treats accumulate)
+      const baseLoopSpeed = 0.46 * Math.max(0.38, chonkProfile.speedMultiplier);
+      const loopSpeed = baseLoopSpeed * motionScale * this.walkPauseBlend;
       this.walkTheta += loopSpeed * dt;
       const theta = this.walkTheta;
-      const rxLoop = 1.45;
-      const rzLoop = 0.92;
-      const x = -11.4 + Math.cos(theta) * rxLoop;
-      const z = 6.05 + Math.sin(theta) * rzLoop;
-      const vx = -Math.sin(theta) * rxLoop * Math.max(0.001, 0.26 * motionScale);
-      const vz = Math.cos(theta) * rzLoop * Math.max(0.001, 0.26 * motionScale);
+      const rxLoop = RIDGE_LOOP_RX;
+      const rzLoop = RIDGE_LOOP_RZ;
+      const rawX = -11.4 + Math.cos(theta) * rxLoop;
+      const rawZ = 6.05 + Math.sin(theta) * rzLoop;
+      const safeWalk = resolveObstacleAvoidance(rawX, rawZ, this.worldObstacles, MAXIE_COLLIDER_RADIUS, 0.12);
+      const x = safeWalk.x;
+      const z = safeWalk.z;
+      const vx = -Math.sin(theta) * rxLoop * Math.max(0.001, baseLoopSpeed * motionScale);
+      const vz = Math.cos(theta) * rzLoop * Math.max(0.001, baseLoopSpeed * motionScale);
       const speed = Math.hypot(vx, vz) * this.walkPauseBlend;
-      const targetYaw = Math.atan2(vx, vz) + spinVal * Math.PI * 2;
+      const desiredYaw = Math.atan2(vx, vz);
+      this.travelYaw += this.shortestAngleDelta(desiredYaw, this.travelYaw) * (1 - Math.exp(-8.5 * dt));
+      const targetYaw = this.travelYaw + spinVal * Math.PI * 2;
 
       // Exact stride-length synchronization eliminates foot skating against the trail
-      this.walkPhase += (speed / CANINE_STRIDE_LENGTH) * dt;
+      const walkStrideLen = CANINE_STRIDE_LENGTH * chonkProfile.strideCompression;
+      this.walkPhase += (speed / Math.max(0.32, walkStrideLen)) * dt;
       const gp = this.walkPhase;
 
       m.root.position.set(x, groundHeightAt(x, z), z);
@@ -1786,11 +2738,12 @@ export class CycleStoryScene {
       const stanceYs = [resBL, resFL, resBR, resFR].filter(r => r.inStance).map(r => r.bodyY);
       let bodyY = stanceYs.length > 0 ? Math.max(...stanceYs) : 0.56;
 
-      // Coordinated canine torso motion: subtle double-beat pitch, gentle lateral weight shift & spine sway
-      let bodyPitch = Math.sin(gp * Math.PI * 4 - 0.35) * 0.024 * strideScale;
-      let bodyYaw = Math.sin(gp * Math.PI * 2) * 0.036 * strideScale;
-      let bodyRoll = Math.sin(gp * Math.PI * 2 - 0.5) * 0.03 * strideScale;
-      let bodyYOffset = 0;
+      // Fluid canine torso motion: natural subtle sway + gentle waddle roll & weighty step dip as Maxie fattens
+      const heavyWalkDip = Math.abs(Math.sin(gp * Math.PI * 2)) * chonkProfile.heavyFootBounce * 0.65 * strideScale;
+      let bodyPitch = Math.sin(gp * Math.PI * 4 - 0.35) * 0.02 * strideScale;
+      let bodyYaw = Math.sin(gp * Math.PI * 2) * 0.032 * strideScale;
+      let bodyRoll = Math.sin(gp * Math.PI * 2 - 0.5) * (0.025 + chonkProfile.waddleRoll * 0.85) * strideScale;
+      let bodyYOffset = -heavyWalkDip;
 
       if (bowVal > 0) {
         bodyPitch += 0.36 * bowVal;
@@ -1818,33 +2771,37 @@ export class CycleStoryScene {
       }
 
       m.bodyGroup.position.set(
-        Math.sin(gp * Math.PI * 2 + 0.4) * 0.02 * strideScale,
+        Math.sin(gp * Math.PI * 2 + 0.4) * (0.017 + 0.012 * this.smoothChonk) * strideScale,
         bodyY + hopVal + bodyYOffset,
         0,
       );
       m.bodyGroup.rotation.set(bodyPitch, bodyYaw, bodyRoll);
 
-      // Natural canine head stabilization: slight nod synced to forelimb landings + curious look around
-      m.headGroup.rotation.set(
-        -0.02 - bodyPitch * 0.76 + Math.sin(gp * Math.PI * 4 - 0.85) * 0.036 * strideScale - 0.1 * (tiltVal + waveVal),
-        -bodyYaw * 0.65 + Math.sin(t * 0.55) * 0.1 * motionScale + this.reactionTiltSign * 0.18 * tiltVal,
-        Math.sin(gp * Math.PI * 2) * 0.028 * strideScale + this.reactionTiltSign * 0.42 * tiltVal + 0.14 * waveVal,
-      );
-      m.tailPivot.rotation.set(
-        0.04 + 0.25 * bowVal,
-        0,
-        Math.sin(t * (isReacting ? 15 : 4.4)) * (isReacting ? 0.46 : 0.21) - bodyYaw * 1.4,
-      );
-      m.earL.rotation.z = 0.19 + (tiltVal > 0 ? (this.reactionTiltSign > 0 ? 0.18 : -0.06) * tiltVal : isReacting ? 0.14 : Math.sin(t * 2.0) * 0.03);
-      m.earR.rotation.z = -0.19 - (tiltVal > 0 ? (this.reactionTiltSign < 0 ? 0.18 : -0.06) * tiltVal : isReacting ? 0.14 : Math.sin(t * 2.0) * 0.03);
+      // Natural canine head stabilization: gazes gently into the curve + subtle step nod
+      const headPitch =
+        -0.02 - bodyPitch * 0.84 + Math.sin(gp * Math.PI * 4 - 0.85) * 0.026 * strideScale - 0.1 * (tiltVal + waveVal);
+      const headYaw =
+        -bodyYaw * 0.6 + 0.12 * strideScale + Math.sin(t * 0.5) * 0.08 * motionScale + this.reactionTiltSign * 0.18 * tiltVal;
+      const headRoll =
+        -bodyRoll * 0.38 + Math.sin(gp * Math.PI * 2) * 0.02 * strideScale + this.reactionTiltSign * 0.42 * tiltVal + 0.14 * waveVal;
+      m.headGroup.rotation.set(headPitch, headYaw, headRoll);
+      this.applyTreatHeadOverlay(dt, headPitch, headYaw, headRoll);
+
+      // Natural calm Husky tail wag (never frantic!)
+      const walkTailFreq = isReacting ? 5.8 : isEating ? 5.4 : 2.95;
+      const walkTailAmp = isReacting ? 0.34 : isEating ? 0.3 : 0.17;
+      this.applyTailWag(t, 0.04 + 0.22 * bowVal, 0, walkTailFreq, walkTailAmp, -bodyYaw * 1.15);
+
+      m.earL.rotation.z = 0.11 + (tiltVal > 0 ? (this.reactionTiltSign > 0 ? 0.16 : -0.05) * tiltVal : isReacting ? 0.12 : Math.sin(t * 2.0) * 0.025);
+      m.earR.rotation.z = -0.11 - (tiltVal > 0 ? (this.reactionTiltSign < 0 ? 0.16 : -0.05) * tiltVal : isReacting ? 0.12 : Math.sin(t * 2.0) * 0.025);
     } else if (this.chapter === 1) {
+      this.sitBlend = THREE.MathUtils.damp(this.sitBlend, 0, 9.0, dt);
       // Calm athletic lakeside standing stance on the wooden pier (all four paws flush on planks)
+      const desiredYaw = this.pierMaxieYaw + Math.sin(t * 0.32) * 0.05 * motionScale;
+      this.travelYaw += this.shortestAngleDelta(desiredYaw, this.travelYaw) * (1 - Math.exp(-6.5 * dt));
+
       m.root.position.copy(this.pierMaxiePos);
-      m.root.rotation.set(
-        0,
-        this.pierMaxieYaw + Math.sin(t * 0.32) * 0.05 * motionScale + spinVal * Math.PI * 2,
-        0,
-      );
+      m.root.rotation.set(0, this.travelYaw + spinVal * Math.PI * 2, 0);
 
       const breathe = Math.sin(t * 1.8) * 0.008 * motionScale;
       const prance = isReacting && kind === 'happySpin' ? Math.sin(rp * Math.PI * 6) * 0.22 * rEnv : 0;
@@ -1886,92 +2843,129 @@ export class CycleStoryScene {
       m.bodyGroup.position.set(0, standBodyY + breathe + hopVal + spinBounce - bowVal * 0.07, 0);
       m.bodyGroup.rotation.set(bodyPitch, 0, 0);
 
-      m.headGroup.rotation.set(
-        -0.02 - bodyPitch * 0.72 + Math.sin(t * 0.75) * 0.028 - 0.08 * (tiltVal + waveVal),
-        Math.sin(t * 0.5) * 0.18 * motionScale + this.reactionTiltSign * 0.18 * tiltVal,
-        Math.sin(t * 0.6) * 0.04 + this.reactionTiltSign * 0.42 * tiltVal + 0.14 * waveVal,
-      );
-      m.tailPivot.rotation.set(
-        0.04 + 0.24 * bowVal,
-        0,
-        Math.sin(t * (isReacting ? 15 : 4.0)) * (isReacting ? 0.48 : 0.22),
-      );
-      m.earL.rotation.z = 0.19 + (tiltVal > 0 ? (this.reactionTiltSign > 0 ? 0.18 : -0.06) * tiltVal : isReacting ? 0.14 : Math.sin(t * 1.5) * 0.03);
-      m.earR.rotation.z = -0.19 - (tiltVal > 0 ? (this.reactionTiltSign < 0 ? 0.18 : -0.06) * tiltVal : isReacting ? 0.14 : Math.sin(t * 1.5) * 0.03);
+      const headPitch = -0.02 - bodyPitch * 0.72 + Math.sin(t * 0.75) * 0.028 - 0.08 * (tiltVal + waveVal);
+      const headYaw = Math.sin(t * 0.5) * 0.18 * motionScale + this.reactionTiltSign * 0.18 * tiltVal;
+      const headRoll = Math.sin(t * 0.6) * 0.04 + this.reactionTiltSign * 0.42 * tiltVal + 0.14 * waveVal;
+      m.headGroup.rotation.set(headPitch, headYaw, headRoll);
+      this.applyTreatHeadOverlay(dt, headPitch, headYaw, headRoll);
+
+      const pierTailFreq = isReacting ? 5.8 : isEating ? 5.4 : 2.3;
+      const pierTailAmp = isReacting ? 0.36 : isEating ? 0.3 : 0.16;
+      this.applyTailWag(t, 0.04 + 0.22 * bowVal, 0, pierTailFreq, pierTailAmp);
+
+      m.earL.rotation.z = 0.11 + (tiltVal > 0 ? (this.reactionTiltSign > 0 ? 0.16 : -0.05) * tiltVal : isReacting ? 0.12 : Math.sin(t * 1.5) * 0.025);
+      m.earR.rotation.z = -0.11 - (tiltVal > 0 ? (this.reactionTiltSign < 0 ? 0.16 : -0.05) * tiltVal : isReacting ? 0.12 : Math.sin(t * 1.5) * 0.025);
     } else {
-      // Natural seated husky posture with 4-joint folded hind legs (hock rests flat on ground!)
+      // Natural seated husky posture with graceful turn-and-sit transition after running in!
       const isCamp = this.chapter === 2;
       const basePos = isCamp ? this.campPos : this.meadowPos;
       const baseYaw = isCamp
         ? Math.atan2(10.65 - this.campPos.x, -4.25 - this.campPos.z)
         : -0.62;
 
+      this.travelYaw += this.shortestAngleDelta(baseYaw, this.travelYaw) * (1 - Math.exp(-6.5 * dt));
+      this.sitBlend = THREE.MathUtils.damp(this.sitBlend, 1, 5.2, dt);
+      const sb = this.sitBlend;
+
       m.root.position.copy(basePos);
-      this.alignRootToTerrain(basePos.x, basePos.z, baseYaw);
+      this.alignRootToTerrain(basePos.x, basePos.z, this.travelYaw);
 
       const breathe = Math.sin(t * 1.5) * 0.008 * motionScale;
       const wiggle = isReacting && kind === 'happySpin' ? Math.sin(rp * Math.PI * 6) * rEnv : 0;
-      const bodyPitch = -0.58 - hopVal * 0.32 + bowVal * 0.26 - waveVal * 0.1;
+      const fStand = neutralStandPose(true);
+      const bStand = neutralStandPose(false);
+      const standBodyY = Math.max(-FRONT_LEG.hipY + fStand.reach, -HIND_LEG.hipY + bStand.reach);
 
-      m.bodyGroup.position.set(wiggle * 0.035, 0.405 + breathe + hopVal * 0.22, 0);
+      const sitPitch = -0.8 - hopVal * 0.24 + bowVal * 0.32 - waveVal * 0.08;
+      const bodyPitch = THREE.MathUtils.lerp(0, sitPitch, sb);
+      const bodyY = THREE.MathUtils.lerp(standBodyY, 0.376, sb) + breathe + hopVal * 0.22;
+
+      m.bodyGroup.position.set(wiggle * 0.035, bodyY, 0);
       m.bodyGroup.rotation.set(bodyPitch, wiggle * 0.18, wiggle * 0.08);
 
-      // Front left leg (planted upright with soft pastern slope, or happy tap/stretch/hop)
+      // Start from neutral standing angles, then blend seamlessly into seated angles via sitBlend
+      m.legFL.hip.rotation.set(fStand.hipX, -0.03, 0);
+      m.legFL.knee.rotation.set(fStand.kneeX, 0, 0);
+      m.legFL.ankle.rotation.set(fStand.ankleX, 0, 0);
+      m.legFL.paw.rotation.set(fStand.pawX, 0, 0);
+
+      m.legFR.hip.rotation.set(fStand.hipX, 0.03, 0);
+      m.legFR.knee.rotation.set(fStand.kneeX, 0, 0);
+      m.legFR.ankle.rotation.set(fStand.ankleX, 0, 0);
+      m.legFR.paw.rotation.set(fStand.pawX, 0, 0);
+
+      m.legBL.hip.rotation.set(bStand.hipX, -0.03, 0);
+      m.legBL.knee.rotation.set(bStand.kneeX, 0, 0);
+      m.legBL.ankle.rotation.set(bStand.ankleX, 0, 0);
+      m.legBL.paw.rotation.set(bStand.pawX, 0, 0);
+
+      m.legBR.hip.rotation.set(bStand.hipX, 0.03, 0);
+      m.legBR.knee.rotation.set(bStand.kneeX, 0, 0);
+      m.legBR.ankle.rotation.set(bStand.ankleX, 0, 0);
+      m.legBR.paw.rotation.set(bStand.pawX, 0, 0);
+
+      // Front left leg (tall, straight, poised Husky pillar extending smoothly from white chest to flat paw)
       const tippyL = isReacting && kind === 'happySpin' ? Math.max(0, Math.sin(rp * Math.PI * 6)) * 0.45 * rEnv : 0;
-      const flA1 = -0.1 - hopVal * 1.3 - bowVal * 0.42 - tippyL;
-      const flA2 = 0.04 + hopVal * 0.68 + bowVal * 0.26 + tippyL * 0.5;
-      const flA3 = -0.12 + hopVal * 0.35 + bowVal * 0.12 + tippyL * 0.25;
-      m.legFL.hip.rotation.set(flA1 - bodyPitch, -0.05, 0);
-      m.legFL.knee.rotation.set(flA2 - flA1, 0, 0);
-      m.legFL.ankle.rotation.set(flA3 - flA2, 0, 0);
-      m.legFL.paw.rotation.set(-flA3, 0, 0);
+      const flA1 = 0.14 - hopVal * 1.15 - bowVal * 0.42 - tippyL;
+      const flA2 = -0.03 + hopVal * 0.6 + bowVal * 0.24 + tippyL * 0.5;
+      const flA3 = -0.14 + hopVal * 0.3 + bowVal * 0.12 + tippyL * 0.25;
+      this.blendLegTowardSeated(m.legFL, flA1, flA2, flA3, sitPitch, -0.03, null, sb);
 
-      // Front right leg (raises & waves warmly for pawShake, or tippy-taps / hops / stretches)
+      // Front right leg (raises & waves warmly for pawShake, or poised vertical pillar beside front left)
       const tippyR = isReacting && kind === 'happySpin' ? Math.max(0, -Math.sin(rp * Math.PI * 6)) * 0.45 * rEnv : 0;
-      const frA1 = waveVal > 0 ? -1.4 * waveVal - 0.12 : -0.1 - hopVal * 1.18 - bowVal * 0.42 - tippyR;
-      const frA2 = waveVal > 0 ? -0.95 * waveVal + waveSwing : 0.04 + hopVal * 0.62 + bowVal * 0.26 + tippyR * 0.5;
-      const frA3 = waveVal > 0 ? -0.58 * waveVal + waveSwing * 0.5 : -0.12 + hopVal * 0.32 + bowVal * 0.12 + tippyR * 0.25;
-      m.legFR.hip.rotation.set(frA1 - bodyPitch, 0.05 + 0.1 * waveVal, 0);
-      m.legFR.knee.rotation.set(frA2 - frA1, 0, 0);
-      m.legFR.ankle.rotation.set(frA3 - frA2, 0, 0);
-      m.legFR.paw.rotation.set(waveVal > 0 ? 0.35 * waveVal : -frA3, 0, 0);
-
-      // Hind legs naturally Z-folded beside the seated haunches:
-      // thigh angled forward-up along flanks -> crus folded cleanly to hock -> metatarsus flush forward on turf
-      const bA1 = -0.84;  // thigh angled forward along flanks so stifle sits neatly above turf
-      const bA2 = 1.36;   // crus folded neatly back-down to the hock
-      const bA3 = -1.5;   // metatarsus lies flat forward along the ground
-      m.legBL.hip.rotation.set(bA1 - bodyPitch, -0.24, 0);
-      m.legBL.knee.rotation.set(bA2 - bA1, 0, 0);
-      m.legBL.ankle.rotation.set(bA3 - bA2, 0, 0);
-      m.legBL.paw.rotation.set(-bA3, 0, 0);
-
-      m.legBR.hip.rotation.set(bA1 - bodyPitch, 0.24, 0);
-      m.legBR.knee.rotation.set(bA2 - bA1, 0, 0);
-      m.legBR.ankle.rotation.set(bA3 - bA2, 0, 0);
-      m.legBR.paw.rotation.set(-bA3, 0, 0);
-
-      // Counter-pitch head so Maxie gazes warmly & level at the campfire / meadow plant
-      m.headGroup.rotation.set(
-        -bodyPitch - 0.05 + Math.sin(t * 0.85) * 0.028 - 0.09 * (tiltVal + waveVal),
-        Math.sin(t * 0.45) * 0.12 * motionScale + this.reactionTiltSign * 0.22 * tiltVal,
-        Math.sin(t * 0.62) * 0.075 * motionScale + this.reactionTiltSign * 0.4 * tiltVal + 0.14 * waveVal,
+      const frA1 = waveVal > 0 ? -1.42 * waveVal - 0.1 : 0.14 - hopVal * 1.05 - bowVal * 0.42 - tippyR;
+      const frA2 = waveVal > 0 ? -0.92 * waveVal + waveSwing : -0.03 + hopVal * 0.55 + bowVal * 0.24 + tippyR * 0.5;
+      const frA3 = waveVal > 0 ? -0.56 * waveVal + waveSwing * 0.5 : -0.14 + hopVal * 0.28 + bowVal * 0.12 + tippyR * 0.25;
+      this.blendLegTowardSeated(
+        m.legFR,
+        frA1,
+        frA2,
+        frA3,
+        sitPitch,
+        0.03 + 0.1 * waveVal,
+        waveVal > 0 ? 0.35 * waveVal : null,
+        sb,
       );
-      // Tail curls gently down behind seated rump with a warm wag
-      m.tailPivot.rotation.set(
-        0.44,
-        0,
-        Math.sin(t * (isReacting ? 15 : isCamp ? 2.6 : 4.2)) * (isReacting ? 0.48 : isCamp ? 0.16 : 0.24),
-      );
-      m.earL.rotation.z = 0.19 + (tiltVal > 0 ? (this.reactionTiltSign > 0 ? 0.18 : -0.06) * tiltVal : isReacting ? 0.16 : 0.025 * Math.sin(t * 1.7));
-      m.earR.rotation.z = -0.19 - (tiltVal > 0 ? (this.reactionTiltSign < 0 ? 0.18 : -0.06) * tiltVal : isReacting ? 0.16 : 0.025 * Math.sin(t * 1.7));
+
+      // Hind legs naturally tucked low beside grounded haunches with hocks & rear paws flat forward on turf
+      const bA1 = -1.24;
+      const bA2 = 1.18;
+      const bA3 = -1.55;
+      this.blendLegTowardSeated(m.legBL, bA1, bA2, bA3, sitPitch, -0.28, null, sb);
+      this.blendLegTowardSeated(m.legBR, bA1, bA2, bA3, sitPitch, 0.28, null, sb);
+
+      // Counter-pitch head so Maxie sits tall & gazes warmly level at the campfire / meadow plant
+      const headPitch = -bodyPitch - 0.04 * sb + Math.sin(t * 0.85) * 0.028 - 0.09 * (tiltVal + waveVal);
+      const headYaw = Math.sin(t * 0.45) * 0.12 * motionScale + this.reactionTiltSign * 0.22 * tiltVal;
+      const headRoll = Math.sin(t * 0.62) * 0.075 * motionScale + this.reactionTiltSign * 0.4 * tiltVal + 0.14 * waveVal;
+      m.headGroup.rotation.set(headPitch, headYaw, headRoll);
+      this.applyTreatHeadOverlay(dt, headPitch, headYaw, headRoll);
+
+      // Tail rests relaxed and low along the ground with a slow content sway
+      const sitTailFreq = isReacting ? 5.6 : isEating ? 5.2 : isCamp ? 1.75 : 2.35;
+      const sitTailAmp = isReacting ? 0.34 : isEating ? 0.28 : isCamp ? 0.13 : 0.17;
+      this.applyTailWag(t, THREE.MathUtils.lerp(0.04, -0.24, sb), 0.34 * sb, sitTailFreq, sitTailAmp);
+
+      m.earL.rotation.z = 0.11 + (tiltVal > 0 ? (this.reactionTiltSign > 0 ? 0.16 : -0.05) * tiltVal : isReacting ? 0.14 : 0.022 * Math.sin(t * 1.7));
+      m.earR.rotation.z = -0.11 - (tiltVal > 0 ? (this.reactionTiltSign < 0 ? 0.16 : -0.05) * tiltVal : isReacting ? 0.14 : 0.022 * Math.sin(t * 1.7));
+    }
+
+    // Playful happy husky tongue breathing & excited pant during walks or reactions
+    if (this.treatState !== 'chew') {
+      const pantRate = (isReacting ? 7.2 : this.chapter === 0 ? 4.4 : 2.9) * (1 + this.smoothChonk * 0.3);
+      const pantAmp = (isReacting ? 0.11 : this.chapter === 0 ? 0.06 : 0.038) * motionScale;
+      const tongueBase = isReacting ? 0.23 : this.chapter === 0 ? 0.19 : 0.15;
+      m.tongue.rotation.x = tongueBase + Math.sin(t * pantRate) * pantAmp;
+      m.tongue.scale.set(1, 1 + (isReacting ? 0.12 * rEnv : 0.04 * Math.sin(t * pantRate)), 1);
     }
   }
 
   private stepFrame = () => {
-    if (this.disposed) return;
+    if (this.disposed || this.paused) return;
 
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const nowMs = performance.now();
+    const dt = Math.min(Math.max(0, (nowMs - this.lastFrameMs) / 1000), 0.05);
+    this.lastFrameMs = nowMs;
     this.elapsed += dt;
     const t = this.elapsed;
     const day = DAY_LIGHTING[this.config.dayPhase];
@@ -2000,18 +2994,52 @@ export class CycleStoryScene {
       this.starMat.opacity = day.starOpacity * (0.86 + 0.14 * Math.sin(t * 1.15));
     }
 
-    // 2. Smooth, calm camera glide between chapters (cancels cleanly when user orbits)
+    // 2. Articulated Maxie animation & natural cross-valley travel (updated before camera escort for zero-lag tracking)
+    this.animateMaxie(t, dt);
+
+    // 2b. Smooth cinematic camera glide that gently escorts Maxie while she runs between landmarks
     if (this.cameraAutoGlide) {
-      const camDamp = this.config.reducedMotion ? 9.0 : 2.6;
       this.computeFraming(chCam, this.desiredCamPos, this.desiredTarget);
-      const swayX = this.config.reducedMotion ? 0 : Math.sin(t * 0.2) * 0.12;
-      const swayY = this.config.reducedMotion ? 0 : Math.cos(t * 0.16) * 0.05;
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.desiredCamPos.x + swayX, camDamp, dt);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.desiredCamPos.y + swayY, camDamp, dt);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.desiredCamPos.z, camDamp, dt);
-      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, this.desiredTarget.x, camDamp, dt);
-      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, this.desiredTarget.y, camDamp, dt);
-      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, this.desiredTarget.z, camDamp, dt);
+      if (this.travelPath && !this.config.reducedMotion) {
+        const progress = this.travelPath.totalLength > 0.01
+          ? THREE.MathUtils.clamp(this.travelDist / this.travelPath.totalLength, 0, 1)
+          : 1;
+        const s = progress * progress * (3 - 2 * progress);
+        const arcLift = Math.sin(progress * Math.PI);
+
+        // Glide camera position along a gentle elevated arc synced with Maxie's run progress
+        const goalCamX = THREE.MathUtils.lerp(this.travelCamStartPos.x, this.desiredCamPos.x, s);
+        const goalCamY = THREE.MathUtils.lerp(this.travelCamStartPos.y, this.desiredCamPos.y, s) + arcLift * 1.1;
+        const goalCamZ = THREE.MathUtils.lerp(this.travelCamStartPos.z, this.desiredCamPos.z, s);
+
+        // Keep Maxie smoothly framed mid-run, then settle seamlessly into the chapter's hero framing
+        const baseTargetX = THREE.MathUtils.lerp(this.travelCamStartTarget.x, this.desiredTarget.x, s);
+        const baseTargetY = THREE.MathUtils.lerp(this.travelCamStartTarget.y, this.desiredTarget.y, s);
+        const baseTargetZ = THREE.MathUtils.lerp(this.travelCamStartTarget.z, this.desiredTarget.z, s);
+        const followW = arcLift * 0.68;
+        const maxiePos = this.maxie.root.position;
+        const goalTgtX = THREE.MathUtils.lerp(baseTargetX, maxiePos.x, followW);
+        const goalTgtY = THREE.MathUtils.lerp(baseTargetY, maxiePos.y + 0.65, followW);
+        const goalTgtZ = THREE.MathUtils.lerp(baseTargetZ, maxiePos.z, followW);
+
+        const escortDamp = 4.2;
+        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, goalCamX, escortDamp, dt);
+        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, goalCamY, escortDamp, dt);
+        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, goalCamZ, escortDamp, dt);
+        this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, goalTgtX, escortDamp, dt);
+        this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, goalTgtY, escortDamp, dt);
+        this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, goalTgtZ, escortDamp, dt);
+      } else {
+        const camDamp = this.config.reducedMotion ? 9.0 : 2.6;
+        const swayX = this.config.reducedMotion ? 0 : Math.sin(t * 0.2) * 0.12;
+        const swayY = this.config.reducedMotion ? 0 : Math.cos(t * 0.16) * 0.05;
+        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.desiredCamPos.x + swayX, camDamp, dt);
+        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.desiredCamPos.y + swayY, camDamp, dt);
+        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.desiredCamPos.z, camDamp, dt);
+        this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, this.desiredTarget.x, camDamp, dt);
+        this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, this.desiredTarget.y, camDamp, dt);
+        this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, this.desiredTarget.z, camDamp, dt);
+      }
     }
     this.controls.update();
 
@@ -2298,8 +3326,84 @@ export class CycleStoryScene {
       o.rig.wingR.rotation.z = -flap;
     }
 
-    // 4. Articulated Maxie calm animation & varied tap reactions
-    this.animateMaxie(t, dt);
+    // Gently bobbing moored wooden rowboat on Mirror Lake ripples
+    if (this.mooredBoat) {
+      this.mooredBoat.position.y = WATER_LEVEL + 0.02 + Math.sin(t * 1.15) * 0.018 * motionMult;
+      this.mooredBoat.rotation.z = Math.sin(t * 0.92 + 0.4) * 0.036 * motionMult;
+      this.mooredBoat.rotation.x = Math.cos(t * 0.78) * 0.024 * motionMult;
+    }
+
+    // Peaceful Mirror Lake ducks gliding in gentle curves
+    for (let i = 0; i < this.lakeDucks.length; i++) {
+      const d = this.lakeDucks[i];
+      const ang = t * d.speed * motionMult + d.phase;
+      const dx = d.cx + Math.cos(ang) * d.rx;
+      const dz = d.cz + Math.sin(ang) * d.rz;
+      const vx = -Math.sin(ang) * d.rx;
+      const vz = Math.cos(ang) * d.rz;
+      d.rig.group.position.set(dx, WATER_LEVEL + 0.01 + Math.sin(t * 2.1 + d.phase) * 0.01 * motionMult, dz);
+      d.rig.group.rotation.set(
+        Math.sin(t * 1.8 + d.phase) * 0.035 * motionMult,
+        Math.atan2(vx, vz),
+        Math.cos(t * 1.4 + d.phase) * 0.04 * motionMult,
+      );
+      d.rig.head.rotation.x = Math.sin(t * 1.7 + d.phase) * 0.14 * motionMult;
+      d.rig.head.rotation.y = Math.sin(t * 0.9 + d.phase) * 0.24 * motionMult;
+      d.rig.tail.rotation.y = Math.sin(t * 4.2 + d.phase) * 0.16 * motionMult;
+    }
+
+    // Woodland rabbits gently nibbling grass, twitching ears & doing occasional cute hops
+    for (let i = 0; i < this.rabbits.length; i++) {
+      const rb = this.rabbits[i];
+      const cyc = (t * motionMult + rb.phase) % 6.2;
+      const hopEnv = cyc < 0.48 ? Math.sin((cyc / 0.48) * Math.PI) : 0;
+      const nibble = cyc > 1.8 && cyc < 4.4 ? Math.sin((cyc - 1.8) * 5.2) * 0.16 + 0.24 : 0;
+      rb.rig.group.position.set(rb.baseX, rb.baseY + hopEnv * 0.16, rb.baseZ);
+      rb.rig.group.rotation.y = rb.baseYaw + Math.sin(t * 0.45 + rb.phase) * 0.22 * motionMult;
+      rb.rig.body.rotation.x = -hopEnv * 0.28 + nibble * 0.35;
+      rb.rig.head.rotation.x = nibble * 0.42;
+      rb.rig.head.rotation.y = Math.sin(t * 1.35 + rb.phase) * 0.18 * motionMult;
+      rb.rig.earL.rotation.z = 0.16 + Math.sin(t * 3.1 + rb.phase) * 0.1 * motionMult;
+      rb.rig.earR.rotation.z = -0.16 - Math.sin(t * 2.7 + rb.phase) * 0.1 * motionMult;
+    }
+
+    // 4. Multi-phase natural treat-giving state machine: parabolic flight -> crumb catch & chew -> cozy swallow & fatten
+    if (this.treatState !== 'idle') {
+      this.treatTimer += dt;
+      if (this.treatState === 'flight') {
+        const u = Math.min(1, this.treatTimer / this.treatFlightDuration);
+        this.maxie.snoutAnchor.getWorldPosition(this.treatEnd);
+        this.treatLivePos.lerpVectors(this.treatStart, this.treatEnd, u);
+        // Constant-gravity parabolic arc (4 * h * u * (1 - u))
+        this.treatLivePos.y += 4 * 0.72 * u * (1 - u);
+        this.treatMesh.position.copy(this.treatLivePos);
+        this.treatMesh.rotation.set(u * Math.PI * 2.8, u * Math.PI * 2.1, Math.sin(u * Math.PI) * 0.45);
+        const catchScale = u > 0.86 ? THREE.MathUtils.lerp(0.62, 0.24, (u - 0.86) / 0.14) : 0.62;
+        this.treatMesh.scale.setScalar(catchScale);
+        if (u >= 1) {
+          this.treatMesh.visible = false;
+          this.spawnTreatCrumbs(this.treatEnd);
+          this.treatState = 'chew';
+          this.treatTimer = 0;
+        }
+      } else if (this.treatState === 'chew') {
+        if (this.treatTimer >= this.treatChewDuration) {
+          this.treatState = 'swallow';
+          this.treatTimer = 0;
+          this.treatCount += 1;
+          if (this.treatCount >= OVERFED_FLOAT_TREATS) {
+            this.travelPath = null;
+            this.travelSpeed = 0;
+            this.travelRunBlend = 0;
+          }
+        }
+      } else if (this.treatState === 'swallow') {
+        if (this.treatTimer >= this.treatSwallowDuration) {
+          this.treatState = 'idle';
+          this.treatTimer = 0;
+        }
+      }
+    }
 
     // 5. Lazy drifting atmospheric motes / fireflies / embers
     for (let i = 0; i < this.motes.length; i++) {
@@ -2349,7 +3453,7 @@ export class CycleStoryScene {
   };
 
   private scheduleNextFrame() {
-    if (this.disposed) return;
+    if (this.disposed || this.paused) return;
     if (!this.isSoftwareGl) {
       this.rafId = requestAnimationFrame(this.stepFrame);
       return;
@@ -2369,18 +3473,18 @@ export class CycleStoryScene {
             gl.deleteSync(sync);
             this.timeoutId = window.setTimeout(() => {
               this.rafId = requestAnimationFrame(this.stepFrame);
-            }, 80);
+            }, 220);
           } else {
-            this.timeoutId = window.setTimeout(poll, 16);
+            this.timeoutId = window.setTimeout(poll, 24);
           }
         };
-        this.timeoutId = window.setTimeout(poll, 16);
+        this.timeoutId = window.setTimeout(poll, 24);
         return;
       }
     }
     this.timeoutId = window.setTimeout(() => {
       this.rafId = requestAnimationFrame(this.stepFrame);
-    }, 90);
+    }, 220);
   }
 
   public dispose() {

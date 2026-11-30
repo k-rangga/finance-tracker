@@ -13,7 +13,7 @@ import type { Cycle } from '../lib/cycle';
 import { billLandingDay, paceInsight, weekendSafeSplit } from '../lib/pace';
 import { addDays, dayLabel, dayMonth, sum, tidyName, toISO } from '../lib/format';
 import { haptic } from '../lib/haptics';
-import { useData } from '../lib/data';
+import { useData, useIsBooting } from '../lib/data';
 import { useSettings } from '../lib/settings';
 import { useIsPhone } from '../lib/media';
 import { C } from '../lib/tokens';
@@ -97,30 +97,31 @@ export function Summary({
   onAskMaxie,
 }: SummaryProps) {
   const { ofIncome, settings } = useSettings();
+  const isBooting = useIsBooting();
   const id = toISO(cycle.start);
   const todayISO = toISO(cycle.today);
   const storyKey = `moneyTracker.storySeen.${todayISO}`;
   const [storyOpen, setStoryOpen] = useState(false);
   const [chartScope, setChartScope] = useState<ChartScope>('all');
 
-  // Open the 4-card Cycle Story pop-up gently on first visit of the day (skipped in Quiet mode or empty cycles).
+  // Open the 4-card Cycle Story pop-up gently on first visit of the day (after boot overlay exits; skipped in Quiet mode or empty cycles).
   useEffect(() => {
-    if (settings.quietMode || b.txs.length === 0) return;
+    if (isBooting || settings.quietMode || b.txs.length === 0) return;
     if (storage.getRaw(storyKey)) return;
     const t = setTimeout(() => {
       storage.setRaw(storyKey, '1');
       setStoryOpen(true);
     }, 320);
     return () => clearTimeout(t);
-  }, [storyKey, settings.quietMode, b.txs.length]);
+  }, [isBooting, storyKey, settings.quietMode, b.txs.length]);
 
   const target = ofIncome(SAVINGS_TARGET_PCT);
   const scrollToBills = () => document.getElementById('summary-bills')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   return (
     <div className={s.sxSumGrid}>
-      <Celebrate id={id + '.payday'} when={cycle.dayN === 1} />
-      <Celebrate id={id + '.saved'} when={target > 0 && b.saved >= target} />
-      <Celebrate id={id + '.under'} when={cycle.daysLeft <= 1 && b.spent <= b.budget} />
+      <Celebrate id={id + '.payday'} when={!isBooting && cycle.dayN === 1} />
+      <Celebrate id={id + '.saved'} when={!isBooting && target > 0 && b.saved >= target} />
+      <Celebrate id={id + '.under'} when={!isBooting && cycle.daysLeft <= 1 && b.spent <= b.budget} />
       <MaxieGreeting
         cycle={cycle}
         budget={b}

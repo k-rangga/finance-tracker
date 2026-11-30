@@ -20,6 +20,7 @@ import {
 } from '../lib/wealth';
 import { CycleStoryCanvas } from './story3d/CycleStoryCanvas';
 import { resolveDayPhase, type MaxieReactionType } from './story3d/CycleStoryScene';
+import { ValleyAmbientAudio } from './story3d/ambientAudio';
 
 export type VignetteScene = 'payday' | 'bloom' | 'cozy' | 'rain' | 'steady';
 export type PlantStage = 0 | 1 | 2 | 3 | 4;
@@ -410,9 +411,13 @@ export function CycleStoryModal({
   const [flexCopied, setFlexCopied] = useState(false);
   const [dockOpen, setDockOpen] = useState(true);
   const [reactionSeq, setReactionSeq] = useState(0);
+  const [treatSeq, setTreatSeq] = useState(0);
+  const [soundOn, setSoundOn] = useState(false);
   const [resetCamSeq, setResetCamSeq] = useState(0);
   const [petNote, setPetNote] = useState<{ text: string; icon: string } | null>(null);
   const petTimerRef = useRef<number | null>(null);
+  const audioRef = useRef<ValleyAmbientAudio | null>(null);
+  const treatCursorRef = useRef(0);
   const petLineCursorRef = useRef<Record<MaxieReactionType, number>>({
     happyHop: 0,
     playBow: 0,
@@ -498,9 +503,58 @@ export function CycleStoryModal({
     [settings.quietMode],
   );
 
+  const giveTreat = useCallback(() => {
+    haptic('success', settings.quietMode);
+    setTreatSeq(n => n + 1);
+    audioRef.current?.playTreatChime();
+    treatCursorRef.current += 1;
+    const count = treatCursorRef.current;
+    const text =
+      count === 1
+        ? 'Maxie tracks the biscuit, catches it mid-air, and munches happily.'
+        : count === 2
+          ? 'Crunchy oat treat! Maxie’s belly is getting a cozy little roundness.'
+          : count === 3
+            ? 'Nom nom! Maxie is getting noticeably plump and trotting a bit heavier.'
+            : count === 4
+              ? 'So full and chubby! Maxie’s heavy paws lumber along slowly now.'
+              : 'Maxie is blissfully full — gently low-floating and too plump to budge!';
+    setPetNote({ text, icon: IC.bone });
+    if (petTimerRef.current) window.clearTimeout(petTimerRef.current);
+    petTimerRef.current = window.setTimeout(() => setPetNote(null), 3200);
+  }, [settings.quietMode]);
+
+  const toggleSound = useCallback(() => {
+    haptic('tick', settings.quietMode);
+    if (!audioRef.current) {
+      audioRef.current = new ValleyAmbientAudio({
+        dayPhase,
+        weather: atmosphere.weather,
+        chapter: idx,
+      });
+    }
+    const next = !soundOn;
+    const ok = audioRef.current.setEnabled(next);
+    setSoundOn(ok);
+  }, [dayPhase, atmosphere.weather, idx, soundOn, settings.quietMode]);
+
+  useEffect(() => {
+    audioRef.current?.update({ dayPhase, weather: atmosphere.weather, chapter: idx });
+  }, [dayPhase, atmosphere.weather, idx]);
+
+  useEffect(() => {
+    if (!open && audioRef.current) {
+      audioRef.current.dispose();
+      audioRef.current = null;
+      setSoundOn(false);
+    }
+  }, [open]);
+
   useEffect(() => {
     return () => {
       if (petTimerRef.current) window.clearTimeout(petTimerRef.current);
+      audioRef.current?.dispose();
+      audioRef.current = null;
     };
   }, []);
 
@@ -552,7 +606,10 @@ export function CycleStoryModal({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      treatCursorRef.current = 0;
+      return;
+    }
     setIdx(0);
     setDir(0);
     setRevealed(false);
@@ -793,6 +850,7 @@ export function CycleStoryModal({
           plantWilted={vignetteMeta.plantWilted}
           isChristmas={vignetteMeta.isChristmas}
           reactionSeq={reactionSeq}
+          treatSeq={treatSeq}
           resetCamSeq={resetCamSeq}
           onPetMaxie={triggerPetNote}
           className={s.storyCanvasStage}
@@ -818,6 +876,27 @@ export function CycleStoryModal({
             </div>
             <div className={s.storyTopActions}>
               <span className={s.storySceneLabel}>{card.chapterName}</span>
+              <button
+                type="button"
+                className={s.storyTreatBtn}
+                aria-label="Give Maxie a treat"
+                title={stats.zeroDays > 0 ? `Toss a biscuit (${stats.zeroDays} quiet days earned)` : 'Toss a biscuit to Maxie'}
+                onClick={giveTreat}
+              >
+                <Icon d={IC.bone} size={14} />
+                <span className={s.storyTreatText}>Treat</span>
+              </button>
+              <button
+                type="button"
+                className={s.storyCamBtn}
+                data-on={soundOn || undefined}
+                aria-pressed={soundOn}
+                aria-label={soundOn ? 'Mute valley ambience' : 'Play gentle valley ambience'}
+                title={soundOn ? 'Mute ambience' : 'Gentle valley ambience'}
+                onClick={toggleSound}
+              >
+                <Icon d={soundOn ? IC.volume : IC.volumeOff} size={14} />
+              </button>
               <button
                 type="button"
                 className={s.storyCamBtn}

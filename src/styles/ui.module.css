@@ -10977,7 +10977,9 @@ button.sxTile:active:not(:disabled),
 
 /* Warm, sophisticated editorial loader overrides */
 .bootScreen {
-  position: relative;
+  position: fixed;
+  inset: 0;
+  z-index: 999;
   overflow: hidden;
   min-height: 100dvh;
   background: var(--bg);
@@ -13405,7 +13407,286 @@ button.sumPulsePill:hover {
   .authFirework,
   .authConfetti,
   .treatRipple,
-  .petHeart {
+  .petHeart,
+  .chatStreamCaret {
     animation: none !important;
   }
 }
+
+/* ---- Upgraded Maxie Chat: Companion Memory, Receipt Scanning & Live Streaming ---- */
+.chatPanel[data-dragging] {
+  outline: 2px dashed var(--clay);
+  outline-offset: -6px;
+}
+.chatMemBtn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.chatMemBtn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.chatMemBtn[data-on] {
+  border-color: color-mix(in srgb, var(--clay) 38%, var(--border));
+  background: color-mix(in srgb, var(--clay) 10%, var(--surface));
+  color: var(--clay-ink);
+}
+.chatMemTray {
+  padding: 10px 16px 12px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-200) 45%, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chatMemHead {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+.chatMemList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chatMemChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.3;
+  max-width: 100%;
+}
+.chatMemTag {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--clay-ink);
+}
+.chatMemDel {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+.chatMemDel:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.chatMemForm {
+  display: flex;
+  gap: 6px;
+}
+.chatMemInput {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+.chatMemInput:focus {
+  outline: none;
+  border-color: var(--clay);
+}
+.chatMemAddBtn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: none;
+  background: var(--clay);
+  color: #fffaf3;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chatMemAddBtn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.chatSavedMemBar {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.chatSavedMemItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--clay) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--clay) 22%, var(--border));
+  font-size: 12px;
+  color: var(--text);
+}
+.chatSavedMemUndo {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: var(--clay-ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.chatMineImgWrap {
+  margin-bottom: 6px;
+  border-radius: 10px;
+  overflow: hidden;
+  max-width: 220px;
+}
+.chatMineImg {
+  display: block;
+  width: 100%;
+  max-height: 150px;
+  object-fit: cover;
+  border-radius: 10px;
+}
+.chatAttachPreview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.chatAttachThumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex: none;
+}
+.chatAttachMeta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+}
+.chatAttachMeta strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+.chatAttachMeta span {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+.chatAttachRemove {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.chatAttachRemove:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.chatAttachNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--amber) 14%, var(--surface));
+  color: var(--text);
+  font-size: 12px;
+}
+.chatStreamCaret {
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  border-radius: 2px;
+  background: var(--clay);
+  animation: chatCaretBlink 0.9s ease-in-out infinite;
+}
+@keyframes chatCaretBlink {
+  0%, 100% { opacity: 0.9; }
+  50% { opacity: 0.2; }
+}
+
+/* ---- 3D Story Ambient Sound & Treat Reward Controls ---- */
+.storyCamBtn[data-on] {
+  background: rgba(181, 96, 64, 0.92);
+  border-color: rgba(255, 240, 222, 0.42);
+  color: #fffaf3;
+}
+.storyTreatBtn {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 241, 221, 0.28);
+  background: rgba(181, 96, 64, 0.88);
+  color: #fffaf3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.18s ease, transform 0.14s ease;
+}
+.storyTreatBtn:hover {
+  background: rgba(198, 108, 72, 0.96);
+}
+.storyTreatBtn:active {
+  transform: scale(0.96);
+}
+@media (max-width: 520px) {
+  .storyTreatText {
+    display: none;
+  }
+  .storyTreatBtn {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+

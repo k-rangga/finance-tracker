@@ -40,6 +40,31 @@ function fetchWeatherOnce(): Promise<WeatherState | null> {
   return inflightWeather;
 }
 
+/** Resolve atmosphere immediately from any cached weather (falls back cleanly to hour-of-day mood). */
+export function getCachedAtmosphere(date = new Date()): ResolvedAtmosphere {
+  const w = cachedWeather?.data ?? { weatherCode: null, tempC: null, isDay: null };
+  return resolveAtmosphere({
+    date,
+    weatherCode: w.weatherCode,
+    tempC: w.tempC,
+    isDay: w.isDay,
+    preset: 'auto',
+  });
+}
+
+/** Kick off `/api/weather` early during boot, resolving within `timeoutMs` so preloading never stalls. */
+export async function preloadAtmosphere(timeoutMs = 450): Promise<ResolvedAtmosphere> {
+  try {
+    await Promise.race([
+      fetchWeatherOnce(),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), timeoutMs)),
+    ]);
+  } catch {
+    /* fall back to hour-based atmosphere */
+  }
+  return getCachedAtmosphere(new Date());
+}
+
 /**
  * Shared live weather + time-of-day + season atmosphere hook.
  * Caches `/api/weather` for 15 minutes across components and refreshes the local clock every minute.

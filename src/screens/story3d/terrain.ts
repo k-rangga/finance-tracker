@@ -24,19 +24,39 @@ function gauss(x: number, z: number, cx: number, cz: number, rx: number, rz = rx
   return Math.exp(-(dx * dx + dz * dz));
 }
 
-/** Winding spine curve of the mountain-to-meadow trail. */
-export const TRAIL_POINTS = [
-  new THREE.Vector3(-17, 0, 8.5),
-  new THREE.Vector3(-11.5, 0, 6.2),
-  new THREE.Vector3(-5.8, 0, 2.2),
-  new THREE.Vector3(-3.2, 0, -2.5),
-  new THREE.Vector3(2.2, 0, 2.8),
-  new THREE.Vector3(9.4, 0, -2.4),
-  new THREE.Vector3(12.2, 0, -5.6),
-  new THREE.Vector3(8.5, 0, 4.2),
-  new THREE.Vector3(3.2, 0, 9.6),
-  new THREE.Vector3(-3.5, 0, 12.2),
+/** Winding dirt road branches connecting Pine Ridge, Mirror Lake pier, Campfire Knoll, and Golden Meadow cleanly. */
+export const TRAIL_BRANCHES: readonly (readonly THREE.Vector3[])[] = [
+  // Main scenic ridge -> pier -> south shore -> east hill -> campfire approach
+  [
+    new THREE.Vector3(-17.2, 0, 8.2),
+    new THREE.Vector3(-11.4, 0, 6.15),
+    new THREE.Vector3(-6.2, 0, 3.2),
+    new THREE.Vector3(-3.3, 0, -2.55),
+    new THREE.Vector3(-3.1, 0, 0.65),
+    new THREE.Vector3(2.4, 0, 2.7),
+    new THREE.Vector3(7.8, 0, 0.4),
+    new THREE.Vector3(9.1, 0, -2.8),
+    new THREE.Vector3(9.35, 0, -4.85),
+  ],
+  // Sunlit southern branch from south shore & east hill into Golden Meadow
+  [
+    new THREE.Vector3(7.8, 0, 0.4),
+    new THREE.Vector3(5.2, 0, 4.5),
+    new THREE.Vector3(1.65, 0, 6.75),
+    new THREE.Vector3(1.95, 0, 9.75),
+    new THREE.Vector3(-3.6, 0, 11.8),
+  ],
+  // Meadow-to-ridge west meadow connector
+  [
+    new THREE.Vector3(-11.4, 0, 6.15),
+    new THREE.Vector3(-6.4, 0, 6.8),
+    new THREE.Vector3(-1.8, 0, 7.4),
+    new THREE.Vector3(1.65, 0, 6.75),
+  ],
 ];
+
+/** Flat list of primary trail spine points (kept for compatibility). */
+export const TRAIL_POINTS = TRAIL_BRANCHES[0];
 
 /** Signed normalized distance to the alpine lake basin (< 1 is underwater). */
 export function lakeDistance(x: number, z: number): number {
@@ -97,20 +117,22 @@ export function groundHeightAt(x: number, z: number): number {
   return h;
 }
 
-/** Distance from (x, z) to the winding dirt trail (used for vertex color tinting and tree exclusion). */
+/** Distance from (x, z) to the winding dirt road network (used for terrain tinting and strict road clearance). */
 export function distanceToTrail(x: number, z: number): number {
   let minD = Infinity;
-  for (let i = 0; i < TRAIL_POINTS.length - 1; i++) {
-    const a = TRAIL_POINTS[i];
-    const b = TRAIL_POINTS[i + 1];
-    const abx = b.x - a.x;
-    const abz = b.z - a.z;
-    const lenSq = abx * abx + abz * abz;
-    const t = lenSq > 0 ? Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / lenSq)) : 0;
-    const px = a.x + abx * t;
-    const pz = a.z + abz * t;
-    const d = Math.hypot(x - px, z - pz);
-    if (d < minD) minD = d;
+  for (const branch of TRAIL_BRANCHES) {
+    for (let i = 0; i < branch.length - 1; i++) {
+      const a = branch[i];
+      const b = branch[i + 1];
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const lenSq = abx * abx + abz * abz;
+      const t = lenSq > 0 ? Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / lenSq)) : 0;
+      const px = a.x + abx * t;
+      const pz = a.z + abz * t;
+      const d = Math.hypot(x - px, z - pz);
+      if (d < minD) minD = d;
+    }
   }
   return minD;
 }

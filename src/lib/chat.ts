@@ -50,12 +50,26 @@ export type AppliedScenarioState = {
   undo?: AppliedScenarioUndo;
 };
 
+/** Receipt or bank screenshot attached to a user prompt for multimodal Gemini analysis. */
+export type ChatAttachment = {
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+};
+
+export type SavedMemoryProposal = {
+  text: string;
+  tag?: string;
+};
+
 /** A reply also carries the model that wrote it, suggested next questions, husky mood, and your thumbs up or down once rated. */
 export type ChatMessage = {
   role: 'user' | 'model';
   text: string;
+  attachment?: ChatAttachment;
   actions?: ChatAction[];
   appliedActions?: Record<number, AppliedActionState>;
+  savedMemories?: Array<{ id: string; text: string; tag?: string }>;
   scenario?: WhatIfSpec;
   appliedScenario?: AppliedScenarioState;
   /** Exact per-category numbers behind the answer (see categoryMath.ts), shown as a small card. */
@@ -67,7 +81,16 @@ export type ChatMessage = {
 };
 
 export type ChatAnswer =
-  | { reply: string; actions: ChatAction[]; followUps?: string[]; mood?: 'happy' | 'curious' | 'steady'; model?: string; promptTokens?: number; scenario?: WhatIfSpec }
+  | {
+      reply: string;
+      actions: ChatAction[];
+      memories?: SavedMemoryProposal[];
+      followUps?: string[];
+      mood?: 'happy' | 'curious' | 'steady';
+      model?: string;
+      promptTokens?: number;
+      scenario?: WhatIfSpec;
+    }
   | { error: 'no_key' | 'api' | 'blocked' | 'quota'; detail?: string };
 
 /**
@@ -236,7 +259,157 @@ export function shouldUseDeepMode(question: string, hasWhatIf = false): boolean 
   return DEEP_QUESTION_RE.test(trimmed);
 }
 
-/** `deep`: deeper reasoning + local price context (Free Tier: 3.6 Flash → 3.5 Flash-Lite → 3.8 Flash). */
+function isAppsScriptEnv(): boolean {
+  return typeof globalThis !== 'undefined' && typeof (globalThis as { google?: { script?: unknown } }).google?.script !== 'undefined';
+}
+
+function serializeMessagesForServer(messages: ChatMessage[]) {
+  return messages.map(m => ({
+    role: m.role,
+    text: m.text,
+    ...(m.attachment
+      ? {
+          attachment: {
+            name: m.attachment.name,
+            mimeType: m.attachment.mimeType,
+            dataBase64: m.attachment.dataUrl.replace(/^data:[^;]+;base64,/, ''),
+          },
+        }
+      : {}),
+  }));
+}
+
+/**
+ * Stream a response from Maxie's server-side Free-Tier Gemini endpoint (`/api/maxie/chat`) with live token chunks,
+ * structured Function Calling actions, companion memory proposals, and multimodal receipt analysis.
+ * Falls back cleanly to Apps Script `askGemini` only when embedded inside Google Apps Script.
+ */
+export async function askGeminiStream(
+  messages: ChatMessage[],
+  context: object,
+  opts: {
+    deep?: boolean;
+    summary?: string;
+    onDelta?: (partialText: string) => void;
+    signal?: AbortSignal;
+  } = {},
+): Promise<ChatAnswer> {
+  if (isAppsScriptEnv()) {
+    return askGemini(messages, context, opts.deep, opts.summary);
+  }
+
+  try {
+    const res = await fetch('/api/maxie/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: opts.signal,
+      body: JSON.stringify({
+        messages: serializeMessagesForServer(messages),
+        context,
+        deep: Boolean(opts.deep),
+        ...(opts.summary ? { summary: opts.summary } : {}),
+      }),
+    });
+
+    if (!res.ok) {
+      let detail = `Server responded with ${res.status}`;
+      try {
+        const errJson = (await res.json()) as { error?: string; detail?: string };
+        if (errJson.detail) detail = errJson.detail;
+        if (errJson.error === 'no_key' || errJson.error === 'quota' || errJson.error === 'blocked') {
+          return { error: errJson.error, detail };
+        }
+      } catch {
+        // Ignore JSON parse errors on non-JSON error responses
+      }
+      return { error: 'api', detail };
+    }
+
+    const reader = res.body?.getReader();
+    if (!reader) {
+      return { error: 'api', detail: 'Streaming response body unavailable.' };
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullText = '';
+    let actions: ChatAction[] = [];
+    let memories: SavedMemoryProposal[] = [];
+    let followUps: string[] = [];
+    let mood: 'happy' | 'curious' | 'steady' | undefined;
+    let model: string | undefined;
+    let promptTokens: number | undefined;
+    let streamError: { error: 'no_key' | 'api' | 'blocked' | 'quota'; detail?: string } | null = null;
+
+    const processLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) return;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr) return;
+      try {
+        const ev = JSON.parse(jsonStr) as {
+          type?: string;
+          text?: string;
+          actions?: ChatAction[];
+          memories?: SavedMemoryProposal[];
+          followUps?: string[];
+          mood?: 'happy' | 'curious' | 'steady';
+          model?: string;
+          promptTokens?: number;
+          error?: 'no_key' | 'api' | 'blocked' | 'quota';
+          detail?: string;
+        };
+        if (ev.type === 'delta' && typeof ev.text === 'string') {
+          fullText += ev.text;
+          opts.onDelta?.(fullText);
+        } else if (ev.type === 'meta') {
+          if (Array.isArray(ev.actions)) actions = ev.actions;
+          if (Array.isArray(ev.memories)) memories = ev.memories;
+          if (Array.isArray(ev.followUps)) followUps = ev.followUps;
+          if (ev.mood) mood = ev.mood;
+          if (ev.model) model = ev.model;
+          if (typeof ev.promptTokens === 'number') promptTokens = ev.promptTokens;
+        } else if (ev.type === 'error') {
+          streamError = { error: ev.error ?? 'api', detail: ev.detail };
+        }
+      } catch {
+        // Ignore malformed SSE fragments
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop() ?? '';
+      for (const part of parts) {
+        for (const line of part.split('\n')) processLine(line);
+      }
+    }
+    if (buffer.trim()) {
+      for (const line of buffer.split('\n')) processLine(line);
+    }
+
+    if (streamError) return streamError;
+    return {
+      reply: fullText.trim(),
+      actions,
+      ...(memories.length ? { memories } : {}),
+      followUps,
+      mood,
+      model,
+      promptTokens,
+    };
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return { error: 'api', detail: 'Cancelled.' };
+    }
+    return { error: 'api', detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** `deep`: deeper reasoning + local price context (Free Tier: Gemini 4 Hydrogen / 3.1 Flash-Lite). */
 export const askGemini = (messages: ChatMessage[], context: object, deep = false, summary?: string) =>
   run<ChatAnswer>('askGemini', {
     messages: messages.map(m => ({ role: m.role, text: m.text })),
@@ -245,17 +418,40 @@ export const askGemini = (messages: ChatMessage[], context: object, deep = false
     ...(summary ? { summary } : {}),
   });
 
-export const compactChat = (messages: ChatMessage[], previousSummary: string, language: string) =>
-  run<{ summary: string; model?: string } | { error: string; detail?: string }>('compactChat', {
-    messages: messages.map(m => ({ role: m.role, text: m.text })),
-    previousSummary,
-    language,
-  });
+export async function compactChat(
+  messages: ChatMessage[],
+  previousSummary: string,
+  language: string,
+): Promise<{ summary: string; model?: string } | { error: string; detail?: string }> {
+  if (isAppsScriptEnv()) {
+    return run<{ summary: string; model?: string } | { error: string; detail?: string }>('compactChat', {
+      messages: messages.map(m => ({ role: m.role, text: m.text })),
+      previousSummary,
+      language,
+    });
+  }
+  try {
+    const res = await fetch('/api/maxie/compact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: messages.map(m => ({ role: m.role, text: m.text })),
+        previousSummary,
+        language,
+      }),
+    });
+    if (!res.ok) return { error: 'api', detail: `Status ${res.status}` };
+    return (await res.json()) as { summary: string; model?: string } | { error: string; detail?: string };
+  } catch (err) {
+    return { error: 'api', detail: err instanceof Error ? err.message : String(err) };
+  }
+}
 
 /** Friendly short name for a Gemini model id, shown quietly on Maxie's replies. */
 export function modelLabel(id?: string): string {
   if (!id) return '';
   if (/4-hydrogen/i.test(id)) return 'Gemini 4 Hydrogen';
+  if (/3\.1-flash-lite/i.test(id)) return 'Gemini 3.1 Flash-Lite';
   if (/4-argon/i.test(id)) return 'Gemini 4 Argon';
   if (/4-carbon/i.test(id)) return 'Gemini 4 Carbon';
   if (/3\.8-flash/i.test(id)) return '3.8 Flash';
@@ -548,6 +744,14 @@ export function chatContext({
             .filter(w => w.status === 'cooling' || w.status === 'ready')
             .slice(0, 6)
             .map(w => ({ name: w.name, amount: r(w.amount), status: w.status, fundingMode: w.fundingMode })),
+        }
+      : {}),
+    ...(settings.maxieMemories?.length
+      ? {
+          memories: settings.maxieMemories.slice(-12).map(m => ({
+            text: m.text,
+            ...(m.tag ? { tag: m.tag } : {}),
+          })),
         }
       : {}),
     ...(whatIf ? { whatIfSimulation: whatIf.summaryForPrompt } : {}),

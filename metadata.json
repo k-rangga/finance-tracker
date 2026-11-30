@@ -1,0 +1,8 @@
+{
+  "name": "Maxie",
+  "description": "Warm, calm personal spending companion with a living 3D Siberian Husky alpine valley and Gemini-powered financial guidance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
