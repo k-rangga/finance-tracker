@@ -186,7 +186,7 @@ export function getSyncButtonState(
     const ago = formatSyncedAgo(gmail.last_synced_at ?? log?.at, nowMs);
     return {
       state: 'no_new_data',
-      label: 'Synced · No new data',
+      label: 'All caught up',
       detail: `Synced ${ago} — connected cleanly with no new receipts found (${log?.matched ?? 0} checked).`,
       tone: 'neutral',
       icon: 'check',
@@ -197,7 +197,7 @@ export function getSyncButtonState(
   const ago = formatSyncedAgo(gmail.last_synced_at ?? log?.at, nowMs);
   const imported = log?.imported ?? 0;
   const freshMs = gmail.last_synced_at ? nowMs - new Date(gmail.last_synced_at).getTime() : Infinity;
-  const label = imported > 0 && freshMs < 60 * 60e3 ? `Synced · +${imported} new` : `Synced ${ago}`;
+  const label = imported > 0 && freshMs < 60 * 60e3 ? `Synced, +${imported} new` : `Synced ${ago}`;
   const detail =
     imported > 0
       ? `Synced ${ago} — imported ${imported} new ${imported === 1 ? 'receipt' : 'receipts'}.`

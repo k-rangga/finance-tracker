@@ -30,17 +30,36 @@ import { useApplyAll } from './applyScope';
 import { useGuesses, type Guess } from '../lib/guesses';
 import { SortQueue } from './SortQueue';
 import { CalendarMain, CalendarSide, useCalendarMonth } from './CalendarView';
+import { buildTransactionsCsv, downloadCsv } from '../lib/csvExport';
 
 export type Range = 'today' | 'week' | 'last' | 'cycle' | 'custom';
 export type TxSort = 'newest' | 'oldest' | 'highest' | 'lowest';
+export type TxTypeFilter = 'all' | 'expense' | 'income' | 'transfer';
 /** `from` / `to` (YYYY-MM-DD, inclusive) are the dates picked for the `custom` range. */
-export type ActivityFilter = { range: Range; cat: string; q: string; from?: string; to?: string; hideTransfers?: boolean; sort?: TxSort };
+export type ActivityFilter = {
+  range: Range;
+  cat: string;
+  q: string;
+  from?: string;
+  to?: string;
+  hideTransfers?: boolean;
+  sort?: TxSort;
+  account?: string;
+  txType?: TxTypeFilter;
+};
 
 const SORT_LABELS: Record<TxSort, string> = {
   newest: 'Newest first',
   oldest: 'Oldest first',
   highest: 'Highest first',
   lowest: 'Lowest first',
+};
+
+const TYPE_LABELS: Record<TxTypeFilter, string> = {
+  all: 'All',
+  expense: 'Expenses',
+  income: 'Income',
+  transfer: 'Transfers',
 };
 
 type Props = {
@@ -314,13 +333,35 @@ export function Activity({
       : span(lo, hi) + ((range === 'week' || range === 'last') && lo === 0 && (range === 'last' ? wStart - 7 : wStart) < 0 ? ' (from payday)' : '');
   const needle = q.trim().toLowerCase();
   const pick = parseCatFilter(cat);
+  const account = filter.account ?? '';
+  const txType: TxTypeFilter = filter.txType ?? 'all';
+  const accounts = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of allTxs) {
+      if (t.account) set.add(t.account);
+      if (t.toAccount) set.add(t.toAccount);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [allTxs]);
+  const matchesAccountAndType = (t: TxView) => {
+    if (account && t.account !== account && t.toAccount !== account) return false;
+    if (txType === 'expense') return !t.isIncome && !t.isTransfer;
+    if (txType === 'income') return t.isIncome;
+    if (txType === 'transfer') return t.isTransfer;
+    return true;
+  };
   /** Everything in the range that matches the filters: what the recap adds up. */
   const inRange = (range === 'custom' ? allTxs : budget.txs).filter(
-    t => t.offset >= lo && t.offset <= hi && (!cat || (t.cat === pick.cat && (!pick.sub || t.sub === pick.sub))) &&
-      (!needle || `${t.title} ${t.account} ${t.source} ${t.cat} ${t.sub ?? ''} ${notes[t.id] ?? ''} ${receipts[receiptTxId(t)] ? 'receipt' : ''}`.toLowerCase().includes(needle)),
+    t =>
+      t.offset >= lo &&
+      t.offset <= hi &&
+      matchesAccountAndType(t) &&
+      (!cat || (t.cat === pick.cat && (!pick.sub || t.sub === pick.sub))) &&
+      (!needle || `${t.title} ${t.account} ${t.toAccount ?? ''} ${t.source} ${t.cat} ${t.sub ?? ''} ${notes[t.id] ?? ''} ${receipts[receiptTxId(t)] ? 'receipt' : ''}`.toLowerCase().includes(needle)),
   );
   /** What the list shows: the same, minus transfers between your accounts when you hide them. */
-  const txs = filter.hideTransfers ? inRange.filter(t => !t.isTransfer) : inRange;
+  const hideTransfersActive = !!filter.hideTransfers && txType !== 'transfer';
+  const txs = hideTransfersActive ? inRange.filter(t => !t.isTransfer) : inRange;
 
   const sort: TxSort = filter.sort ?? 'newest';
   const groups: { label: string; items: TxView[] }[] = [];
@@ -385,7 +426,7 @@ export function Activity({
             : from === to
               ? dayMonth(parseISO(from))
               : fromTo(parseISO(from), parseISO(to));
-  const activeFilterCount = (cat ? 1 : 0) + (filter.hideTransfers ? 1 : 0);
+  const activeFilterCount = (cat ? 1 : 0) + (account ? 1 : 0) + (txType !== 'all' ? 1 : 0) + (hideTransfersActive ? 1 : 0);
   const categoryOptions = [
     { value: '', label: 'All categories' },
     ...CATEGORIES.flatMap(c => [
@@ -394,7 +435,22 @@ export function Activity({
     ]),
     ...[...OTHER_CATEGORIES, CC_PAYMENT_CATEGORY].map(c => ({ value: c, label: categoryLabel(c), group: 'Not spending' })),
   ];
+  const accountOptions = [
+    { value: '', label: 'All accounts' },
+    ...accounts.map(a => ({ value: a, label: a })),
+  ];
+  const clearAllFilters = () =>
+    setFilter({ ...filter, cat: '', account: '', txType: 'all', hideTransfers: false, sort: 'newest' });
+  const exportCsv = () => {
+    if (txs.length === 0) return;
+    const csv = buildTransactionsCsv(txs, { notes, currency: settings.currency });
+    downloadCsv(`maxie-transactions-${from}-to-${to}.csv`, csv);
+    setToast({ text: `Exported ${txs.length} ${txs.length === 1 ? 'transaction' : 'transactions'} to CSV.` });
+  };
   const removedHere = removedTxs.filter(t => t.offset >= lo && t.offset <= hi);
+
+  const upcomingSection =
+    bills.length > 0 ? <UpcomingBills embedded cycle={cycle} bills={bills} onDismiss={onDismissBill} onMarkPaid={onMarkBillPaid} /> : null;
 
   const recap = (
     <Recap
@@ -415,17 +471,24 @@ export function Activity({
       subsOf={subsOf}
       cat={cat}
       onPickCat={c => setFilter({ ...filter, cat: c === cat ? '' : c })}
+      extra={upcomingSection}
     />
+  );
+
+  const calTxs = useMemo(
+    () => (account || txType !== 'all' ? allTxs.filter(matchesAccountAndType) : allTxs),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allTxs, account, txType],
   );
 
   const cal = useCalendarMonth({
     cycle,
-    allTxs,
+    allTxs: calTxs,
     fixedBillStatuses,
     subscriptions,
     plans,
     filterCat: pick,
-    hideTransfers: filter.hideTransfers,
+    hideTransfers: hideTransfersActive,
     searchQ: q,
   });
 
@@ -484,15 +547,17 @@ export function Activity({
               <div className={s.mxPopWrap}>
                 <button
                   type="button"
-                  className={s.mxTbtn}
+                  className={`${s.mxTbtn} ${s.mxTbtnCompact}`}
                   data-open={panel === 'filter' || undefined}
                   data-active={activeFilterCount > 0 || undefined}
                   aria-haspopup="dialog"
                   aria-expanded={panel === 'filter'}
+                  aria-label={activeFilterCount > 0 ? `Filter transactions (${activeFilterCount} active)` : 'Filter transactions'}
+                  title={activeFilterCount > 0 ? `Filters (${activeFilterCount} active)` : 'Filter transactions'}
                   onClick={() => setPanel(panel === 'filter' ? null : 'filter')}
                 >
                   <Icon d={IC.filter} size={15} />
-                  <span>Filter</span>
+                  <span className={s.mxTbtnLabel}>Filter</span>
                   {activeFilterCount > 0 && <span className={s.mxCount}>{activeFilterCount}</span>}
                 </button>
                 {panel === 'filter' && (
@@ -502,7 +567,7 @@ export function Activity({
                       <span className={s.mxPopTitle}>Filters</span>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         {activeFilterCount > 0 && (
-                          <button type="button" className={s.mxLinkBtn} onClick={() => setFilter({ ...filter, cat: '', hideTransfers: false })}>
+                          <button type="button" className={s.mxLinkBtn} onClick={() => setFilter({ ...filter, cat: '', account: '', txType: 'all', hideTransfers: false })}>
                             Clear all
                           </button>
                         )}
@@ -511,25 +576,40 @@ export function Activity({
                         </button>
                       </span>
                     </div>
-                    <div className={s.mxRules}>
-                      <div className={s.mxRule}>
-                        <span className={s.mxRuleJoin}>Where</span>
-                        <span className={s.mxRuleLabel}>Category is</span>
-                        <div className={s.mxRuleValue}>
-                          <Select value={cat} onChange={v => setFilter({ ...filter, cat: v })} ariaLabel="Category" options={categoryOptions} style={{ minHeight: 36, fontSize: 14, padding: '6px 10px' }} />
+                    <div className={s.txFilterBody}>
+                      <div className={s.txFilterField}>
+                        <span className={s.txFilterLabel}>Type</span>
+                        <div className={s.txTypeSeg} role="group" aria-label="Transaction type">
+                          {(['all', 'expense', 'income', 'transfer'] as TxTypeFilter[]).map(kind => (
+                            <button
+                              key={kind}
+                              type="button"
+                              className={s.txTypeBtn}
+                              aria-pressed={txType === kind}
+                              onClick={() => setFilter({ ...filter, txType: kind, hideTransfers: kind === 'transfer' ? false : filter.hideTransfers })}
+                            >
+                              {TYPE_LABELS[kind]}
+                            </button>
+                          ))}
                         </div>
-                        {cat && (
-                          <button type="button" className={s.iconBtnSm} aria-label="Clear category filter" onClick={() => setFilter({ ...filter, cat: '' })}>
-                            <Icon d={IC.close} size={14} />
-                          </button>
-                        )}
                       </div>
-                      <div className={s.mxRule}>
-                        <span className={s.mxRuleJoin}>and</span>
-                        <Checkbox checked={!!filter.hideTransfers} onChange={on => setFilter({ ...filter, hideTransfers: on })}>
-                          Hide transfers between your own accounts
-                        </Checkbox>
+                      <div className={s.txFilterField}>
+                        <span className={s.txFilterLabel}>Category</span>
+                        <Select value={cat} onChange={v => setFilter({ ...filter, cat: v })} ariaLabel="Category" options={categoryOptions} style={{ minHeight: 36, fontSize: 14, padding: '6px 10px' }} />
                       </div>
+                      {accounts.length > 0 && (
+                        <div className={s.txFilterField}>
+                          <span className={s.txFilterLabel}>Account or card</span>
+                          <Select value={account} onChange={v => setFilter({ ...filter, account: v })} ariaLabel="Account or card" options={accountOptions} style={{ minHeight: 36, fontSize: 14, padding: '6px 10px' }} />
+                        </div>
+                      )}
+                      {txType === 'all' && (
+                        <div className={s.txFilterDivider}>
+                          <Checkbox checked={!!filter.hideTransfers} onChange={on => setFilter({ ...filter, hideTransfers: on })}>
+                            Hide transfers between your own accounts
+                          </Checkbox>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -539,15 +619,17 @@ export function Activity({
                 <div className={s.mxPopWrap}>
                   <button
                     type="button"
-                    className={s.mxTbtn}
+                    className={`${s.mxTbtn} ${s.mxTbtnCompact}`}
                     data-open={panel === 'sort' || undefined}
                     data-active={sort !== 'newest' || undefined}
                     aria-haspopup="dialog"
                     aria-expanded={panel === 'sort'}
+                    aria-label={sort === 'newest' ? 'Sort transactions' : `Sort transactions (${SORT_LABELS[sort]})`}
+                    title={sort === 'newest' ? 'Sort transactions' : `Sorted: ${SORT_LABELS[sort]}`}
                     onClick={() => setPanel(panel === 'sort' ? null : 'sort')}
                   >
                     <Icon d={IC.sort} size={15} />
-                    <span>{sort === 'newest' ? 'Sort' : `Sort: ${SORT_LABELS[sort]}`}</span>
+                    <span className={s.mxTbtnLabel}>Sort</span>
                   </button>
                   {panel === 'sort' && (
                     <div className={`${s.mxPop} ${s.mxPopSort}`} role="dialog" aria-label="Sort transactions" style={panelSwipe.style} {...panelSwipe.handlers}>
@@ -598,17 +680,79 @@ export function Activity({
                   </button>
                 )}
               </label>
+              {view === 'list' && (
+                <button
+                  type="button"
+                  className={`${s.mxTbtn} ${s.mxTbtnIcon}`}
+                  onClick={exportCsv}
+                  disabled={txs.length === 0}
+                  title={txs.length === 0 ? 'Nothing to export for these filters' : `Export ${txs.length} visible ${txs.length === 1 ? 'transaction' : 'transactions'} to CSV`}
+                  aria-label="Export visible transactions to CSV"
+                >
+                  <Icon d={IC.download} size={15} />
+                </button>
+              )}
             </div>
           </div>
+
+          {(activeFilterCount > 0 || (view === 'list' && sort !== 'newest')) && (
+            <div className={s.txActiveBar} role="region" aria-label="Active filters">
+              {txType !== 'all' && (
+                <span className={s.txActiveTag}>
+                  <span className={s.txActiveTagMuted}>Type:</span> {TYPE_LABELS[txType]}
+                  <button type="button" className={s.txActiveTagX} aria-label="Remove type filter" onClick={() => setFilter({ ...filter, txType: 'all' })}>
+                    <Icon d={IC.close} size={12} />
+                  </button>
+                </span>
+              )}
+              {cat && (
+                <span className={s.txActiveTag}>
+                  <span className={s.txActiveTagMuted}>Category:</span> {cat}
+                  <button type="button" className={s.txActiveTagX} aria-label="Remove category filter" onClick={() => setFilter({ ...filter, cat: '' })}>
+                    <Icon d={IC.close} size={12} />
+                  </button>
+                </span>
+              )}
+              {account && (
+                <span className={s.txActiveTag}>
+                  <span className={s.txActiveTagMuted}>Account:</span> {account}
+                  <button type="button" className={s.txActiveTagX} aria-label="Remove account filter" onClick={() => setFilter({ ...filter, account: '' })}>
+                    <Icon d={IC.close} size={12} />
+                  </button>
+                </span>
+              )}
+              {hideTransfersActive && (
+                <span className={s.txActiveTag}>
+                  Own transfers hidden
+                  <button type="button" className={s.txActiveTagX} aria-label="Show transfers again" onClick={() => setFilter({ ...filter, hideTransfers: false })}>
+                    <Icon d={IC.close} size={12} />
+                  </button>
+                </span>
+              )}
+              {view === 'list' && sort !== 'newest' && (
+                <span className={s.txActiveTag}>
+                  <span className={s.txActiveTagMuted}>Sorted:</span> {SORT_LABELS[sort]}
+                  <button type="button" className={s.txActiveTagX} aria-label="Reset sort order" onClick={() => setFilter({ ...filter, sort: 'newest' })}>
+                    <Icon d={IC.close} size={12} />
+                  </button>
+                </span>
+              )}
+              <button type="button" className={s.mxLinkBtn} onClick={clearAllFilters}>
+                Clear all
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Narrow screens: the recap as one short line + quick collapsible Recap card above the list. */}
         {view === 'list' && (
           <div className={s.txSummaryLine} aria-live="polite">
-            <strong style={{ color: C.text, fontWeight: 600 }}>{full(out)} spent</strong>
+            <strong className={s.recapNum} style={{ color: C.text, fontWeight: 600 }}>{full(out)} spent</strong>
             {`, ${rangeLabel}`}, {inRange.length} {inRange.length === 1 ? 'transaction' : 'transactions'}
+            {txType !== 'all' ? `, ${TYPE_LABELS[txType].toLowerCase()}` : ''}
             {cat ? `, ${cat}` : ''}
-            {filter.hideTransfers ? ', transfers hidden' : ''}
+            {account ? `, ${account}` : ''}
+            {hideTransfersActive ? ', transfers hidden' : ''}
             {guesses.toSort.length > 0 && (
               <>
                 {', '}
@@ -625,7 +769,11 @@ export function Activity({
             <button type="button" className={s.rowBtn} aria-expanded={recapOpen} onClick={() => setRecapOpen(!recapOpen)} style={{ padding: '10px 14px', minHeight: 44 }}>
               <span style={{ display: 'flex', flexDirection: 'column', gap: 1, marginRight: 'auto', textAlign: 'left' }}>
                 <span style={{ fontSize: 14, fontWeight: 600 }}>Recap &amp; categories</span>
-                <span style={{ fontSize: 12.5, color: C.textMuted }}>Totals and tap-to-filter breakdown</span>
+                <span style={{ fontSize: 12.5, color: C.textMuted }}>
+                  {bills.length > 0
+                    ? `Totals, categories, and ${bills.length} upcoming ${bills.length === 1 ? 'bill' : 'bills'}`
+                    : 'Totals and tap-to-filter breakdown'}
+                </span>
               </span>
               <Icon d={IC.chevDown} size={16} color={C.textMuted} style={{ transform: recapOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease' }} />
             </button>
@@ -668,22 +816,30 @@ export function Activity({
             )}
 
             {/* overflow visible: the "paid back for" picker floats past the card's edge. */}
-            <div className={s.cardFlush} style={{ padding: '4px 0 6px', overflow: 'visible' }}>
+            <div className={s.cardFlush} style={{ padding: '0 0 4px', overflow: 'visible' }}>
               {groups.length === 0 && (
                 <div style={{ padding: '40px 24px', textAlign: 'center', fontSize: 14, color: C.textMuted, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-                  <Logo size={44} mood={!cat && !needle && range === 'today' ? 'happy' : 'curious'} interactive cheer="Nice and quiet." />
+                  <Logo size={44} mood={!cat && !account && txType === 'all' && !needle && range === 'today' ? 'happy' : 'curious'} interactive cheer="Nice and quiet." />
                   <span>
-                    {!cat && !needle && range === 'today' ? 'Quiet day so far — nothing spent today.' : !cat && !needle ? 'Nothing here for these dates.' : 'No transactions match these filters.'}
+                    {!cat && !account && txType === 'all' && !needle && range === 'today'
+                      ? 'Quiet day so far — nothing spent today.'
+                      : !cat && !account && txType === 'all' && !needle
+                        ? 'Nothing here for these dates.'
+                        : 'No transactions match these filters.'}
                   </span>
-                  {(cat || needle || filter.hideTransfers || lo !== 0 || hi !== cycle.dayIdx) && (
-                    <button type="button" className={s.btnOutline} onClick={() => setFilter({ range: 'cycle', cat: '', q: '', hideTransfers: false, from: undefined, to: undefined, sort: 'newest' })}>
+                  {(cat || account || txType !== 'all' || needle || filter.hideTransfers || lo !== 0 || hi !== cycle.dayIdx) && (
+                    <button
+                      type="button"
+                      className={s.btnOutline}
+                      onClick={() => setFilter({ range: 'cycle', cat: '', account: '', txType: 'all', q: '', hideTransfers: false, from: undefined, to: undefined, sort: 'newest' })}
+                    >
                       Show the whole cycle
                     </button>
                   )}
                 </div>
               )}
               {groups.map(g => (
-                <div key={g.label} style={{ display: 'flex', flexDirection: 'column' }}>
+                <div key={g.label} className={s.txGroup}>
                   <h2 className={s.dayHead}>
                     <span>{g.label}</span>
                     {g.items.some(inDayTotal) && <span>{dayTotalLabel(g.items.reduce((a, t) => a + dayAmount(t), 0), full)}</span>}
@@ -752,8 +908,6 @@ export function Activity({
                 )}
               </div>
             )}
-
-            <UpcomingBills cycle={cycle} bills={bills} onDismiss={onDismissBill} onMarkPaid={onMarkBillPaid} />
           </>
         )}
       </div>
@@ -842,6 +996,7 @@ function Recap({
   subsOf,
   cat,
   onPickCat,
+  extra,
 }: {
   rangeLabel: string;
   count: number;
@@ -855,6 +1010,8 @@ function Recap({
   onPickCat: (cat: string) => void;
   /** Phones: inside the Recap fold, without its own title and total. */
   bare?: boolean;
+  /** Optional trailing hairline-separated section (e.g. Upcoming bills). */
+  extra?: ReactNode;
 }) {
   const { full } = useSettings();
   const total = sum(byCat.map(([, v]) => v));
@@ -876,18 +1033,18 @@ function Recap({
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <span style={{ fontSize: 13, color: C.textMuted }}>Spent</span>
-                <span style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.01em' }}>{full(spent)}</span>
+                <span className={s.recapNum} style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.01em' }}>{full(spent)}</span>
               </div>
             </>
           )}
           {figures.some(([, v]) => v > 0) && (
-            <div className={s.sideList} style={{ gap: 8 }}>
+            <div className={bare ? s.sideList : s.recapFigures} style={bare ? { gap: 8 } : undefined}>
               {figures
                 .filter(([, v]) => v > 0)
                 .map(([label, v, ink]) => (
                   <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 14 }}>
                     <span style={{ color: C.textSoft }}>{label}</span>
-                    <span style={{ fontWeight: 500, color: ink, whiteSpace: 'nowrap' }}>{full(v)}</span>
+                    <span className={s.recapNum} style={{ fontWeight: 500, color: ink, whiteSpace: 'nowrap' }}>{full(v)}</span>
                   </div>
                 ))}
             </div>
@@ -921,7 +1078,7 @@ function Recap({
                             <span aria-hidden="true" style={{ flex: 'none', width: 8, height: 8, borderRadius: '50%', background: color, opacity: 0.9 }} />
                             <span className={s.ellipsis}>{name}</span>
                           </span>
-                          <span style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>
+                          <span className={s.recapNum} style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>
                             {full(v)}{' '}
                             <span style={{ color: C.textMuted, fontWeight: 400, fontSize: 12.5, opacity: 0.85 }}>({Math.round((v / total) * 100)}%)</span>
                           </span>
@@ -961,7 +1118,7 @@ function Recap({
                           <span className={s.ellipsis} style={{ color: sub ? C.text : C.textMuted }}>
                             {sub || 'No sub-category'}
                           </span>
-                          <span style={{ whiteSpace: 'nowrap' }}>
+                          <span className={s.recapNum} style={{ whiteSpace: 'nowrap' }}>
                             {full(sv)} <span style={{ color: C.textMuted }}>({Math.round((sv / v) * 100)}%)</span>
                           </span>
                         </button>
@@ -975,6 +1132,7 @@ function Recap({
         </section>
         );
       })()}
+      {extra}
     </aside>
   );
 }
@@ -1097,18 +1255,27 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
           : t.share != null
             ? { text: t.net === 0 ? full(0) : '- ' + full(t.net), ink: t.net === 0 ? C.textMuted : C.text, note: shareNote }
             : { text: '- ' + full(t.amount), ink: C.text };
-  /** Less-used actions, behind the row's ⋯ button. */
+  /** Less-used actions, grouped neatly behind the row's ⋯ button. */
   /** The installment purchase this row belongs to: itself, or the purchase a monthly payment pays for. */
   const planId = t.plan?.of ?? (t.isInstallment ? t.id : null);
   const detected = !!planId?.startsWith('tracked:');
   type Item = [string, () => void];
-  const more: Item[] = [
+  const everydayItems: Item[] = [
     [note ? 'Edit note' : 'Add note…', () => setPopover('note')],
+    ...(receipt
+      ? ([
+          ['View receipt', viewReceipt],
+          ['Replace receipt…', () => filePick.current?.click()],
+          ['Remove receipt', () => (removeReceipt(receiptTxId(t)), onNotice("Receipt removed. It stays in Drive's trash for 30 days"))],
+        ] as Item[])
+      : [['Attach receipt…', () => filePick.current?.click()] as Item]),
     ...(isExpense && !t.plan ? [[t.share != null ? 'Edit my share' : 'My share…', () => setPopover('share')] as Item] : []),
+    ...(canLink && !t.reimbursesId ? [['Paid back for…', () => setPicking(true)] as Item] : []),
+  ];
+  const planCardItems: Item[] = [
     ...(onMakeRecurring && !alreadyRecurring && !t.isIncome && !t.isCcPayment && !t.plan && !t.isInstallment
       ? [['Make recurring bill…', () => onMakeRecurring(t)] as Item]
       : []),
-    ...(canLink && !t.reimbursesId ? [['Paid back for…', () => setPicking(true)] as Item] : []),
     // Installments: card purchases, and shopping paid any other way (paylater, store credit).
     ...(planId && detected
       ? ([
@@ -1116,21 +1283,14 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
           ['Not an installment', () => untrack(planId)],
         ] as Item[])
       : planId
-      ? ([
-          ['Installment schedule', () => openSchedule(planId)],
-          ['Edit installment…', () => onPlan(planId)],
-          ['Make it one purchase again', () => onUnplan(planId)],
-        ] as Item[])
-      : isExpense && (isCard(t.account) || t.cat === 'Shopping')
-        ? [['Pay in installments…', () => onPlan(t.id)] as Item]
-        : []),
-    ...(receipt
-      ? ([
-          ['View receipt', viewReceipt],
-          ['Replace receipt…', () => filePick.current?.click()],
-          ['Remove receipt', () => (removeReceipt(receiptTxId(t)), onNotice('Receipt removed. It stays in Drive\'s trash for 30 days'))],
-        ] as Item[])
-      : [['Attach receipt…', () => filePick.current?.click()] as Item]),
+        ? ([
+            ['Installment schedule', () => openSchedule(planId)],
+            ['Edit installment…', () => onPlan(planId)],
+            ['Make it one purchase again', () => onUnplan(planId)],
+          ] as Item[])
+        : isExpense && (isCard(t.account) || t.cat === 'Shopping')
+          ? [['Pay in installments…', () => onPlan(t.id)] as Item]
+          : []),
     // A bank transfer that paid a credit card bill: pick the card (guessed from the bank in its name).
     ...(t.isCcPayment
       ? [['Change card…', () => setPopover('card')] as Item]
@@ -1138,29 +1298,29 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
         ? [['Paid a credit card…', () => setPopover('card')] as Item]
         : []),
     ...(markedCard ? [[importedAsCardPayment ? 'Use the detected card' : 'Not a card payment', () => setCardPayment(null)] as Item] : []),
-    // A monthly payment is part of its plan; it's removed by making the purchase one purchase again.
-    ...(t.plan ? [] : [['Remove transaction', onRemove] as Item]),
   ];
+  // A monthly payment is part of its plan; it's removed by making the purchase one purchase again.
+  const destructiveItems: Item[] = t.plan ? [] : [['Remove transaction', onRemove]];
+  const moreSections: Item[][] = [everydayItems, planCardItems, destructiveItems].filter(sec => sec.length > 0);
 
   return (
     <div
       ref={row}
-      className={s.hoverRow}
+      className={`${s.hoverRow} ${s.txRow}${compact ? ' ' + s.txRowCompact : ''}`}
       // Phones: tap anywhere that isn't a control to open the row's menu.
       onClick={e => compact && !(e.target as Element).closest('button, input, a, form, [role=dialog], [role=menu], [role=listbox]') && setPopover(popover === 'more' ? null : 'more')}
-      style={{ display: 'flex', alignItems: 'center', gap: compact ? 10 : 12, padding: compact ? '10px 14px' : '8px 18px', cursor: compact ? 'pointer' : undefined }}
     >
       {compact && popover && <div className={s.sheetBackdrop} onClick={e => (e.stopPropagation(), setPopover(null))} aria-hidden="true" />}
       <span className={s.rowIcon}>
         <IconChip d={c ? c.icon : t.isCcPayment || t.isInstallment ? IC.card : t.isInvestment ? IC.trend : t.isSavings ? IC.piggy : t.isTransfer ? IC.transfer : IC.coins} bg={ic.bg} ink={ic.ink} />
       </span>
-      <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minWidth: 0 }}>
+      <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 3, flex: 1, minWidth: 0 }}>
         <span className={s.ellipsis} style={{ fontSize: 15, fontWeight: 600 }}>
           {tidyName(t.title)}
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, fontSize: 13, color: C.textMuted }}>
           {t.isCcPayment ? (
-            <span className={s.ellipsis} style={{ maxWidth: '100%', fontSize: 13, fontWeight: 600, color: C.text, background: C.divider, borderRadius: 999, padding: '4px 10px' }}>
+            <span className={`${s.ellipsis} ${s.txTransferLabel}`} style={{ maxWidth: '100%' }}>
               Transfer: {t.account} → {t.toAccount ?? 'card'}
             </span>
           ) : t.reimbursesId ? (
@@ -1173,9 +1333,12 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
               </button>
             </span>
           ) : t.isInstallment ? (
-            <button type="button" className={s.catPill} onClick={() => (thePlan ? openSchedule(t.id) : onPlan(t.id))} title="See the installment schedule">
+            <button type="button" className={s.txCatBtn} onClick={() => (thePlan ? openSchedule(t.id) : onPlan(t.id))} title="See the installment schedule">
+              <span aria-hidden="true" style={{ flex: 'none', width: 7, height: 7, borderRadius: '50%', background: c?.color ?? C.textFaint }} />
               <span className={s.catPillText}>Installment, {thePlan ? planSummary(thePlan, full) : `${installments[t.id]?.amounts.length} months`}</span>
-              <Icon d={IC.chevDown} size={14} style={{ position: 'absolute', right: 9, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+              <span className={s.txCatChev} aria-hidden="true">
+                <Icon d={IC.chevDown} size={13} />
+              </span>
             </button>
           ) : (
             <CategoryButton t={t} plain={compact} open={popover === 'cat'} onToggle={() => setPopover(popover === 'cat' ? null : 'cat')} />
@@ -1294,10 +1457,10 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
         )}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3, flex: 'none', maxWidth: compact ? '42%' : undefined }}>
-        <span style={{ fontSize: 15, fontWeight: 600, color: amount.ink, whiteSpace: 'nowrap' }}>{amount.text}</span>
+        <span className={s.txAmt} style={{ color: amount.ink }}>{amount.text}</span>
         {amount.note && (
           <span
-            className={compact ? s.ellipsis : undefined}
+            className={`${s.txTime}${compact ? ' ' + s.ellipsis : ''}`}
             style={{ fontSize: compact ? 12 : 13, fontWeight: 600, color: amount.noteInk ?? C.good, maxWidth: '100%', textAlign: 'right' }}
             title={amount.note}
           >
@@ -1315,7 +1478,7 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
           {viewing && receipt ? (
             <ReceiptPreview txId={receiptTxId(t)} receipt={receipt} title={`${tidyName(t.title)}, ${dayMonth(t.date)}`} onClose={() => setViewing(false)} />
           ) : null}
-          <span className={s.ellipsis}>
+          <span className={`${s.ellipsis} ${s.txTime}`}>
             {showDate ? (compact ? dayMonth(t.date) : `${dayMonth(t.date)}, ${t.time}`) : t.time}
             {!compact && note && where ? `, ${where}` : ''}
           </span>
@@ -1344,21 +1507,26 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
           <Icon d={IC.more} size={18} strokeWidth={3} />
         </button>
         {popover === 'more' && (
-          <MoreMenu title={showDate ? `${tidyName(t.title)} · ${dayMonth(t.date)}, ${t.time}` : tidyName(t.title)} onClose={() => setPopover(null)}>
-            {more.map(([label, run]) => (
-              <button
-                key={label}
-                type="button"
-                role="menuitem"
-                className={s.pickRow}
-                onClick={() => {
-                  setPopover(null);
-                  run();
-                }}
-                style={{ fontSize: 14, fontWeight: 600, color: label.startsWith('Remove') ? C.redInk : C.text }}
-              >
-                {label}
-              </button>
+          <MoreMenu title={showDate ? `${tidyName(t.title)} — ${dayMonth(t.date)}, ${t.time}` : tidyName(t.title)} onClose={() => setPopover(null)}>
+            {moreSections.map((items, idx) => (
+              <div key={idx}>
+                {idx > 0 && <div className={s.txMenuDivider} role="separator" />}
+                {items.map(([label, run]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    role="menuitem"
+                    className={s.pickRow}
+                    onClick={() => {
+                      setPopover(null);
+                      run();
+                    }}
+                    style={{ fontSize: 14, fontWeight: 600, color: label.startsWith('Remove') ? C.redInk : C.text }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             ))}
           </MoreMenu>
         )}
@@ -1541,26 +1709,28 @@ function ShareEditor({ t, onSave, onClose }: { t: TxView; onSave: (ratio: number
   );
 }
 
-/** Category pill on a row: tint background, ink text, colour outline. Opens the searchable menu. */
+/** Quiet clickable category trigger on a row: colour dot, label, and subtle hover chevron. Opens the searchable menu. */
 function CategoryButton({ t, open, onToggle, plain }: { t: TxView; open: boolean; onToggle: () => void; plain?: boolean }) {
   const c = categoryByName(t.cat);
   return (
     <button
       type="button"
-      className={plain ? s.catText : s.catPill}
+      className={plain ? s.catText : s.txCatBtn}
       aria-haspopup="listbox"
       aria-expanded={open}
       aria-label={`Category for ${t.title}: ${catFilter(t.cat, t.sub)}`}
       title={t.edited ? `Changed from ${categoryLabel(t.category)}. Click to change` : 'Change category'}
       onClick={onToggle}
     >
-      <span aria-hidden="true" style={{ flex: 'none', width: 7, height: 7, borderRadius: '50%', background: c?.color ?? C.textFaint, marginRight: 6 }} />
+      <span aria-hidden="true" style={{ flex: 'none', width: 7, height: 7, borderRadius: '50%', background: c?.color ?? C.textFaint, marginRight: plain ? 6 : 0 }} />
       <span className={s.catPillText}>
         {t.cat}
         {t.sub && <span style={{ color: C.textMuted }}> › {t.sub}</span>}
       </span>
       {!plain && (
-        <Icon d={IC.chevDown} size={14} style={{ position: 'absolute', right: 9, top: '50%', transform: `translateY(-50%)${open ? ' rotate(180deg)' : ''}`, pointerEvents: 'none' }} />
+        <span className={s.txCatChev} aria-hidden="true" style={{ transform: open ? 'rotate(180deg)' : undefined }}>
+          <Icon d={IC.chevDown} size={13} />
+        </span>
       )}
     </button>
   );

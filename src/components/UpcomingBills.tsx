@@ -22,6 +22,8 @@ type Props = {
   limit?: number;
   /** Compact currency (e.g. Summary) vs exact currency (e.g. Transactions). */
   compact?: boolean;
+  /** Render inside an existing side panel with a hairline divider instead of its own outer card box. */
+  embedded?: boolean;
   onDismiss: (b: Bill) => void;
   /** Optional 1-tap mark paid for individual fixed bills right from the list. */
   onMarkPaid?: (b: Bill) => void;
@@ -31,7 +33,7 @@ type Props = {
  * Clean, consistent, minimalistic Upcoming bills card shared by Summary and Transactions:
  * vertically aligned rows, 1-tap or swipe-right mark-paid on fixed bills (with Undo), and an inline "+ Add" form.
  */
-export function UpcomingBills({ id, cycle, bills, limit, compact, onDismiss, onMarkPaid }: Props) {
+export function UpcomingBills({ id, cycle, bills, limit, compact, embedded, onDismiss, onMarkPaid }: Props) {
   const { settings, update, short, full } = useSettings();
   const phone = useIsPhone();
   const [showAll, setShowAll] = useState(false);
@@ -77,9 +79,9 @@ export function UpcomingBills({ id, cycle, bills, limit, compact, onDismiss, onM
   };
 
   return (
-    <section id={id} className={s.sxChartCard} aria-label="Upcoming bills">
+    <section id={id} className={embedded ? s.sideCard : s.sxChartCard} aria-label="Upcoming bills">
       <div className={s.sxChartHead}>
-        <h2 className={s.sxChartTitle}>Upcoming bills</h2>
+        <h2 className={embedded ? s.sideTitle : s.sxChartTitle}>Upcoming bills</h2>
         <span className={s.ubHeadRight}>
           {bills.length > 0 && <span className={s.ubTotal}>{fmt(total)}</span>}
           <button

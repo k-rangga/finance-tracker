@@ -45,11 +45,133 @@ type Dev = Record<string, unknown> & {
   cardStatements?: unknown[];
 };
 
+/** Build realistic, date-relative preview data for local/AI Studio preview mode (never used on Vercel). */
+function buildPreviewSeed(): Dev {
+  const now = new Date();
+  const atDaysAgo = (daysAgo: number, hour: number, minute: number) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, hour, minute, 0, 0);
+    return d.toISOString();
+  };
+  const dueInDays = (daysAhead: number) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysAhead);
+    return d.getDate();
+  };
+  const syncedAt = new Date(now.getTime() - 3 * 60_000).toISOString();
+
+  const txRows = [
+    // Today
+    { id: 'demo-1', occurred_at: atDaysAgo(0, 8, 11), title: 'NUR HIDAYAT, Transportasi', category: 'Transport', amount: 15_000, currency: 'IDR', source: 'blu', account: 'blu' },
+    { id: 'demo-2', occurred_at: atDaysAgo(0, 9, 25), title: 'Kopi Kenangan Pacific Place', category: 'Cafe', amount: 38_000, currency: 'IDR', source: 'blu', account: 'blu' },
+    { id: 'demo-3', occurred_at: atDaysAgo(0, 12, 40), title: 'SaladStop Senopati', category: 'Dining', amount: 145_000, currency: 'IDR', source: 'CC BCA', account: 'CC BCA' },
+    // Yesterday
+    { id: 'demo-4', occurred_at: atDaysAgo(1, 19, 15), title: 'Grand Lucky SCBD', category: 'Groceries', amount: 485_000, currency: 'IDR', source: 'CC BCA', account: 'CC BCA' },
+    { id: 'demo-5', occurred_at: atDaysAgo(1, 13, 5), title: 'GrabFood Bakmi GM', category: 'Take out', amount: 64_000, currency: 'IDR', source: 'GoPay', account: 'GoPay' },
+    { id: 'demo-6', occurred_at: atDaysAgo(1, 10, 18), title: 'Pertamina SPBU Kemang', category: 'Transport', amount: 250_000, currency: 'IDR', source: 'BCA', account: 'BCA' },
+    { id: 'demo-7', occurred_at: atDaysAgo(1, 9, 2), title: 'Tokopedia Nordic Desk Lamp', category: 'Buffer', amount: 215_000, currency: 'IDR', source: 'CC BCA', account: 'CC BCA' },
+    // 2 days ago
+    { id: 'demo-8', occurred_at: atDaysAgo(2, 20, 10), title: 'Sate Khas Senayan', category: 'Dining', amount: 260_000, currency: 'IDR', source: 'CC Mandiri', account: 'CC Mandiri' },
+    { id: 'demo-9', occurred_at: atDaysAgo(2, 16, 45), title: 'Fore Coffee Kuningan', category: 'Cafe', amount: 42_000, currency: 'IDR', source: 'GoPay', account: 'GoPay' },
+    { id: 'demo-10', occurred_at: atDaysAgo(2, 11, 20), title: 'Top up GoPay', category: 'Transfer', amount: 500_000, currency: 'IDR', source: 'BCA', account: 'BCA', to_account: 'GoPay' },
+    // 3 days ago
+    { id: 'demo-11', occurred_at: atDaysAgo(3, 18, 30), title: 'Uniqlo Grand Indonesia', category: 'Shopping', amount: 599_000, currency: 'IDR', source: 'CC BCA', account: 'CC BCA' },
+    { id: 'demo-12', occurred_at: atDaysAgo(3, 14, 12), title: 'PLN Token Listrik', category: 'Utilities', amount: 410_000, currency: 'IDR', source: 'BCA', account: 'BCA' },
+    { id: 'demo-13', occurred_at: atDaysAgo(3, 8, 50), title: 'Warung Bu Kris', category: 'Buffer', amount: 88_000, currency: 'IDR', source: 'blu', account: 'blu' },
+    // 4 days ago
+    { id: 'demo-14', occurred_at: atDaysAgo(4, 17, 5), title: 'Ranch Market Lotte', category: 'Groceries', amount: 360_000, currency: 'IDR', source: 'CC BCA', account: 'CC BCA' },
+    { id: 'demo-15', occurred_at: atDaysAgo(4, 12, 15), title: 'Spotify Duo', category: 'Subscriptions', amount: 71_490, currency: 'IDR', source: 'CC BCA', account: 'CC BCA' },
+    { id: 'demo-16', occurred_at: atDaysAgo(4, 10, 0), title: 'Pay CC BCA Statement', category: 'CC Payment', amount: 2_150_000, currency: 'IDR', source: 'BCA', account: 'BCA', to_account: 'CC BCA' },
+    { id: 'demo-17', occurred_at: atDaysAgo(4, 9, 40), title: 'Transfer to bluSaving', category: 'Savings', amount: 6_000_000, currency: 'IDR', source: 'BCA', account: 'BCA', to_account: 'bluSaving' },
+    { id: 'demo-18', occurred_at: atDaysAgo(4, 8, 5), title: 'Monthly Salary', category: 'Income', amount: 30_000_000, currency: 'IDR', source: 'BCA', account: 'BCA' },
+    // Declined sample (shows in "removed transactions" toggle)
+    { id: 'demo-failed-1', occurred_at: atDaysAgo(2, 15, 22), title: 'Apple.com Bill', category: 'Subscriptions', amount: 149_000, currency: 'IDR', source: 'CC BCA', account: 'CC BCA', status: 'failed' },
+    // Previous cycle samples (for pace & last-cycle comparison)
+    { id: 'demo-prev-1', occurred_at: atDaysAgo(28, 12, 30), title: 'Grand Lucky SCBD', category: 'Groceries', amount: 520_000, currency: 'IDR', source: 'CC BCA', account: 'CC BCA' },
+    { id: 'demo-prev-2', occurred_at: atDaysAgo(27, 19, 10), title: 'Union Plaza Senayan', category: 'Dining', amount: 380_000, currency: 'IDR', source: 'CC Mandiri', account: 'CC Mandiri' },
+    { id: 'demo-prev-3', occurred_at: atDaysAgo(26, 9, 15), title: 'Shell Super Senayan', category: 'Transport', amount: 280_000, currency: 'IDR', source: 'BCA', account: 'BCA' },
+    { id: 'demo-prev-4', occurred_at: atDaysAgo(24, 14, 0), title: 'PLN Token Listrik', category: 'Utilities', amount: 420_000, currency: 'IDR', source: 'BCA', account: 'BCA' },
+    { id: 'demo-prev-5', occurred_at: atDaysAgo(22, 18, 20), title: 'H&M Pondok Indah', category: 'Shopping', amount: 650_000, currency: 'IDR', source: 'CC BCA', account: 'CC BCA' },
+  ];
+
+  return {
+    overrides: {},
+    notes: {
+      'demo-3': 'Team lunch after sprint review',
+      'demo-8': 'Dinner with family',
+    },
+    shares: {
+      'demo-8': 0.5,
+    },
+    trades: [],
+    snapshots: [],
+    txRows,
+    label: '__auto__',
+    lastSyncedAt: syncedAt,
+    lastSyncStatus: 'no_new_data',
+    lastSyncCount: 15,
+    lastSyncLog: {
+      at: syncedAt,
+      outcome: 'no_new_data',
+      durationMs: 210,
+      matched: 15,
+      scanned: 0,
+      imported: 0,
+      skipped: 0,
+      duplicates: 0,
+      reversed: 0,
+      parseErrors: 0,
+      apiError: null,
+      errors: [],
+    },
+    settings: {
+      name: 'Kalaka',
+      onboardingDone: true,
+      quickStartDismissed: true,
+      fixedBills: [
+        { id: 'demo-bill-1', name: 'Biznet Home Internet', category: 'Utilities', amount: 425_000, dueDay: dueInDays(4), frequency: 'monthly' },
+        { id: 'demo-bill-2', name: 'Apartment Service Charge', category: 'Housing', amount: 1_250_000, dueDay: dueInDays(9), frequency: 'monthly' },
+      ],
+    },
+  };
+}
+
 function devLoad(): Dev {
   try {
-    return { overrides: {}, trades: [], snapshots: [], ...JSON.parse(localStorage.getItem(DEV_KEY) || '{}') };
+    const raw = localStorage.getItem(DEV_KEY);
+    if (!raw) {
+      const seed = buildPreviewSeed();
+      try {
+        localStorage.setItem(DEV_KEY, JSON.stringify(seed));
+      } catch {
+        /* ignore */
+      }
+      return seed;
+    }
+    const parsed = JSON.parse(raw) as Partial<Dev>;
+    if (!Array.isArray(parsed.txRows) || parsed.txRows.length === 0) {
+      const seed = buildPreviewSeed();
+      const merged: Dev = {
+        ...seed,
+        ...parsed,
+        txRows: seed.txRows,
+        notes: { ...(seed.notes ?? {}), ...(parsed.notes ?? {}) },
+        shares: { ...(seed.shares ?? {}), ...(parsed.shares ?? {}) },
+        label: parsed.label ?? seed.label,
+        lastSyncedAt: parsed.lastSyncedAt ?? seed.lastSyncedAt,
+        lastSyncStatus: parsed.lastSyncStatus ?? seed.lastSyncStatus,
+        lastSyncCount: parsed.lastSyncCount ?? seed.lastSyncCount,
+        lastSyncLog: parsed.lastSyncLog ?? seed.lastSyncLog,
+        settings: { ...(seed.settings as Record<string, unknown>), ...((parsed.settings as Record<string, unknown>) ?? {}) },
+      };
+      try {
+        localStorage.setItem(DEV_KEY, JSON.stringify(merged));
+      } catch {
+        /* ignore */
+      }
+      return merged;
+    }
+    return { overrides: {}, trades: [], snapshots: [], ...parsed };
   } catch {
-    return { overrides: {}, trades: [], snapshots: [] };
+    return buildPreviewSeed();
   }
 }
 
@@ -65,7 +187,7 @@ async function devApi(action: string, p: unknown): Promise<unknown> {
     return true;
   };
   const gmail = {
-    google_email: 'dev@localhost',
+    google_email: 'kalakarangga@gmail.com',
     label_name: (d.label as string) ?? null,
     last_synced_at: (d.lastSyncedAt as string) ?? null,
     last_sync_status: (d.lastSyncStatus as string) ?? null,
@@ -308,7 +430,7 @@ async function devApi(action: string, p: unknown): Promise<unknown> {
         days: 62,
         samples: [
           { from: 'BCA', subject: 'Internet Transaction Journal — Grand Lucky', date: 'Sat, 28 Nov' },
-          { from: 'Grab', subject: 'Your GrabFood E-Receipt · Saladstop', date: 'Fri, 27 Nov' },
+          { from: 'Grab', subject: 'Your GrabFood E-Receipt — SaladStop', date: 'Fri, 27 Nov' },
           { from: 'Tokopedia', subject: 'Pembayaran Tagihan Listrik Berhasil', date: 'Thu, 26 Nov' },
         ],
       };

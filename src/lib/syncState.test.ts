@@ -117,7 +117,7 @@ test('getSyncButtonState returns clear visual state for every sync outcome', () 
   );
   assert.equal(noNew.state, 'no_new_data');
   assert.equal(noNew.icon, 'check');
-  assert.equal(noNew.label, 'Synced · No new data');
+  assert.equal(noNew.label, 'All caught up');
 
   const okFreshLog: SyncLog = { ...noNewLog, outcome: 'ok', scanned: 2, imported: 2 };
   const okFresh = getSyncButtonState(
@@ -126,7 +126,7 @@ test('getSyncButtonState returns clear visual state for every sync outcome', () 
   );
   assert.equal(okFresh.state, 'ok');
   assert.equal(okFresh.tone, 'good');
-  assert.equal(okFresh.label, 'Synced · +2 new');
+  assert.equal(okFresh.label, 'Synced, +2 new');
 });
 
 test('formatSyncSummary produces distinct headlines for parse_error, no_new_data, and ok', () => {

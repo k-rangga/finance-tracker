@@ -49,3 +49,12 @@ Release: push to `main`. Vercel builds and deploys production automatically.
 
 - **Logo:** inline SVG Siberian husky mark in `src/components/Logo.tsx`.
 - **Settings** (sidebar → Settings): name, city, Maxie language, income, payday, currency, warning threshold, savings/invest %, market caps, USD rate.
+
+## Tone & UI copy guidelines
+
+Keep all user-facing copy **warm, calm, and conversational** — like a helpful companion rather than a technical dashboard:
+
+- **Never use middots (`·`)** to join UI text or metadata. Separate related details with clean left/right alignment, line breaks, natural commas, or a soft em-dash (`—`) instead.
+- **Speak in plain, everyday language.** Keep technical terms (such as OAuth scope names like `gmail.readonly`, cipher names like `AES-256`, or raw error codes) tucked inside optional privacy or log disclosures rather than in everyday views.
+- **Keep layouts tidy with clear lines and margins.** Separate distinct sections with subtle horizontal hairlines and consistent padding rather than stacking bordered boxes inside boxes.
+
