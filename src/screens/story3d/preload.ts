@@ -160,8 +160,10 @@ export function acquireCycleStory(
       zeroDays: config.zeroDays,
       plantStage: config.plantStage,
       plantWilted: config.plantWilted,
+      savingsMet: config.savingsMet,
       reducedMotion: config.reducedMotion,
       onPetMaxie: config.onPetMaxie,
+      onWorldTap: config.onWorldTap,
       onReady: config.onReady,
     });
     return scene;

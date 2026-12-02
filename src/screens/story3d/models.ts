@@ -20,7 +20,8 @@ export interface MaxieRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
   torsoChonkGroup: THREE.Group;
-  bellyPlump: THREE.Mesh;
+  torsoMesh: THREE.Mesh;
+  chestRuff: THREE.Mesh;
   neckMesh: THREE.Mesh;
   headGroup: THREE.Group;
   cheekL: THREE.Mesh;
@@ -210,6 +211,31 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     tPos.setXYZ(i, x, y, z);
   }
   torsoGeo.computeVertexNormals();
+  // Seamless chubby-belly morph target so treat fattening rounds out waist & ribcage naturally without mesh seams
+  const chonkPositions = new Float32Array(tPos.count * 3);
+  for (let i = 0; i < tPos.count; i++) {
+    const x = tPos.getX(i);
+    const y = tPos.getY(i);
+    const z = tPos.getZ(i);
+    const midZ = Math.exp(-Math.pow((z + 0.01) / 0.30, 2));
+    const lowerMask = smoothstep01((-y + 0.06) / 0.22);
+    const upperMask = smoothstep01((y - 0.02) / 0.18);
+    const flankMask = smoothstep01((Math.abs(x) - 0.03) / 0.16);
+    const barrelScale = 1 + 0.36 * midZ + 0.08 * Math.exp(-Math.pow(z / 0.42, 2));
+    const nx = x * barrelScale;
+    const ny = y - 0.132 * midZ * lowerMask - 0.026 * flankMask * midZ + 0.028 * midZ * upperMask;
+    const nz = z + Math.sign(z) * 0.028 * Math.exp(-Math.pow((Math.abs(z) - 0.25) / 0.22, 2));
+    chonkPositions[i * 3] = nx;
+    chonkPositions[i * 3 + 1] = ny;
+    chonkPositions[i * 3 + 2] = nz;
+  }
+  const chonkNormalGeo = torsoGeo.clone();
+  chonkNormalGeo.setAttribute('position', new THREE.Float32BufferAttribute(chonkPositions, 3));
+  chonkNormalGeo.computeVertexNormals();
+  torsoGeo.morphAttributes.position = [new THREE.Float32BufferAttribute(chonkPositions, 3)];
+  torsoGeo.morphAttributes.normal = [chonkNormalGeo.attributes.normal.clone()];
+  chonkNormalGeo.dispose();
+
   paintVertexColors(torsoGeo, (x, y, z, out) => {
     const n = furFeatherNoise(x, y, z) * 0.06;
     // Rich dark charcoal-black saddle wrapping cleanly down the flanks -> crisp snow-white belly & front chest bib
@@ -224,29 +250,15 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
       0.92;
     blendHuskyCoat(Math.max(bellyWhite, frontChestWhite) - vCollar + n, out);
   });
-  // Dedicated torso fullness container so treat fattening rounds out ribcage & belly without distorting legs or head
+  // Dedicated torso fullness container for subtle breath/belly-bounce modulation
   const torsoChonkGroup = new THREE.Group();
   bodyGroup.add(torsoChonkGroup);
 
   const torso = new THREE.Mesh(torsoGeo, furMat);
+  torso.updateMorphTargets();
   torso.castShadow = true;
   torso.receiveShadow = true;
   torsoChonkGroup.add(torso);
-
-  // Soft snow-white rounded belly fullness dome (tucked cleanly inside lean waist at scale 0, blooms smoothly when fed treats)
-  const bellyPlumpGeo = new THREE.SphereGeometry(0.205, 18, 14);
-  bellyPlumpGeo.scale(1.04, 0.88, 1.38);
-  paintVertexColors(bellyPlumpGeo, (x, y, z, out) => {
-    const n = furFeatherNoise(x, y, z) * 0.04;
-    const upperSide = smoothstep01((y - 0.04) / 0.14) * smoothstep01((Math.abs(x) - 0.09) / 0.11);
-    blendHuskyCoat(0.95 - upperSide * 0.65 + n, out);
-  });
-  const bellyPlump = new THREE.Mesh(bellyPlumpGeo, furMat);
-  bellyPlump.position.set(0, -0.045, -0.02);
-  bellyPlump.scale.setScalar(0.001);
-  bellyPlump.visible = false;
-  bellyPlump.castShadow = true;
-  torsoChonkGroup.add(bellyPlump);
 
   // 2. Smoothly integrated snow-white chest bib (no protruding side-shoulder lumps!)
   const chestRuffGeo = new THREE.SphereGeometry(0.194, 20, 16);
@@ -831,17 +843,29 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
   const legBR = makeHindLeg(0.128, -0.255);
   bodyGroup.add(legFL.hip, legFR.hip, legBL.hip, legBR.hip);
 
-  // 6. Two-Segment Plush Bottle-Brush Sickle Husky Tail (soft phase-delayed wave instead of rigid stick wag!)
+  // 6. Two-Segment Plush Bottle-Brush Sickle Husky Tail (high set, bright snow-white plume, unmistakable from front 3/4 views)
   const tailPivot = new THREE.Group();
-  tailPivot.position.set(0, 0.095, -0.43);
+  tailPivot.position.set(0, 0.115, -0.455);
   bodyGroup.add(tailPivot);
+
+  const tailRootTuftGeo = new THREE.SphereGeometry(0.088, 12, 10);
+  tailRootTuftGeo.scale(0.96, 0.94, 1.18);
+  paintVertexColors(tailRootTuftGeo, (x, y, z, out) => {
+    const n = furFeatherNoise(x, y, z) * 0.05;
+    const underside = smoothstep01((-y + 0.02) / 0.09) * 0.72;
+    blendHuskyCoat(0.18 + underside + n, out);
+  });
+  const tailRootTuft = new THREE.Mesh(tailRootTuftGeo, furMat);
+  tailRootTuft.position.set(0, 0.02, -0.02);
+  tailRootTuft.castShadow = true;
+  tailPivot.add(tailRootTuft);
 
   const tailLowerCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0, 0.1, -0.145),
-    new THREE.Vector3(0, 0.22, -0.205),
+    new THREE.Vector3(0, 0.115, -0.17),
+    new THREE.Vector3(0, 0.275, -0.255),
   ]);
-  const tailLowerGeo = new THREE.TubeGeometry(tailLowerCurve, 14, 0.082, 12, false);
+  const tailLowerGeo = new THREE.TubeGeometry(tailLowerCurve, 14, 0.095, 12, false);
   const tLowPos = tailLowerGeo.attributes.position as THREE.BufferAttribute;
   const cPt = new THREE.Vector3();
   const radial = new THREE.Vector3();
@@ -849,19 +873,20 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     const u = Math.min(1, Math.floor(i / 13) / 14);
     tailLowerCurve.getPointAt(u, cPt);
     radial.set(tLowPos.getX(i) - cPt.x, tLowPos.getY(i) - cPt.y, tLowPos.getZ(i) - cPt.z);
-    const plumeScale = 0.78 + Math.sin(u * Math.PI * 0.5) * 0.46;
+    const plumeScale = 0.85 + Math.sin(u * Math.PI * 0.5) * 0.52;
     tLowPos.setXYZ(
       i,
-      cPt.x + radial.x * plumeScale * 0.94,
+      cPt.x + radial.x * plumeScale * 0.96,
       cPt.y + radial.y * plumeScale,
-      cPt.z + radial.z * plumeScale * 1.12,
+      cPt.z + radial.z * plumeScale * 1.14,
     );
   }
   tailLowerGeo.computeVertexNormals();
   paintVertexColors(tailLowerGeo, (x, y, z, out) => {
     const n = furFeatherNoise(x, y, z) * 0.055;
-    const undersideWhite = smoothstep01((z + 0.12) / 0.16) * 0.85;
-    blendHuskyCoat(undersideWhite + n, out);
+    const undersideWhite = smoothstep01((z + 0.16) / 0.18) * 0.92;
+    const sideCream = smoothstep01((Math.abs(x) - 0.04) / 0.07) * 0.35;
+    blendHuskyCoat(Math.max(undersideWhite, sideCream) + n, out);
   });
   const tailBase = new THREE.Mesh(tailLowerGeo, furMat);
   tailBase.castShadow = true;
@@ -869,47 +894,47 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
 
   // Secondary articulated upper-plume pivot for fluid, plush tail follow-through
   const tailTipPivot = new THREE.Group();
-  tailTipPivot.position.set(0, 0.215, -0.2);
+  tailTipPivot.position.set(0, 0.265, -0.245);
   tailPivot.add(tailTipPivot);
 
   const tailUpperCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0, 0.145, 0.04),
-    new THREE.Vector3(0, 0.215, 0.215),
+    new THREE.Vector3(0, 0.165, 0.03),
+    new THREE.Vector3(0, 0.26, 0.235),
   ]);
-  const tailUpperGeo = new THREE.TubeGeometry(tailUpperCurve, 14, 0.082, 12, false);
+  const tailUpperGeo = new THREE.TubeGeometry(tailUpperCurve, 14, 0.095, 12, false);
   const tUpPos = tailUpperGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < tUpPos.count; i++) {
     const u = Math.min(1, Math.floor(i / 13) / 14);
     tailUpperCurve.getPointAt(u, cPt);
     radial.set(tUpPos.getX(i) - cPt.x, tUpPos.getY(i) - cPt.y, tUpPos.getZ(i) - cPt.z);
-    const plumeScale = 1.22 - u * 0.44;
+    const plumeScale = 1.28 - u * 0.42;
     tUpPos.setXYZ(
       i,
-      cPt.x + radial.x * plumeScale * 0.94,
+      cPt.x + radial.x * plumeScale * 0.96,
       cPt.y + radial.y * plumeScale,
-      cPt.z + radial.z * plumeScale * 1.12,
+      cPt.z + radial.z * plumeScale * 1.14,
     );
   }
   tailUpperGeo.computeVertexNormals();
   paintVertexColors(tailUpperGeo, (x, y, z, out) => {
     const n = furFeatherNoise(x, y, z) * 0.055;
-    const tipWhite = smoothstep01((y - 0.11) / 0.11) * smoothstep01((z - 0.05) / 0.15);
-    const undersideWhite = smoothstep01((z - 0.02) / 0.16) * 0.9;
+    const tipWhite = smoothstep01((y - 0.1) / 0.12) * smoothstep01((z - 0.02) / 0.16);
+    const undersideWhite = smoothstep01((z + 0.02) / 0.16) * 0.94;
     blendHuskyCoat(Math.max(tipWhite, undersideWhite) + n, out);
   });
   const tailUpper = new THREE.Mesh(tailUpperGeo, furMat);
   tailUpper.castShadow = true;
   tailTipPivot.add(tailUpper);
 
-  const tailTipGeo = new THREE.SphereGeometry(0.08, 12, 10);
-  tailTipGeo.scale(0.92, 0.94, 1.3);
+  const tailTipGeo = new THREE.SphereGeometry(0.092, 12, 10);
+  tailTipGeo.scale(0.96, 0.98, 1.32);
   paintVertexColors(tailTipGeo, (x, y, z, out) => {
     const n = furFeatherNoise(x, y, z) * 0.04;
-    blendHuskyCoat(0.92 + smoothstep01(z / 0.07) * 0.08 + n, out);
+    blendHuskyCoat(0.94 + smoothstep01(z / 0.07) * 0.06 + n, out);
   });
   const tailTip = new THREE.Mesh(tailTipGeo, furMat);
-  tailTip.position.set(0, 0.218, 0.225);
+  tailTip.position.set(0, 0.262, 0.245);
   tailTipPivot.add(tailTip);
 
   // Invisible simplified raycast proxy on layer 1 for effortless click-to-pet interaction
@@ -926,7 +951,8 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     root,
     bodyGroup,
     torsoChonkGroup,
-    bellyPlump,
+    torsoMesh: torso,
+    chestRuff,
     neckMesh,
     headGroup,
     cheekL,

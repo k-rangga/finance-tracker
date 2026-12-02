@@ -126,9 +126,12 @@ export interface StorySceneConfig {
   weather: WeatherMood;
   initialChapter: number;
   reducedMotion: boolean;
+  /** True when user hit their cycle savings target — bathes camp embers in warm golden boost. */
+  savingsMet?: boolean;
   /** When true, compiles shaders and renders 1 warmup frame without starting the RAF loop (used during boot preload). */
   paused?: boolean;
   onPetMaxie?: (reaction: MaxieReactionType) => void;
+  onWorldTap?: (kind: 'campfire' | 'lake' | 'bellyRub') => void;
   onReady?: () => void;
 }
 
@@ -428,6 +431,27 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+function createSoftMistTexture(): THREE.CanvasTexture | null {
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+    g.addColorStop(0, 'rgba(244, 248, 255, 0.9)');
+    g.addColorStop(0.55, 'rgba(235, 244, 255, 0.35)');
+    g.addColorStop(1, 'rgba(235, 244, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
 export class CycleStoryScene {
   private container: HTMLElement;
   private config: StorySceneConfig;
@@ -541,7 +565,20 @@ export class CycleStoryScene {
   private resizeObserver: ResizeObserver;
   private isPortrait = false;
 
-  // Pointer picking for petting Maxie
+  // Ambient liveliness (water ripples, morning/sunset lake mist, snout breath puffs) & world landmarks
+  private waterRipples: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; age: number; maxAge: number; maxScale: number }[] = [];
+  private lakeMist: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; baseX: number; baseZ: number; phase: number; speed: number }[] = [];
+  private mistTex: THREE.CanvasTexture | null = null;
+  private breathPuffs: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; age: number; velY: number; velFwd: number }[] = [];
+  private breathCooldown = 1.6;
+  private rainRippleCooldown = 0.35;
+  private campfireStokeTimer = 0;
+  private bellyBounceTimer = 0;
+  private smoothedGazeYaw = 0;
+  private campfireHitProxy!: THREE.Mesh;
+  private lakeHitProxy!: THREE.Mesh;
+
+  // Pointer picking for petting Maxie & world landmarks
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private downPos = { x: 0, y: 0 };
@@ -552,6 +589,8 @@ export class CycleStoryScene {
   // Pre-allocated scratch math objects (zero GC in loop)
   private tmpObj = new THREE.Object3D();
   private tmpVec = new THREE.Vector3();
+  private tmpDir = new THREE.Vector3();
+  private breathAnchorPos = new THREE.Vector3();
   private desiredCamPos = new THREE.Vector3();
   private desiredTarget = new THREE.Vector3();
   private desiredSky = new THREE.Color();
@@ -692,6 +731,7 @@ export class CycleStoryScene {
 
     this.smokeMesh = this.buildCampfireSmoke();
     this.buildLivingWildlife();
+    this.buildWorldLivelinessAndProxies();
 
     // 8. Build Articulated Maxie Husky with blended fur coat & 4-joint canine legs
     this.maxie = createMaxieHusky(this.textures, config.isChristmas);
@@ -709,22 +749,40 @@ export class CycleStoryScene {
     this.treatMesh.visible = false;
     this.scene.add(this.treatMesh);
 
-    // 10. Pointer interaction (click/tap Maxie for varied warm reactions!)
+    // 10. Pointer interaction (Maxie pet/belly-rub + Campfire stoke + Mirror Lake splash)
     this.raycaster.layers.set(1);
     this.onPointerDownBound = (e: PointerEvent) => {
       this.downPos.x = e.clientX;
       this.downPos.y = e.clientY;
     };
     this.onPointerMoveBound = (e: PointerEvent) => {
-      const hit = this.hitTestMaxie(e);
+      const hit = this.hitTestInteractive(e);
       this.renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
     };
     this.onPointerUpBound = (e: PointerEvent) => {
       const moved = Math.hypot(e.clientX - this.downPos.x, e.clientY - this.downPos.y);
       if (moved > 8) return;
-      if (this.hitTestMaxie(e)) {
-        const chosen = this.triggerReaction();
-        this.config.onPetMaxie?.(chosen);
+      const hit = this.hitTestInteractive(e);
+      if (!hit) return;
+      if (hit.kind === 'maxie') {
+        if (this.treatCount >= OVERFED_FLOAT_TREATS) {
+          this.bellyBounceTimer = 0.9;
+          this.overfedStruggleTimer = Math.max(this.overfedStruggleTimer, 0.95);
+          this.triggerReaction('happyHop');
+          this.config.onWorldTap?.('bellyRub');
+        } else {
+          const chosen = this.triggerReaction();
+          this.config.onPetMaxie?.(chosen);
+        }
+      } else if (hit.kind === 'campfire') {
+        this.campfireStokeTimer = 2.6;
+        this.spawnCampfireStokeSparks();
+        this.config.onWorldTap?.('campfire');
+      } else if (hit.kind === 'lake') {
+        this.spawnWaterRipple(hit.point.x, hit.point.z, 2.8, 1.8);
+        this.spawnWaterRipple(hit.point.x + 0.14, hit.point.z - 0.12, 1.9, 1.4);
+        this.nudgeFishSplash(hit.point.x, hit.point.z);
+        this.config.onWorldTap?.('lake');
       }
     };
     const dom = this.renderer.domElement;
@@ -2004,16 +2062,20 @@ export class CycleStoryScene {
     }
   }
 
-  /** Update user-data props (cairn count & meadow plant stage) without rebuilding the 3D valley. */
+  /** Update user-data props (cairn count, meadow plant stage, savings goal boost) without rebuilding the 3D valley. */
   public syncDynamicProps(opts: {
     zeroDays: number;
     plantStage: number;
     plantWilted: boolean;
+    savingsMet?: boolean;
     reducedMotion?: boolean;
   }) {
     if (this.disposed) return;
     if (opts.reducedMotion !== undefined) {
       this.config.reducedMotion = opts.reducedMotion;
+    }
+    if (opts.savingsMet !== undefined) {
+      this.config.savingsMet = opts.savingsMet;
     }
     const nextCairnCount = Math.max(1, Math.min(5, opts.zeroDays || 2));
     const prevCairnCount = Math.max(1, Math.min(5, this.config.zeroDays || 2));
@@ -2051,8 +2113,10 @@ export class CycleStoryScene {
       zeroDays: number;
       plantStage: number;
       plantWilted: boolean;
+      savingsMet?: boolean;
       reducedMotion: boolean;
       onPetMaxie?: (reaction: MaxieReactionType) => void;
+      onWorldTap?: (kind: 'campfire' | 'lake' | 'bellyRub') => void;
       onReady?: () => void;
     },
   ) {
@@ -2065,6 +2129,7 @@ export class CycleStoryScene {
     this.resizeObserver.observe(newContainer);
 
     this.config.onPetMaxie = opts.onPetMaxie;
+    this.config.onWorldTap = opts.onWorldTap;
     this.config.onReady = opts.onReady;
     this.syncDynamicProps(opts);
 
@@ -2072,6 +2137,9 @@ export class CycleStoryScene {
     this.chapter = Math.max(0, Math.min(CHAPTER_CAMERAS.length - 1, opts.chapter));
     this.cameraAutoGlide = true;
     this.reactionTimer = 0;
+    this.campfireStokeTimer = 0;
+    this.bellyBounceTimer = 0;
+    this.smoothedGazeYaw = 0;
     this.treatState = 'idle';
     this.treatTimer = 0;
     this.treatCount = 0;
@@ -2108,8 +2176,11 @@ export class CycleStoryScene {
     this.smoothChonk = 0;
     this.floatBlend = 0;
     this.overfedStruggleTimer = 0;
+    this.campfireStokeTimer = 0;
+    this.bellyBounceTimer = 0;
     this.treatMesh.visible = false;
     this.config.onPetMaxie = undefined;
+    this.config.onWorldTap = undefined;
     this.config.onReady = undefined;
     this.resizeObserver.unobserve(this.container);
     this.container = stagingEl;
@@ -2173,14 +2244,197 @@ export class CycleStoryScene {
     return reaction;
   }
 
-  private hitTestMaxie(e: PointerEvent): boolean {
+  private buildWorldLivelinessAndProxies() {
+    // 1. Expanding water ripple pool (raindrops, lake taps, splash moments)
+    const rippleGeo = new THREE.RingGeometry(0.11, 0.175, 24);
+    rippleGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 6; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#eff7ff',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(rippleGeo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.waterRipples.push({ mesh, mat, age: -1, maxAge: 1.6, maxScale: 2.6 });
+    }
+
+    // 2. Soft low drifting mist ribbons above Mirror Lake (active on morning, sunset, rain/storm)
+    this.mistTex = createSoftMistTexture();
+    const mistGeo = new THREE.PlaneGeometry(3.4, 1.85);
+    mistGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 4; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#f2f6fb',
+        map: this.mistTex ?? undefined,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(mistGeo, mat);
+      const baseX = LAKE_CENTER_X + (i - 1.5) * 1.45;
+      const baseZ = LAKE_CENTER_Z + ((i % 2 === 0 ? -1 : 1) * 0.95);
+      mesh.position.set(baseX, WATER_LEVEL + 0.09 + i * 0.04, baseZ);
+      mesh.rotation.y = i * 0.65;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.lakeMist.push({
+        mesh,
+        mat,
+        baseX,
+        baseZ,
+        phase: i * 1.55,
+        speed: 0.24 + i * 0.05,
+      });
+    }
+
+    // 3. Soft snout breath puffs for crisp alpine morning & starry night scenes
+    const breathGeo = new THREE.IcosahedronGeometry(0.052, 1);
+    for (let i = 0; i < 4; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#f4f8ff',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(breathGeo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.breathPuffs.push({ mesh, mat, age: -1, velY: 0.26, velFwd: 0.18 });
+    }
+
+    // 4. Invisible layer-1 hit proxies for tactile campfire stoking & lake splashing
+    const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
+    const fireProxyGeo = new THREE.SphereGeometry(0.95, 10, 8);
+    this.campfireHitProxy = new THREE.Mesh(fireProxyGeo, proxyMat);
+    this.campfireHitProxy.position.set(10.65, groundHeightAt(10.65, -4.25) + 0.52, -4.25);
+    this.campfireHitProxy.layers.set(1);
+    this.campfireHitProxy.name = 'CampfireHitProxy';
+    this.scene.add(this.campfireHitProxy);
+
+    const lakeProxyGeo = new THREE.CylinderGeometry(4.1, 4.1, 0.24, 16);
+    this.lakeHitProxy = new THREE.Mesh(lakeProxyGeo, proxyMat);
+    this.lakeHitProxy.position.set(LAKE_CENTER_X, WATER_LEVEL + 0.04, LAKE_CENTER_Z);
+    this.lakeHitProxy.layers.set(1);
+    this.lakeHitProxy.name = 'LakeHitProxy';
+    this.scene.add(this.lakeHitProxy);
+  }
+
+  private spawnWaterRipple(x: number, z: number, maxScale = 2.6, maxAge = 1.6) {
+    let slot = this.waterRipples.find(r => r.age < 0);
+    if (!slot) {
+      slot = this.waterRipples.reduce((oldest, cur) => (cur.age > oldest.age ? cur : oldest), this.waterRipples[0]);
+    }
+    if (!slot) return;
+    slot.age = 0;
+    slot.maxAge = maxAge;
+    slot.maxScale = maxScale;
+    slot.mesh.position.set(x, WATER_LEVEL + 0.036, z);
+    slot.mesh.scale.setScalar(0.35);
+    slot.mat.opacity = 0.45;
+    slot.mesh.visible = true;
+  }
+
+  private nudgeFishSplash(x: number, z: number) {
+    if (this.leapingFish.length === 0) return;
+    const motionMult = this.config.reducedMotion ? 0.2 : 1.0;
+    if (motionMult <= 0) return;
+    let best = this.leapingFish[0];
+    let bestD2 = Infinity;
+    for (const lf of this.leapingFish) {
+      const dx = lf.x - x;
+      const dz = lf.z - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = lf;
+      }
+    }
+    const cyc = (this.elapsed * motionMult + best.phase) % best.period;
+    if (cyc > 1.2) {
+      best.phase = Math.max(0, best.period - ((this.elapsed * motionMult) % best.period) + 0.04);
+    }
+  }
+
+  private spawnCampfireStokeSparks() {
+    this.sparkLife = 1.0;
+    this.sparkMesh.visible = true;
+    this.sparkMat.color.set('#ffb457');
+    for (let i = 0; i < this.sparkOrigins.length; i++) {
+      const a = (i / this.sparkOrigins.length) * Math.PI * 2 + (i % 3) * 0.28;
+      const r = 0.1 + (i % 4) * 0.08;
+      this.sparkOrigins[i].set(
+        this.fireOrigin.x + Math.cos(a) * r,
+        this.fireOrigin.y + 0.14 + (i % 3) * 0.08,
+        this.fireOrigin.z + Math.sin(a) * r,
+      );
+      this.sparkVels[i].set(
+        Math.cos(a) * (0.28 + (i % 3) * 0.12),
+        1.55 + (i % 4) * 0.36,
+        Math.sin(a) * (0.28 + (i % 3) * 0.12),
+      );
+    }
+  }
+
+  private computeAmbientGazeYaw(): number {
+    const mx = this.maxie.root.position.x;
+    const mz = this.maxie.root.position.z;
+    const myYaw = this.maxie.root.rotation.y;
+    let bestTarget: THREE.Vector3 | null = null;
+    let bestD2 = 34; // ~5.8m max notice radius
+
+    for (const bf of this.butterflies) {
+      const p = bf.rig.group.position;
+      const d2 = (p.x - mx) * (p.x - mx) + (p.z - mz) * (p.z - mz);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestTarget = p;
+      }
+    }
+    for (const lf of this.leapingFish) {
+      if (!lf.rig.group.visible) continue;
+      const p = lf.rig.group.position;
+      const d2 = (p.x - mx) * (p.x - mx) + (p.z - mz) * (p.z - mz);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestTarget = p;
+      }
+    }
+    for (const rb of this.rabbits) {
+      const p = rb.rig.group.position;
+      const d2 = (p.x - mx) * (p.x - mx) + (p.z - mz) * (p.z - mz);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestTarget = p;
+      }
+    }
+    if (!bestTarget) return 0;
+    const worldAngle = Math.atan2(bestTarget.x - mx, bestTarget.z - mz);
+    const rel = this.shortestAngleDelta(worldAngle, myYaw);
+    if (Math.abs(rel) > 1.25) return 0;
+    return THREE.MathUtils.clamp(rel * 0.45, -0.22, 0.22);
+  }
+
+  private hitTestInteractive(
+    e: PointerEvent,
+  ): { kind: 'maxie' | 'campfire' | 'lake'; point: THREE.Vector3 } | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return false;
+    if (rect.width <= 0 || rect.height <= 0) return null;
     this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObject(this.maxie.hitProxy, false);
-    return hits.length > 0;
+    const hits = this.raycaster.intersectObjects(
+      [this.maxie.hitProxy, this.campfireHitProxy, this.lakeHitProxy],
+      false,
+    );
+    if (hits.length === 0) return null;
+    const first = hits[0];
+    if (first.object === this.maxie.hitProxy) return { kind: 'maxie', point: first.point };
+    if (first.object === this.campfireHitProxy) return { kind: 'campfire', point: first.point };
+    if (first.object === this.lakeHitProxy) return { kind: 'lake', point: first.point };
+    return null;
   }
 
   private handleResize() {
@@ -2297,30 +2551,33 @@ export class CycleStoryScene {
     leg.paw.rotation.x = THREE.MathUtils.lerp(leg.paw.rotation.x, sPaw, sitWeight);
   }
 
-  /** Apply smooth body-fattening morph from treats eaten (plump torso, snow-white belly dome, wider stance, fuller cheeks). */
-  private applyChonkMorph(c: number) {
+  /** Apply seamless morph-target chubby belly fullness, chest puff, wider stance, and shifted plush tail root. */
+  private applyChonkMorph(c: number, bellySquish = 0) {
     const m = this.maxie;
-    m.torsoChonkGroup.scale.set(1 + 0.54 * c, 1 + 0.38 * c, 1 + 0.14 * c);
-    m.torsoChonkGroup.position.y = -0.042 * c;
-
-    m.bellyPlump.visible = c > 0.02;
-    if (m.bellyPlump.visible) {
-      m.bellyPlump.scale.set(0.46 + 0.74 * c, 0.4 + 0.78 * c, 0.44 + 0.72 * c);
-      m.bellyPlump.position.y = -0.045 - 0.04 * c;
+    const infl = m.torsoMesh.morphTargetInfluences;
+    if (infl && infl.length > 0) {
+      infl[0] = THREE.MathUtils.clamp(c, 0, 1.15);
     }
+    const bounceX = 1 + bellySquish * 0.075;
+    const bounceY = 1 - bellySquish * 0.065;
+    const bounceZ = 1 + bellySquish * 0.04;
+    m.torsoChonkGroup.scale.set(bounceX, bounceY, bounceZ);
+    m.torsoChonkGroup.position.y = -0.022 * c - bellySquish * 0.014;
 
-    const outset = 0.052 * c;
+    const outset = 0.072 * c;
     m.legFL.hip.position.x = -(0.126 + outset);
     m.legFR.hip.position.x = 0.126 + outset;
     m.legBL.hip.position.x = -(0.128 + outset);
     m.legBR.hip.position.x = 0.128 + outset;
 
-    const neckS = 1 + 0.2 * c;
+    const ruffS = 1 + 0.18 * c;
+    m.chestRuff.scale.set(ruffS, 1 + 0.12 * c, ruffS);
+    const neckS = 1 + 0.18 * c;
     m.neckMesh.scale.set(neckS, 1, neckS);
     const cheekS = 1 + 0.2 * c;
     m.cheekL.scale.setScalar(cheekS);
     m.cheekR.scale.setScalar(cheekS);
-    m.tailPivot.position.z = -0.43 - 0.05 * c;
+    m.tailPivot.position.set(0, 0.115 + 0.045 * c, -0.455 - 0.095 * c);
   }
 
   /** Calm, fluid two-segment Siberian Husky sickle-tail wave (natural speeds — never frantic). */
@@ -2409,7 +2666,20 @@ export class CycleStoryScene {
     this.smoothChonk = dt > 0 ? THREE.MathUtils.damp(this.smoothChonk, chonkProfile.chonk, chonkDamp, dt) : chonkProfile.chonk;
     const targetFloat = chonkProfile.isOverfedFloat ? 1 : 0;
     this.floatBlend = dt > 0 ? THREE.MathUtils.damp(this.floatBlend, targetFloat, 4.2, dt) : targetFloat;
-    this.applyChonkMorph(this.smoothChonk);
+    if (this.bellyBounceTimer > 0 && dt > 0) {
+      this.bellyBounceTimer = Math.max(0, this.bellyBounceTimer - dt);
+    }
+    const bellyBounceEnv =
+      this.bellyBounceTimer > 0
+        ? Math.sin((1 - this.bellyBounceTimer / 0.9) * Math.PI * 3) * (this.bellyBounceTimer / 0.9) * 0.9
+        : 0;
+    const breathSquish = Math.sin(t * 2.2) * 0.12 * this.smoothChonk * motionScale;
+    this.applyChonkMorph(this.smoothChonk, bellyBounceEnv + breathSquish);
+
+    if (dt > 0) {
+      const targetGaze = this.treatState === 'idle' && this.reactionTimer <= 0 ? this.computeAmbientGazeYaw() : 0;
+      this.smoothedGazeYaw = THREE.MathUtils.damp(this.smoothedGazeYaw, targetGaze, 3.2, dt);
+    }
 
     if (this.overfedStruggleTimer > 0) {
       this.overfedStruggleTimer = Math.max(0, this.overfedStruggleTimer - dt);
@@ -2844,7 +3114,7 @@ export class CycleStoryScene {
       m.bodyGroup.rotation.set(bodyPitch, 0, 0);
 
       const headPitch = -0.02 - bodyPitch * 0.72 + Math.sin(t * 0.75) * 0.028 - 0.08 * (tiltVal + waveVal);
-      const headYaw = Math.sin(t * 0.5) * 0.18 * motionScale + this.reactionTiltSign * 0.18 * tiltVal;
+      const headYaw = Math.sin(t * 0.5) * 0.16 * motionScale + this.smoothedGazeYaw * 0.75 + this.reactionTiltSign * 0.18 * tiltVal;
       const headRoll = Math.sin(t * 0.6) * 0.04 + this.reactionTiltSign * 0.42 * tiltVal + 0.14 * waveVal;
       m.headGroup.rotation.set(headPitch, headYaw, headRoll);
       this.applyTreatHeadOverlay(dt, headPitch, headYaw, headRoll);
@@ -2934,17 +3204,17 @@ export class CycleStoryScene {
       this.blendLegTowardSeated(m.legBL, bA1, bA2, bA3, sitPitch, -0.28, null, sb);
       this.blendLegTowardSeated(m.legBR, bA1, bA2, bA3, sitPitch, 0.28, null, sb);
 
-      // Counter-pitch head so Maxie sits tall & gazes warmly level at the campfire / meadow plant
+      // Counter-pitch head so Maxie sits tall & gazes warmly level at the campfire / meadow plant & valley wildlife
       const headPitch = -bodyPitch - 0.04 * sb + Math.sin(t * 0.85) * 0.028 - 0.09 * (tiltVal + waveVal);
-      const headYaw = Math.sin(t * 0.45) * 0.12 * motionScale + this.reactionTiltSign * 0.22 * tiltVal;
+      const headYaw = Math.sin(t * 0.45) * 0.12 * motionScale + this.smoothedGazeYaw + this.reactionTiltSign * 0.22 * tiltVal;
       const headRoll = Math.sin(t * 0.62) * 0.075 * motionScale + this.reactionTiltSign * 0.4 * tiltVal + 0.14 * waveVal;
       m.headGroup.rotation.set(headPitch, headYaw, headRoll);
       this.applyTreatHeadOverlay(dt, headPitch, headYaw, headRoll);
 
-      // Tail rests relaxed and low along the ground with a slow content sway
+      // Plush snow-white husky plume curls warmly around Maxie's flank when sitting so it remains unmistakably visible
       const sitTailFreq = isReacting ? 5.6 : isEating ? 5.2 : isCamp ? 1.75 : 2.35;
-      const sitTailAmp = isReacting ? 0.34 : isEating ? 0.28 : isCamp ? 0.13 : 0.17;
-      this.applyTailWag(t, THREE.MathUtils.lerp(0.04, -0.24, sb), 0.34 * sb, sitTailFreq, sitTailAmp);
+      const sitTailAmp = isReacting ? 0.34 : isEating ? 0.28 : isCamp ? 0.15 : 0.19;
+      this.applyTailWag(t, THREE.MathUtils.lerp(0.06, -0.06, sb), 0.72 * sb, sitTailFreq, sitTailAmp);
 
       m.earL.rotation.z = 0.11 + (tiltVal > 0 ? (this.reactionTiltSign > 0 ? 0.16 : -0.05) * tiltVal : isReacting ? 0.14 : 0.022 * Math.sin(t * 1.7));
       m.earR.rotation.z = -0.11 - (tiltVal > 0 ? (this.reactionTiltSign < 0 ? 0.16 : -0.05) * tiltVal : isReacting ? 0.14 : 0.022 * Math.sin(t * 1.7));
@@ -3058,12 +3328,18 @@ export class CycleStoryScene {
     const isCozyGlow = isNight || this.config.dayPhase === 'sunset' || isRainy;
     const rainLightBoost = isRainy && !isNight ? 1.6 : 0;
 
-    const targetFire = (day.fireBase + chCam.fireBoost + rainLightBoost) * flicker;
+    if (this.campfireStokeTimer > 0) {
+      this.campfireStokeTimer = Math.max(0, this.campfireStokeTimer - dt);
+    }
+    const stokeBoost = this.campfireStokeTimer > 0 ? Math.sin((1 - this.campfireStokeTimer / 2.6) * Math.PI) * 2.1 : 0;
+    const savingsBoost = this.config.savingsMet ? 0.55 : 0;
+
+    const targetFire = (day.fireBase + chCam.fireBoost + rainLightBoost + stokeBoost + savingsBoost) * flicker;
     const targetLantern = (day.lanternBase + chCam.lanternBoost + rainLightBoost) * (0.96 + Math.sin(t * 2.2) * 0.04);
     this.fireLight.intensity = THREE.MathUtils.damp(this.fireLight.intensity, targetFire, 5, dt);
     this.lanternLight.intensity = THREE.MathUtils.damp(this.lanternLight.intensity, targetLantern, 4, dt);
 
-    this.emberMat.emissiveIntensity = (isNight ? 1.85 : 1.25) + flicker * 0.4;
+    this.emberMat.emissiveIntensity = (isNight ? 1.85 : 1.25) + flicker * 0.4 + stokeBoost * 0.45 + savingsBoost * 0.35;
     this.tentInteriorMat.emissiveIntensity = isNight ? 1.35 + Math.sin(t * 3.2) * 0.06 : isCozyGlow || this.chapter === 2 ? 0.95 + Math.sin(t * 3.8) * 0.05 : 0.42;
     this.lanternGlowMat.emissiveIntensity = isNight ? 2.1 : isCozyGlow || this.chapter === 1 ? 1.5 : 0.65;
 
@@ -3079,12 +3355,90 @@ export class CycleStoryScene {
       p.rotation.x = Math.cos(t * 0.95 + i * 1.1) * 0.028 * breeze * motionMult;
     }
 
+    const flameScaleBoost = 1 + stokeBoost * 0.18 + savingsBoost * 0.14;
     for (let i = 0; i < this.flames.length; i++) {
       const f = this.flames[i];
-      const baseSc = i === 0 ? 0.52 : i === 1 ? 0.41 : 0.3;
+      const baseSc = (i === 0 ? 0.52 : i === 1 ? 0.41 : 0.3) * flameScaleBoost;
       f.scale.y = baseSc * (0.9 + Math.sin(t * (6.2 + i * 2.4) + i) * 0.14);
       f.rotation.y = t * (0.7 + i * 0.4);
       f.rotation.z = Math.sin(t * (3.8 + i * 1.4)) * 0.09 + 0.03 * breeze;
+    }
+
+    // Expanding lake ripples (raindrops & water taps)
+    if (this.precipKind === 'rain' && !this.config.reducedMotion) {
+      this.rainRippleCooldown -= dt;
+      if (this.rainRippleCooldown <= 0) {
+        this.rainRippleCooldown = 0.38;
+        const rx = LAKE_CENTER_X + Math.sin(t * 13.7) * 2.6;
+        const rz = LAKE_CENTER_Z + Math.cos(t * 9.3) * 1.8;
+        this.spawnWaterRipple(rx, rz, 1.35, 1.15);
+      }
+    }
+    for (let i = 0; i < this.waterRipples.length; i++) {
+      const rp = this.waterRipples[i];
+      if (rp.age < 0) continue;
+      rp.age += dt;
+      const u = rp.age / rp.maxAge;
+      if (u >= 1) {
+        rp.age = -1;
+        rp.mesh.visible = false;
+      } else {
+        rp.mesh.visible = true;
+        rp.mesh.scale.setScalar(0.35 + u * rp.maxScale);
+        rp.mat.opacity = Math.sin(u * Math.PI) * 0.42;
+      }
+    }
+
+    // Soft drifting mist over Mirror Lake during crisp morning, golden sunset, or rain
+    const showMist = this.config.dayPhase === 'morning' || this.config.dayPhase === 'sunset' || isRainy;
+    for (let i = 0; i < this.lakeMist.length; i++) {
+      const lm = this.lakeMist[i];
+      if (!showMist) {
+        lm.mesh.visible = false;
+        continue;
+      }
+      lm.mesh.visible = true;
+      lm.mesh.position.x = lm.baseX + Math.sin(t * lm.speed * motionMult + lm.phase) * 0.85;
+      lm.mesh.position.z = lm.baseZ + Math.cos(t * lm.speed * 0.7 * motionMult + lm.phase) * 0.42;
+      const baseAlpha = isRainy ? 0.2 : this.config.dayPhase === 'morning' ? 0.22 : 0.14;
+      lm.mat.opacity = baseAlpha * (0.78 + 0.22 * Math.sin(t * 0.65 + lm.phase));
+    }
+
+    // Subtle frosty breath puffs from Maxie's snout during crisp morning & alpine night
+    const showBreath = (this.config.dayPhase === 'morning' || isNight) && !this.config.reducedMotion;
+    if (showBreath) {
+      this.breathCooldown -= dt;
+      if (this.breathCooldown <= 0) {
+        this.breathCooldown = 2.35;
+        const slot = this.breathPuffs.find(b => b.age < 0);
+        if (slot) {
+          this.maxie.root.updateMatrixWorld();
+          this.maxie.snoutAnchor.getWorldPosition(this.breathAnchorPos);
+          this.tmpDir.set(0, 0.15, 1).applyQuaternion(this.maxie.root.quaternion).normalize();
+          slot.age = 0;
+          slot.mesh.position.copy(this.breathAnchorPos).addScaledVector(this.tmpDir, 0.08);
+          slot.mesh.scale.setScalar(0.5);
+          slot.mat.opacity = 0.26;
+          slot.mesh.visible = true;
+        }
+      }
+    }
+    for (let i = 0; i < this.breathPuffs.length; i++) {
+      const bp = this.breathPuffs[i];
+      if (bp.age < 0) continue;
+      bp.age += dt;
+      const u = bp.age / 1.15;
+      if (u >= 1) {
+        bp.age = -1;
+        bp.mesh.visible = false;
+      } else {
+        this.tmpDir.set(0, 0, 1).applyQuaternion(this.maxie.root.quaternion);
+        bp.mesh.position.x += this.tmpDir.x * bp.velFwd * dt;
+        bp.mesh.position.z += this.tmpDir.z * bp.velFwd * dt;
+        bp.mesh.position.y += bp.velY * dt;
+        bp.mesh.scale.setScalar(0.5 + u * 1.45);
+        bp.mat.opacity = Math.sin(u * Math.PI) * 0.24;
+      }
     }
 
     if (!this.config.reducedMotion) {
@@ -3410,7 +3764,8 @@ export class CycleStoryScene {
       const m = this.motes[i];
       let y = m.baseY + Math.sin(t * m.speed + m.phase) * m.amp * motionMult;
       if (m.isCampEmber) {
-        const rise = (t * 0.42 * m.speed + m.phase) % 2.4;
+        const emberBoost = (this.campfireStokeTimer > 0 ? 1.55 : 1.0) * (this.config.savingsMet ? 1.22 : 1.0);
+        const rise = (t * 0.42 * m.speed * emberBoost + m.phase) % (2.4 * emberBoost);
         y = groundHeightAt(m.baseX, m.baseZ) + 0.35 + rise;
       }
       const x = m.baseX + Math.cos(t * m.speed * 0.6 + m.phase) * m.amp * 0.7 * motionMult;
@@ -3500,6 +3855,7 @@ export class CycleStoryScene {
 
     this.controls.dispose();
     this.textures.dispose();
+    this.mistTex?.dispose();
     this.envRT.dispose();
 
     this.scene.traverse(obj => {

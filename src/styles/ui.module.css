@@ -8813,6 +8813,8 @@ button.sxTile:active:not(:disabled),
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.015em;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 .storyCamBtn {
   width: 34px;
@@ -8824,6 +8826,8 @@ button.sxTile:active:not(:disabled),
   display: grid;
   place-items: center;
   cursor: pointer;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   transition: background-color 0.18s ease, opacity 0.18s ease;
 }
 .storyCamBtn:hover:not(:disabled) {
@@ -8847,6 +8851,8 @@ button.sxTile:active:not(:disabled),
   font-size: 12px;
   font-weight: 550;
   cursor: pointer;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   transition: background-color 0.18s ease;
 }
 .storyDockToggle:hover {
@@ -8862,6 +8868,8 @@ button.sxTile:active:not(:disabled),
   display: grid;
   place-items: center;
   cursor: pointer;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   transition: background-color 0.18s ease;
 }
 .storyClose:hover {
@@ -8874,7 +8882,7 @@ button.sxTile:active:not(:disabled),
   margin-top: 10px;
   padding: 6px 13px;
   border-radius: 999px;
-  background: rgba(29, 24, 20, 0.86);
+  background: rgba(29, 24, 20, 0.84);
   border: 1px solid rgba(232, 180, 134, 0.32);
   color: #faf3e8;
   display: inline-flex;
@@ -8883,7 +8891,29 @@ button.sxTile:active:not(:disabled),
   font-size: 12px;
   font-weight: 550;
   pointer-events: none;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   animation: storyHintFade 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.storyExploreHint {
+  position: relative;
+  z-index: 2;
+  align-self: center;
+  margin-top: 10px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(29, 24, 20, 0.76);
+  border: 1px solid rgba(255, 247, 236, 0.18);
+  color: rgba(251, 246, 238, 0.9);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  animation: storyHintFade 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .storyDockWrap {
   position: relative;
@@ -8907,9 +8937,11 @@ button.sxTile:active:not(:disabled),
   gap: 12px;
   padding: 16px 18px 14px;
   border-radius: 22px;
-  background: rgba(27, 23, 20, 0.9);
+  background: rgba(27, 23, 20, 0.84);
   border: 1px solid rgba(255, 247, 236, 0.15);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 .storyMiniBar {
   pointer-events: auto;
@@ -8918,9 +8950,11 @@ button.sxTile:active:not(:disabled),
   gap: 6px;
   padding: 5px;
   border-radius: 999px;
-  background: rgba(27, 23, 20, 0.88);
+  background: rgba(27, 23, 20, 0.82);
   border: 1px solid rgba(255, 247, 236, 0.15);
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 .storyMiniTitleBtn {
   height: 34px;
@@ -14097,7 +14131,7 @@ button.sumPulsePill:hover {
   padding: 0 11px;
   border-radius: 999px;
   border: 1px solid rgba(255, 241, 221, 0.28);
-  background: rgba(181, 96, 64, 0.88);
+  background: rgba(181, 96, 64, 0.86);
   color: #fffaf3;
   display: inline-flex;
   align-items: center;
@@ -14106,6 +14140,8 @@ button.sumPulsePill:hover {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   transition: background-color 0.18s ease, transform 0.14s ease;
 }
 .storyTreatBtn:hover {
@@ -14114,7 +14150,7 @@ button.sumPulsePill:hover {
 .storyTreatBtn:active {
   transform: scale(0.96);
 }
-@media (max-width: 520px) {
+@media (max-width: 560px) {
   .storyTreatText {
     display: none;
   }

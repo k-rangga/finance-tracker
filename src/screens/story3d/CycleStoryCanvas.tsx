@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { WeatherMood } from '../../lib/atmosphere';
 import { dayBackdropCss, type CycleStoryScene, type DayPhase, type MaxieReactionType } from './CycleStoryScene';
 import { acquireCycleStory, isCycleStoryPreloaded, releaseCycleStory } from './preload';
@@ -11,17 +11,20 @@ export interface CycleStoryCanvasProps {
   plantStage: number;
   plantWilted: boolean;
   isChristmas: boolean;
+  savingsMet?: boolean;
   reactionSeq: number;
   treatSeq?: number;
   resetCamSeq: number;
   onPetMaxie?: (reaction: MaxieReactionType) => void;
+  onWorldTap?: (kind: 'campfire' | 'lake' | 'bellyRub') => void;
+  fallback?: ReactNode;
   className?: string;
 }
 
 /**
  * Stable React wrapper around CycleStoryScene.
  * Claims the pre-warmed 3D scene compiled during the boot loading screen for instant zero-lag opening,
- * and parks it paused (0% CPU/GPU) when closed so reopening is also instantaneous.
+ * parks it paused (0% CPU/GPU) when closed, and falls back smoothly if WebGL is unavailable or lost.
  */
 export function CycleStoryCanvas({
   chapter,
@@ -31,19 +34,25 @@ export function CycleStoryCanvas({
   plantStage,
   plantWilted,
   isChristmas,
+  savingsMet = false,
   reactionSeq,
   treatSeq = 0,
   resetCamSeq,
   onPetMaxie,
+  onWorldTap,
+  fallback,
   className,
 }: CycleStoryCanvasProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<CycleStoryScene | null>(null);
   const [ready, setReady] = useState(() => isCycleStoryPreloaded());
+  const [webglFailed, setWebglFailed] = useState(false);
   const onPetRef = useRef(onPetMaxie);
   onPetRef.current = onPetMaxie;
+  const onWorldTapRef = useRef(onWorldTap);
+  onWorldTapRef.current = onWorldTap;
 
-  const initialRef = useRef({ chapter, dayPhase, weather, zeroDays, plantStage, plantWilted, isChristmas });
+  const initialRef = useRef({ chapter, dayPhase, weather, zeroDays, plantStage, plantWilted, isChristmas, savingsMet });
   const prevReactionRef = useRef(reactionSeq);
   const prevTreatRef = useRef(treatSeq);
   const prevResetRef = useRef(resetCamSeq);
@@ -53,6 +62,12 @@ export function CycleStoryCanvas({
     if (!el) return;
     let cancelled = false;
     let frameId: number | null = null;
+    let canvasEl: HTMLCanvasElement | null = null;
+
+    const handleContextLost = (e: Event) => {
+      e.preventDefault?.();
+      if (!cancelled) setWebglFailed(true);
+    };
 
     const mountScene = () => {
       if (cancelled || !mountRef.current) return;
@@ -60,22 +75,30 @@ export function CycleStoryCanvas({
         typeof window !== 'undefined' &&
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 
-      const init = initialRef.current;
-      const controller = acquireCycleStory(mountRef.current, {
-        zeroDays: init.zeroDays,
-        plantStage: init.plantStage,
-        plantWilted: init.plantWilted,
-        isChristmas: init.isChristmas,
-        dayPhase: init.dayPhase,
-        weather: init.weather,
-        initialChapter: init.chapter,
-        reducedMotion,
-        onPetMaxie: reaction => onPetRef.current?.(reaction),
-        onReady: () => {
-          if (!cancelled) setReady(true);
-        },
-      });
-      sceneRef.current = controller;
+      try {
+        const init = initialRef.current;
+        const controller = acquireCycleStory(mountRef.current, {
+          zeroDays: init.zeroDays,
+          plantStage: init.plantStage,
+          plantWilted: init.plantWilted,
+          isChristmas: init.isChristmas,
+          dayPhase: init.dayPhase,
+          weather: init.weather,
+          initialChapter: init.chapter,
+          savingsMet: init.savingsMet,
+          reducedMotion,
+          onPetMaxie: reaction => onPetRef.current?.(reaction),
+          onWorldTap: kind => onWorldTapRef.current?.(kind),
+          onReady: () => {
+            if (!cancelled) setReady(true);
+          },
+        });
+        sceneRef.current = controller;
+        canvasEl = mountRef.current.querySelector('canvas');
+        canvasEl?.addEventListener('webglcontextlost', handleContextLost);
+      } catch {
+        if (!cancelled) setWebglFailed(true);
+      }
     };
 
     // If already pre-warmed during boot, attach synchronously on frame 0 for zero lag;
@@ -89,12 +112,17 @@ export function CycleStoryCanvas({
     return () => {
       cancelled = true;
       if (frameId !== null) cancelAnimationFrame(frameId);
+      canvasEl?.removeEventListener('webglcontextlost', handleContextLost);
       if (sceneRef.current) {
         releaseCycleStory(sceneRef.current);
         sceneRef.current = null;
       }
     };
   }, []);
+
+  useEffect(() => {
+    sceneRef.current?.syncDynamicProps({ zeroDays, plantStage, plantWilted, savingsMet });
+  }, [zeroDays, plantStage, plantWilted, savingsMet]);
 
   useEffect(() => {
     sceneRef.current?.setChapter(chapter);
@@ -127,15 +155,29 @@ export function CycleStoryCanvas({
       style={{ background: dayBackdropCss(dayPhase) }}
       aria-label="Interactive 3D scene of Maxie's cycle valley"
     >
-      <div
-        ref={mountRef}
-        style={{
-          width: '100%',
-          height: '100%',
-          opacity: ready ? 1 : 0,
-          transition: 'opacity 180ms ease-out',
-        }}
-      />
+      {webglFailed && fallback ? (
+        <div
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'grid',
+            placeItems: 'center',
+            padding: '24px',
+          }}
+        >
+          <div style={{ width: 'min(380px, 90vw)', opacity: 0.96 }}>{fallback}</div>
+        </div>
+      ) : (
+        <div
+          ref={mountRef}
+          style={{
+            width: '100%',
+            height: '100%',
+            opacity: ready ? 1 : 0,
+            transition: 'opacity 180ms ease-out',
+          }}
+        />
+      )}
     </div>
   );
 }

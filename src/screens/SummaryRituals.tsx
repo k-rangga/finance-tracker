@@ -403,6 +403,7 @@ export function CycleStoryModal({
   onClose: () => void;
 }) {
   const { short, full, settings, update, ofIncome } = useSettings();
+  const isId = settings.maxieLanguage === 'id';
   const { atmosphere, now } = useLiveAtmosphere();
   const [idx, setIdx] = useState(0);
   const [dir, setDir] = useState<-1 | 0 | 1>(0);
@@ -414,6 +415,7 @@ export function CycleStoryModal({
   const [treatSeq, setTreatSeq] = useState(0);
   const [soundOn, setSoundOn] = useState(false);
   const [resetCamSeq, setResetCamSeq] = useState(0);
+  const [showExploreHint, setShowExploreHint] = useState(() => !storage.get<boolean>('moneyTracker.storyExploreHintSeen', false));
   const [petNote, setPetNote] = useState<{ text: string; icon: string } | null>(null);
   const petTimerRef = useRef<number | null>(null);
   const audioRef = useRef<ValleyAmbientAudio | null>(null);
@@ -426,6 +428,22 @@ export function CycleStoryModal({
     pawShake: 0,
   });
   const cardSwipeRef = useRef<{ x: number; y: number } | null>(null);
+
+  const dismissExploreHint = useCallback(() => {
+    setShowExploreHint(prev => {
+      if (!prev) return false;
+      storage.set('moneyTracker.storyExploreHintSeen', true);
+      return false;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    treatCursorRef.current = 0;
+    if (!showExploreHint) return;
+    const t = window.setTimeout(dismissExploreHint, 4500);
+    return () => window.clearTimeout(t);
+  }, [open, showExploreHint, dismissExploreHint]);
 
   const dayPhase = useMemo(() => {
     const base = resolveDayPhase(now.getHours());
@@ -450,48 +468,92 @@ export function CycleStoryModal({
   const triggerPetNote = useCallback(
     (reaction: MaxieReactionType) => {
       haptic('tap', settings.quietMode);
-      const reactions: Record<MaxieReactionType, { icon: string; lines: string[] }> = {
-        happyHop: {
-          icon: IC.sparkle,
-          lines: [
-            'Maxie gives a happy little hop.',
-            'A bright bounce from Maxie beside you.',
-            'Maxie perks up with a joyful spring.',
-          ],
-        },
-        playBow: {
-          icon: IC.heart,
-          lines: [
-            'Maxie bows low, ready to play.',
-            'A playful stretch and warm tail wag.',
-            'Maxie drops into a cheerful play bow.',
-          ],
-        },
-        happySpin: {
-          icon: IC.leaf,
-          lines: [
-            'Maxie twirls around in delight.',
-            'A cozy little spin with happy paws.',
-            'Maxie does a joyful turn in the breeze.',
-          ],
-        },
-        headTilt: {
-          icon: IC.heart,
-          lines: [
-            'Maxie tilts an ear and listens closely.',
-            'A curious little head tilt from Maxie.',
-            'Maxie looks over with gentle eyes.',
-          ],
-        },
-        pawShake: {
-          icon: IC.thumbUp,
-          lines: [
-            'Maxie lifts a friendly paw to say hi.',
-            'A warm paw wave from your trail buddy.',
-            'Maxie offers a gentle paw shake.',
-          ],
-        },
-      };
+      dismissExploreHint();
+      const reactions: Record<MaxieReactionType, { icon: string; lines: string[] }> = isId
+        ? {
+            happyHop: {
+              icon: IC.sparkle,
+              lines: [
+                'Maxie melompat kecil dengan gembira.',
+                'Lompatan ceria dari Maxie di sampingmu.',
+                'Maxie tampak bersemangat dan ceria.',
+              ],
+            },
+            playBow: {
+              icon: IC.heart,
+              lines: [
+                'Maxie membungkuk siap bermain.',
+                'Regangan santai dengan kibasan ekor hangat.',
+                'Maxie mengajakmu bermain sejenak.',
+              ],
+            },
+            happySpin: {
+              icon: IC.leaf,
+              lines: [
+                'Maxie berputar riang menikmati angin lembah.',
+                'Putaran kecil dengan kaki-kaki ceria.',
+                'Maxie berputar senang di dekatmu.',
+              ],
+            },
+            headTilt: {
+              icon: IC.heart,
+              lines: [
+                'Maxie memiringkan telinga dan menyimakmu.',
+                'Gerakan kepala ingin tahu yang menggemaskan.',
+                'Maxie menatapmu dengan tenang.',
+              ],
+            },
+            pawShake: {
+              icon: IC.thumbUp,
+              lines: [
+                'Maxie mengangkat cakarnya menyapamu.',
+                'Sapaan hangat dari teman perjalananmu.',
+                'Maxie mengulurkan kaki kecilnya dengan ramah.',
+              ],
+            },
+          }
+        : {
+            happyHop: {
+              icon: IC.sparkle,
+              lines: [
+                'Maxie gives a happy little hop.',
+                'A bright bounce from Maxie beside you.',
+                'Maxie perks up with a joyful spring.',
+              ],
+            },
+            playBow: {
+              icon: IC.heart,
+              lines: [
+                'Maxie bows low, ready to play.',
+                'A playful stretch and warm tail wag.',
+                'Maxie drops into a cheerful play bow.',
+              ],
+            },
+            happySpin: {
+              icon: IC.leaf,
+              lines: [
+                'Maxie twirls around in delight.',
+                'A cozy little spin with happy paws.',
+                'Maxie does a joyful turn in the breeze.',
+              ],
+            },
+            headTilt: {
+              icon: IC.heart,
+              lines: [
+                'Maxie tilts an ear and listens closely.',
+                'A curious little head tilt from Maxie.',
+                'Maxie looks over with gentle eyes.',
+              ],
+            },
+            pawShake: {
+              icon: IC.thumbUp,
+              lines: [
+                'Maxie lifts a friendly paw to say hi.',
+                'A warm paw wave from your trail buddy.',
+                'Maxie offers a gentle paw shake.',
+              ],
+            },
+          };
       const entry = reactions[reaction];
       const cursor = petLineCursorRef.current[reaction] ?? 0;
       const text = entry.lines[cursor % entry.lines.length];
@@ -500,17 +562,61 @@ export function CycleStoryModal({
       if (petTimerRef.current) window.clearTimeout(petTimerRef.current);
       petTimerRef.current = window.setTimeout(() => setPetNote(null), 2600);
     },
-    [settings.quietMode],
+    [settings.quietMode, isId, dismissExploreHint],
+  );
+
+  const handleWorldTap = useCallback(
+    (kind: 'campfire' | 'lake' | 'bellyRub') => {
+      dismissExploreHint();
+      if (kind === 'campfire') {
+        haptic('tap', settings.quietMode);
+        setPetNote({
+          icon: IC.sparkle,
+          text: isId
+            ? 'Kamu mengaduk api unggun — bara hangat menari ke udara.'
+            : 'You stoke the campfire — warm embers swirl into the air.',
+        });
+      } else if (kind === 'lake') {
+        haptic('tap', settings.quietMode);
+        setPetNote({
+          icon: IC.leaf,
+          text: isId
+            ? 'Riak tenang menyebar di Danau Cermin dan ikan melompat di dekatmu.'
+            : 'Ripples fan across Mirror Lake as an alpine fish arcs nearby.',
+        });
+      } else {
+        haptic('success', settings.quietMode);
+        setPetNote({
+          icon: IC.heart,
+          text: isId
+            ? 'Perut buncit Maxie membal gemas! Terlalu kenyang untuk melangkah.'
+            : 'Maxie’s round belly bounces gently! Too cozy and full to budge.',
+        });
+      }
+      if (petTimerRef.current) window.clearTimeout(petTimerRef.current);
+      petTimerRef.current = window.setTimeout(() => setPetNote(null), 2800);
+    },
+    [settings.quietMode, isId, dismissExploreHint],
   );
 
   const giveTreat = useCallback(() => {
     haptic('success', settings.quietMode);
+    dismissExploreHint();
     setTreatSeq(n => n + 1);
     audioRef.current?.playTreatChime();
     treatCursorRef.current += 1;
     const count = treatCursorRef.current;
-    const text =
-      count === 1
+    const text = isId
+      ? count === 1
+        ? 'Maxie menangkap biskuit oat di udara dan mengunyah dengan senang.'
+        : count === 2
+          ? 'Camilan renyah! Perut Maxie mulai terlihat membulat manis.'
+          : count === 3
+            ? 'Nyam nyam! Maxie makin tembam dan langkahnya mulai santai.'
+            : count === 4
+              ? 'Kenyang dan gembul! Langkah Maxie sekarang pelan dan berat.'
+              : 'Maxie kekenyangan dengan bahagia — melayang rendah dan tidak mau beranjak.'
+      : count === 1
         ? 'Maxie tracks the biscuit, catches it mid-air, and munches happily.'
         : count === 2
           ? 'Crunchy oat treat! Maxie’s belly is getting a cozy little roundness.'
@@ -522,7 +628,7 @@ export function CycleStoryModal({
     setPetNote({ text, icon: IC.bone });
     if (petTimerRef.current) window.clearTimeout(petTimerRef.current);
     petTimerRef.current = window.setTimeout(() => setPetNote(null), 3200);
-  }, [settings.quietMode]);
+  }, [settings.quietMode, isId, dismissExploreHint]);
 
   const toggleSound = useCallback(() => {
     haptic('tick', settings.quietMode);
@@ -719,11 +825,17 @@ export function CycleStoryModal({
   prompts.push('target');
   const activePrompt = prompts[slot % prompts.length];
   const gentleTarget = b.safeDay > 0 ? Math.round(b.safeDay * 0.85) : 0;
-  const voteReply: Record<JoyVote, string> = {
-    worth: 'Spending on what you truly enjoy is always worth it.',
-    everyday: 'Got it, part of your natural flow.',
-    skip: 'Small moments of noticing add up kindly over time.',
-  };
+  const voteReply: Record<JoyVote, string> = isId
+    ? {
+        worth: 'Belanja untuk hal yang benar-benar kamu nikmati selalu sepadan.',
+        everyday: 'Siap, tercatat sebagai bagian dari ritme harianmu.',
+        skip: 'Kesadaran kecil seperti ini pelan-pelan membawa hasil besar.',
+      }
+    : {
+        worth: 'Spending on what you truly enjoy is always worth it.',
+        everyday: 'Got it, part of your natural flow.',
+        skip: 'Small moments of noticing add up kindly over time.',
+      };
 
   const copyCalmFlex = () => {
     const text = buildShareableFlexSummary({
@@ -744,62 +856,110 @@ export function CycleStoryModal({
     });
   };
 
+  const savingsMet = SAVINGS_TARGET_PCT > 0 && b.savedPct >= SAVINGS_TARGET_PCT;
+
   const cards = [
     {
-      chapterName: 'Pine Ridge',
-      kicker: `Day ${cycle.dayN} of ${cycle.cycleDays}`,
-      title: stats.zeroDays >= 2 ? `${stats.zeroDays} quiet days so far` : 'Finding your gentle rhythm',
-      body:
-        stats.peakVal > 0
+      chapterName: isId ? 'Puncak Pinus' : 'Pine Ridge',
+      kicker: isId ? `Hari ${cycle.dayN} dari ${cycle.cycleDays}` : `Day ${cycle.dayN} of ${cycle.cycleDays}`,
+      title: isId
+        ? stats.zeroDays >= 2
+          ? `${stats.zeroDays} hari tenang sejauh ini`
+          : 'Menemukan ritme yang nyaman'
+        : stats.zeroDays >= 2
+          ? `${stats.zeroDays} quiet days so far`
+          : 'Finding your gentle rhythm',
+      body: isId
+        ? stats.peakVal > 0
+          ? `Hari-hari tenangmu menyeimbangkan ${dayMonth(cycle.dateOf(stats.peakIdx))} (${short(stats.peakVal)}).`
+          : 'Awal siklus yang tenang — nikmati langkah yang santai.'
+        : stats.peakVal > 0
           ? `Your calm days softly balance out ${dayMonth(cycle.dateOf(stats.peakIdx))} (${short(stats.peakVal)}).`
           : 'An unhurried start to the month — enjoy the open trail.',
       chips: [
-        { label: 'Quiet days', val: String(stats.zeroDays) },
-        { label: 'Daily pace', val: `${short(b.velDay)}/day` },
+        { label: isId ? 'Hari tenang' : 'Quiet days', val: String(stats.zeroDays) },
+        { label: isId ? 'Ritme harian' : 'Daily pace', val: isId ? `${short(b.velDay)}/hari` : `${short(b.velDay)}/day` },
       ],
       interactive: false,
       showFlex: false,
     },
     {
-      chapterName: 'Mirror Lake',
-      kicker: 'Your favorites',
-      title: stats.favSpot ? `${stats.favSpot.name} is your usual spot` : 'Your everyday favorites',
-      body: stats.improved
-        ? `${stats.improved.name} is ${stats.improved.pct}% lighter than last cycle — a lovely quiet win.`
-        : stats.topVar
-          ? `Most everyday spend went to ${stats.topVar.name} (${full(stats.topVar.spent)}).`
-          : 'Your favorite places will show up here as the month unfolds.',
+      chapterName: isId ? 'Danau Cermin' : 'Mirror Lake',
+      kicker: isId ? 'Favoritmu' : 'Your favorites',
+      title: isId
+        ? stats.favSpot
+          ? `${stats.favSpot.name} sering jadi pilihanmu`
+          : 'Pengeluaran rutin favorit'
+        : stats.favSpot
+          ? `${stats.favSpot.name} is your usual spot`
+          : 'Your everyday favorites',
+      body: isId
+        ? stats.improved
+          ? `${stats.improved.name} lebih hemat ${stats.improved.pct}% dari siklus lalu — kemajuan yang tenang.`
+          : stats.topVar
+            ? `Porsi terbesar pengeluaran harian ada di ${stats.topVar.name} (${full(stats.topVar.spent)}).`
+            : 'Tempat favoritmu akan terlihat di sini seiring berjalannya siklus.'
+        : stats.improved
+          ? `${stats.improved.name} is ${stats.improved.pct}% lighter than last cycle — a lovely quiet win.`
+          : stats.topVar
+            ? `Most everyday spend went to ${stats.topVar.name} (${full(stats.topVar.spent)}).`
+            : 'Your favorite places will show up here as the month unfolds.',
       chips: [
-        ...(stats.favSpot ? [{ label: 'Visits', val: `${stats.favSpot.count} times` }] : []),
-        ...(stats.topVar ? [{ label: 'Top category', val: stats.topVar.name }] : []),
+        ...(stats.favSpot
+          ? [
+              {
+                label: isId ? 'Kunjungan' : 'Visits',
+                val: isId
+                  ? `${stats.favSpot.count} kali`
+                  : `${stats.favSpot.count} ${stats.favSpot.count === 1 ? 'time' : 'times'}`,
+              },
+            ]
+          : []),
+        ...(stats.topVar ? [{ label: isId ? 'Kategori utama' : 'Top category', val: stats.topVar.name }] : []),
       ],
       interactive: false,
       showFlex: false,
     },
     {
-      chapterName: 'Campfire',
-      kicker: `${cycle.daysLeft + 1} ${cycle.daysLeft === 0 ? 'day' : 'days'} to payday`,
-      title: stats.left >= 0 ? `${short(stats.left)} left for the rest` : `${short(-stats.left)} gently over plan`,
-      body:
-        SAVINGS_TARGET_PCT > 0 && b.savedPct >= SAVINGS_TARGET_PCT
+      chapterName: isId ? 'Api Unggun' : 'Campfire',
+      kicker: isId ? `${cycle.daysLeft + 1} hari menuju gajian` : `${cycle.daysLeft + 1} ${cycle.daysLeft === 0 ? 'day' : 'days'} to payday`,
+      title: isId
+        ? stats.left >= 0
+          ? `Tersisa ${short(stats.left)} hingga akhir`
+          : `Melewati rencana ${short(-stats.left)}`
+        : stats.left >= 0
+          ? `${short(stats.left)} left for the rest`
+          : `${short(-stats.left)} gently over plan`,
+      body: isId
+        ? savingsMet
+          ? `Target tabungan tercapai di ${Math.round(b.savedPct)}%. Melaju santai menuju ${dayMonth(cycle.next)}.`
+          : stats.left >= 0
+            ? `Sekitar ${short(b.safeDay)} per hari menjaga langkahmu tenang sampai ${dayMonth(cycle.next)}.`
+            : `Beberapa hari yang ringan akan menormalkan ritmemu sebelum ${dayMonth(cycle.next)}.`
+        : savingsMet
           ? `Savings goal met at ${Math.round(b.savedPct)}%. Cruise easily into ${dayMonth(cycle.next)}.`
           : stats.left >= 0
             ? `Around ${short(b.safeDay)} a day carries you calmly to ${dayMonth(cycle.next)}.`
             : `A couple of light days will bring you smoothly back by ${dayMonth(cycle.next)}.`,
       chips: [
-        { label: 'Saved', val: `${Math.round(b.savedPct)}%` },
+        { label: isId ? 'Tertabung' : 'Saved', val: `${Math.round(b.savedPct)}%` },
         ...(wealth && wealth.runwayMonths > 0
-          ? [{ label: 'Runway', val: `${wealth.runwayMonths.toFixed(1)} mo` }]
-          : [{ label: 'Safe daily', val: short(b.safeDay) }]),
+          ? [{ label: isId ? 'Dana aman' : 'Runway', val: isId ? `${wealth.runwayMonths.toFixed(1)} bln` : `${wealth.runwayMonths.toFixed(1)} mo` }]
+          : [{ label: isId ? 'Batas harian' : 'Safe daily', val: short(b.safeDay) }]),
       ],
       interactive: false,
       showFlex: true,
     },
     {
-      chapterName: 'Meadow',
-      kicker: 'Daily check-in',
-      title:
-        activePrompt === 'joy' && targetTx
+      chapterName: isId ? 'Padang Rumput' : 'Meadow',
+      kicker: isId ? 'Refleksi harian' : 'Daily check-in',
+      title: isId
+        ? activePrompt === 'joy' && targetTx
+          ? `Bagaimana rasanya membeli ${tidyName(targetTx.title)}?`
+          : activePrompt === 'curiosity'
+            ? 'Akhir pekan dan hari kerja'
+            : 'Catatan lembut hari ini'
+        : activePrompt === 'joy' && targetTx
           ? `How did ${tidyName(targetTx.title)} feel?`
           : activePrompt === 'curiosity'
             ? 'Weekends and weekdays'
@@ -837,7 +997,7 @@ export function CycleStoryModal({
         data-own-gestures
         role="dialog"
         aria-modal="true"
-        aria-label="Story of your cycle"
+        aria-label={isId ? 'Cerita siklusmu' : 'Story of your cycle'}
       >
         {/* Full-bleed interactive Three.js 3D viewport matching live daytime & weather */}
         <CycleStoryCanvas
@@ -849,24 +1009,35 @@ export function CycleStoryModal({
           plantStage={vignetteMeta.plantStage}
           plantWilted={vignetteMeta.plantWilted}
           isChristmas={vignetteMeta.isChristmas}
+          savingsMet={savingsMet}
           reactionSeq={reactionSeq}
           treatSeq={treatSeq}
           resetCamSeq={resetCamSeq}
           onPetMaxie={triggerPetNote}
+          onWorldTap={handleWorldTap}
+          fallback={
+            <VignetteSvg
+              scene={vignetteMeta.scene}
+              weather={atmosphere.weather}
+              plantStage={vignetteMeta.plantStage}
+              plantWilted={vignetteMeta.plantWilted}
+              isChristmas={vignetteMeta.isChristmas}
+            />
+          }
           className={s.storyCanvasStage}
         />
 
         {/* Tidy top bar: 4 chapter progress segments + compact controls */}
         <div className={s.storyTop}>
           <div className={s.storyTopInner}>
-            <div className={s.storyDots} role="tablist" aria-label="Story chapters">
+            <div className={s.storyDots} role="tablist" aria-label={isId ? 'Bab cerita' : 'Story chapters'}>
               {cards.map((c, i) => (
                 <button
                   key={c.chapterName}
                   type="button"
                   role="tab"
                   aria-selected={i === idx}
-                  aria-label={`Chapter ${i + 1}: ${c.chapterName}`}
+                  aria-label={isId ? `Bab ${i + 1}: ${c.chapterName}` : `Chapter ${i + 1}: ${c.chapterName}`}
                   className={s.storyDot}
                   data-active={i === idx || undefined}
                   data-past={i < idx || undefined}
@@ -879,20 +1050,28 @@ export function CycleStoryModal({
               <button
                 type="button"
                 className={s.storyTreatBtn}
-                aria-label="Give Maxie a treat"
-                title={stats.zeroDays > 0 ? `Toss a biscuit (${stats.zeroDays} quiet days earned)` : 'Toss a biscuit to Maxie'}
+                aria-label={isId ? 'Beri Maxie camilan' : 'Give Maxie a treat'}
+                title={
+                  isId
+                    ? stats.zeroDays > 0
+                      ? `Lempar biskuit (${stats.zeroDays} hari tenang terkumpul)`
+                      : 'Lempar biskuit untuk Maxie'
+                    : stats.zeroDays > 0
+                      ? `Toss a biscuit (${stats.zeroDays} quiet days earned)`
+                      : 'Toss a biscuit to Maxie'
+                }
                 onClick={giveTreat}
               >
                 <Icon d={IC.bone} size={14} />
-                <span className={s.storyTreatText}>Treat</span>
+                <span className={s.storyTreatText}>{isId ? 'Camilan' : 'Treat'}</span>
               </button>
               <button
                 type="button"
                 className={s.storyCamBtn}
                 data-on={soundOn || undefined}
                 aria-pressed={soundOn}
-                aria-label={soundOn ? 'Mute valley ambience' : 'Play gentle valley ambience'}
-                title={soundOn ? 'Mute ambience' : 'Gentle valley ambience'}
+                aria-label={soundOn ? (isId ? 'Matikan suara lembah' : 'Mute valley ambience') : isId ? 'Putar suara lembah' : 'Play gentle valley ambience'}
+                title={soundOn ? (isId ? 'Matikan suara' : 'Mute ambience') : isId ? 'Suara alam lembah' : 'Gentle valley ambience'}
                 onClick={toggleSound}
               >
                 <Icon d={soundOn ? IC.volume : IC.volumeOff} size={14} />
@@ -900,8 +1079,8 @@ export function CycleStoryModal({
               <button
                 type="button"
                 className={s.storyCamBtn}
-                aria-label="Re-center view"
-                title="Re-center view"
+                aria-label={isId ? 'Atur ulang sudut pandang' : 'Re-center view'}
+                title={isId ? 'Atur ulang sudut pandang' : 'Re-center view'}
                 onClick={() => {
                   haptic('tick', settings.quietMode);
                   setResetCamSeq(n => n + 1);
@@ -913,30 +1092,39 @@ export function CycleStoryModal({
                 type="button"
                 className={s.storyDockToggle}
                 aria-expanded={dockOpen}
-                aria-label={dockOpen ? 'Hide card' : 'Show card'}
-                title={dockOpen ? 'Hide card (H)' : 'Show card (H)'}
+                aria-label={dockOpen ? (isId ? 'Sembunyikan kartu' : 'Hide card') : isId ? 'Tampilkan kartu' : 'Show card'}
+                title={dockOpen ? (isId ? 'Sembunyikan kartu (H)' : 'Hide card (H)') : isId ? 'Tampilkan kartu (H)' : 'Show card (H)'}
                 onClick={() => {
                   haptic('tick', settings.quietMode);
                   setDockOpen(v => !v);
                 }}
               >
                 <Icon d={dockOpen ? IC.chevDown : IC.chevUp} size={14} />
-                <span className={s.storyToggleText}>{dockOpen ? 'Hide' : 'Show'}</span>
+                <span className={s.storyToggleText}>{dockOpen ? (isId ? 'Tutup' : 'Hide') : isId ? 'Buka' : 'Show'}</span>
               </button>
-              <button type="button" className={s.storyClose} aria-label="Close story" onClick={onClose}>
+              <button type="button" className={s.storyClose} aria-label={isId ? 'Tutup cerita' : 'Close story'} onClick={onClose}>
                 <Icon d={IC.close} size={15} />
               </button>
             </div>
           </div>
         </div>
 
-        {/* Gentle whisper when tapping Maxie directly in 3D */}
-        {petNote && (
+        {/* Gentle whisper when tapping Maxie or landmarks in 3D, or one-time explore discovery chip */}
+        {petNote ? (
           <div className={s.storyPetToast} role="status" aria-live="polite">
             <Icon d={petNote.icon} size={13} />
             <span>{petNote.text}</span>
           </div>
-        )}
+        ) : showExploreHint ? (
+          <button type="button" className={s.storyExploreHint} onClick={dismissExploreHint}>
+            <Icon d={IC.sparkle} size={12} />
+            <span>
+              {isId
+                ? 'Ketuk Maxie, api unggun, atau danau untuk berinteraksi'
+                : 'Tap Maxie, the campfire, or lake to explore'}
+            </span>
+          </button>
+        ) : null}
 
         {/* Tidy collapsible bottom card (swipeable on mobile) */}
         <div className={`${s.storyDockWrap} ${dockOpen ? '' : s.storyDockCollapsed}`}>
@@ -958,7 +1146,7 @@ export function CycleStoryModal({
                         setSlot(n => n + 1);
                       }}
                     >
-                      Another prompt
+                      {isId ? 'Ganti topik' : 'Another prompt'}
                     </button>
                   )}
                 </div>
@@ -981,7 +1169,7 @@ export function CycleStoryModal({
                       <div className={s.storyPillRow}>
                         <button type="button" className={s.storyPill} data-active={flexCopied || undefined} onClick={copyCalmFlex}>
                           <Icon d={flexCopied ? IC.check : IC.copy} size={13} />
-                          <span>{flexCopied ? 'Copied' : 'Share progress'}</span>
+                          <span>{flexCopied ? (isId ? 'Tersalin' : 'Copied') : isId ? 'Bagikan progres' : 'Share progress'}</span>
                         </button>
                       </div>
                     )}
@@ -989,15 +1177,21 @@ export function CycleStoryModal({
                 ) : activePrompt === 'joy' && targetTx ? (
                   <>
                     <p className={s.storyText}>
-                      {full(targetTx.net)} in {targetTx.cat}.
+                      {full(targetTx.net)} {isId ? 'di' : 'in'} {targetTx.cat}.
                     </p>
-                    <div className={s.storyPillRow} role="group" aria-label="Rate how this spend felt">
+                    <div className={s.storyPillRow} role="group" aria-label={isId ? 'Nilai pengeluaran ini' : 'Rate how this spend felt'}>
                       {(
-                        [
-                          ['worth', 'Worth it'],
-                          ['everyday', 'Everyday'],
-                          ['skip', 'Skip next time'],
-                        ] as [JoyVote, string][]
+                        (isId
+                          ? [
+                              ['worth', 'Sepadan'],
+                              ['everyday', 'Wajar harian'],
+                              ['skip', 'Lewati lain kali'],
+                            ]
+                          : [
+                              ['worth', 'Worth it'],
+                              ['everyday', 'Everyday'],
+                              ['skip', 'Skip next time'],
+                            ]) as [JoyVote, string][]
                       ).map(([k, label]) => (
                         <button
                           key={k}
@@ -1013,8 +1207,8 @@ export function CycleStoryModal({
                     </div>
                     {vote === 'skip' && (
                       <div className={s.storySubGroup}>
-                        <span className={s.storyNote}>What sparked it?</span>
-                        <div className={s.storyPillRow} role="group" aria-label="Impulse trigger">
+                        <span className={s.storyNote}>{isId ? 'Apa pemicunya?' : 'What sparked it?'}</span>
+                        <div className={s.storyPillRow} role="group" aria-label={isId ? 'Pemicu impulsif' : 'Impulse trigger'}>
                           {IMPULSE_TRIGGERS.map(tr => (
                             <button
                               key={tr.key}
@@ -1036,7 +1230,11 @@ export function CycleStoryModal({
                 ) : activePrompt === 'curiosity' ? (
                   !revealed ? (
                     <>
-                      <p className={s.storyText}>Want to see how your weekends compare to weekdays?</p>
+                      <p className={s.storyText}>
+                        {isId
+                          ? 'Ingin lihat perbandingan pengeluaran akhir pekan dan hari kerja?'
+                          : 'Want to see how your weekends compare to weekdays?'}
+                      </p>
                       <div className={s.storyPillRow}>
                         <button
                           type="button"
@@ -1047,7 +1245,7 @@ export function CycleStoryModal({
                             setReactionSeq(n => n + 1);
                           }}
                         >
-                          See the split
+                          {isId ? 'Lihat perbandingan' : 'See the split'}
                         </button>
                       </div>
                     </>
@@ -1055,12 +1253,28 @@ export function CycleStoryModal({
                     <div className={s.storyReveal}>
                       <p className={s.storyText}>
                         {stats.rhythm.weAvg > stats.rhythm.wdAvg * 1.15 ? (
-                          <>
-                            Weekends average <strong>{short(stats.rhythm.weAvg)}/day</strong>, weekdays <strong>{short(stats.rhythm.wdAvg)}/day</strong>.
-                          </>
+                          isId ? (
+                            <>
+                              Rata-rata akhir pekan <strong>{short(stats.rhythm.weAvg)}/hari</strong>, hari kerja <strong>{short(stats.rhythm.wdAvg)}/hari</strong>.
+                            </>
+                          ) : (
+                            <>
+                              Weekends average <strong>{short(stats.rhythm.weAvg)}/day</strong>, weekdays <strong>{short(stats.rhythm.wdAvg)}/day</strong>.
+                            </>
+                          )
                         ) : stats.rhythm.wdAvg > stats.rhythm.weAvg * 1.15 ? (
+                          isId ? (
+                            <>
+                              Rata-rata hari kerja <strong>{short(stats.rhythm.wdAvg)}/hari</strong>, akhir pekan <strong>{short(stats.rhythm.weAvg)}/hari</strong>.
+                            </>
+                          ) : (
+                            <>
+                              Weekdays average <strong>{short(stats.rhythm.wdAvg)}/day</strong>, weekends <strong>{short(stats.rhythm.weAvg)}/day</strong>.
+                            </>
+                          )
+                        ) : isId ? (
                           <>
-                            Weekdays average <strong>{short(stats.rhythm.wdAvg)}/day</strong>, weekends <strong>{short(stats.rhythm.weAvg)}/day</strong>.
+                            Seimbang — hari kerja (<strong>{short(stats.rhythm.wdAvg)}/hari</strong>) dan akhir pekan (<strong>{short(stats.rhythm.weAvg)}/hari</strong>) nyaris sama.
                           </>
                         ) : (
                           <>
@@ -1074,14 +1288,26 @@ export function CycleStoryModal({
                   <>
                     <p className={s.storyText}>
                       {stats.left >= 0 && gentleTarget > 0 ? (
-                        <>
-                          Staying under <strong>{short(gentleTarget)}</strong> today saves an extra <strong>{short(b.safeDay - gentleTarget)}</strong> before payday.
-                        </>
+                        isId ? (
+                          <>
+                            Menjaga di bawah <strong>{short(gentleTarget)}</strong> hari ini menambah simpanan <strong>{short(b.safeDay - gentleTarget)}</strong> sebelum gajian.
+                          </>
+                        ) : (
+                          <>
+                            Staying under <strong>{short(gentleTarget)}</strong> today saves an extra <strong>{short(b.safeDay - gentleTarget)}</strong> before payday.
+                          </>
+                        )
+                      ) : isId ? (
+                        <>Satu hari yang ringan hari ini membuat sisa siklus terasa lebih lapang.</>
                       ) : (
                         <>One calm, light day today softens the rest of your cycle.</>
                       )}
                     </p>
-                    <span className={s.storyNote}>No pressure — small easy days carry the whole month.</span>
+                    <span className={s.storyNote}>
+                      {isId
+                        ? 'Tanpa tekanan — hari-hari sederhana membawa ketenangan sepanjang siklus.'
+                        : 'No pressure — small easy days carry the whole month.'}
+                    </span>
                   </>
                 )}
               </div>
@@ -1091,12 +1317,12 @@ export function CycleStoryModal({
                 <div className={s.storyFootBtns}>
                   {idx > 0 && (
                     <button type="button" className={s.storyBtnGhost} onClick={() => goCard(idx - 1)}>
-                      Back
+                      {isId ? 'Kembali' : 'Back'}
                     </button>
                   )}
                   {idx < cards.length - 1 ? (
                     <button type="button" className={s.storyBtnPrimary} onClick={() => goCard(idx + 1)}>
-                      Next
+                      {isId ? 'Lanjut' : 'Next'}
                     </button>
                   ) : (
                     <button
@@ -1107,7 +1333,7 @@ export function CycleStoryModal({
                         onClose();
                       }}
                     >
-                      Back to Summary
+                      {isId ? 'Kembali ke Ringkasan' : 'Back to Summary'}
                     </button>
                   )}
                 </div>
@@ -1119,7 +1345,7 @@ export function CycleStoryModal({
                 type="button"
                 className={s.storyCamBtn}
                 disabled={idx === 0}
-                aria-label="Previous chapter"
+                aria-label={isId ? 'Bab sebelumnya' : 'Previous chapter'}
                 onClick={() => goCard(idx - 1)}
               >
                 <Icon d={IC.chevLeft} size={15} />
@@ -1139,7 +1365,7 @@ export function CycleStoryModal({
                 type="button"
                 className={s.storyCamBtn}
                 disabled={idx === cards.length - 1}
-                aria-label="Next chapter"
+                aria-label={isId ? 'Bab berikutnya' : 'Next chapter'}
                 onClick={() => goCard(idx + 1)}
               >
                 <Icon d={IC.chevRight} size={15} />
