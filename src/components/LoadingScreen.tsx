@@ -4,12 +4,15 @@ import { Logo, type MaxieMood } from './Logo';
 import { IC, Icon } from './Icon';
 import { getBootReflections, pickBootReflection, readBootHint } from '../lib/bootHint';
 import type { BootDestination, BootSyncState } from '../lib/data';
+import { useIsPhone } from '../lib/media';
 import { isCycleStoryPreloaded, preloadCycleStory } from '../screens/story3d/preload';
 
 const MIN_PROGRESS_MS = 1800;
 const MAX_PROGRESS_MS = 5500;
 const PORTAL_REVEAL_DELAY_MS = 240;
 const PORTAL_TOTAL_MS = 1040;
+const PORTAL_MOBILE_REVEAL_MS = 120;
+const PORTAL_MOBILE_TOTAL_MS = 560;
 const RING_RADIUS = 56;
 const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
@@ -81,6 +84,7 @@ export function LoadingScreen({
   onSkipSync?: (dest?: BootDestination) => void;
 }) {
   const hint = useMemo(() => readBootHint(), []);
+  const phone = useIsPhone();
   const id = hint?.lang === 'id';
   const maskId = useId();
   const gradId = useId();
@@ -190,15 +194,17 @@ export function LoadingScreen({
         return;
       }
 
+      const revealDelay = phone ? PORTAL_MOBILE_REVEAL_MS : PORTAL_REVEAL_DELAY_MS;
+      const totalDuration = phone ? PORTAL_MOBILE_TOTAL_MS : PORTAL_TOTAL_MS;
       const tReveal = window.setTimeout(() => {
         onEntering?.();
-      }, PORTAL_REVEAL_DELAY_MS);
+      }, revealDelay);
       const tDone = window.setTimeout(() => {
         doneCb(dest);
-      }, PORTAL_TOTAL_MS);
+      }, totalDuration);
       enterTimers.current.push(tReveal, tDone);
     },
-    [enteringPortal, onEntering, onEnter, onSkipSync],
+    [enteringPortal, onEntering, onEnter, onSkipSync, phone],
   );
 
   // Allow Enter / Space once ready to trigger the cinematic portal entry.
@@ -348,55 +354,76 @@ export function LoadingScreen({
   );
 
   const screenRef = useRef<HTMLDivElement>(null);
-  const targetRef = useRef({ x: 50, y: 42 });
-  const curRef = useRef({ x: 50, y: 42 });
+  const spotlightRef = useRef<HTMLDivElement>(null);
+  const spotlightRafRef = useRef(0);
+  const targetRef = useRef({ x: 0, y: 0 });
+  const curRef = useRef({ x: 0, y: 0 });
   const [ripples, setRipples] = useState<{ id: number; x: number; y: number }[]>([]);
 
-  // Smoothly interpolate the warm ambient glow toward pointer (web) or phone tilt (mobile).
-  useEffect(() => {
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) return;
-
-    let raf = 0;
+  const scheduleSpotlight = useCallback(() => {
+    if (phone || spotlightRafRef.current) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const tick = () => {
       const c = curRef.current;
       const t = targetRef.current;
-      c.x += (t.x - c.x) * 0.1;
-      c.y += (t.y - c.y) * 0.1;
-      if (screenRef.current) {
-        screenRef.current.style.setProperty('--gx', `${c.x.toFixed(2)}%`);
-        screenRef.current.style.setProperty('--gy', `${c.y.toFixed(2)}%`);
+      c.x += (t.x - c.x) * 0.14;
+      c.y += (t.y - c.y) * 0.14;
+      if (spotlightRef.current) {
+        spotlightRef.current.style.transform = `translate3d(${c.x.toFixed(1)}px, ${c.y.toFixed(1)}px, 0)`;
       }
-      raf = requestAnimationFrame(tick);
+      if (Math.hypot(t.x - c.x, t.y - c.y) >= 0.4) {
+        spotlightRafRef.current = requestAnimationFrame(tick);
+      } else {
+        c.x = t.x;
+        c.y = t.y;
+        if (spotlightRef.current) {
+          spotlightRef.current.style.transform = `translate3d(${c.x.toFixed(1)}px, ${c.y.toFixed(1)}px, 0)`;
+        }
+        spotlightRafRef.current = 0;
+      }
     };
-    raf = requestAnimationFrame(tick);
+    spotlightRafRef.current = requestAnimationFrame(tick);
+  }, [phone]);
 
-    const onOrient = (e: DeviceOrientationEvent) => {
-      if (e.gamma == null && e.beta == null) return;
-      const gx = Math.min(86, Math.max(14, 50 + ((e.gamma ?? 0) / 35) * 36));
-      const gy = Math.min(78, Math.max(16, 44 + (((e.beta ?? 45) - 45) / 32) * 30));
-      targetRef.current = { x: gx, y: gy };
-    };
-    window.addEventListener('deviceorientation', onOrient, true);
-
+  // Place desktop spotlight cleanly on initial paint and sleep RAF whenever idle or on phones.
+  useEffect(() => {
+    if (phone) {
+      if (spotlightRafRef.current) {
+        cancelAnimationFrame(spotlightRafRef.current);
+        spotlightRafRef.current = 0;
+      }
+      return;
+    }
+    const r = screenRef.current?.getBoundingClientRect();
+    const x = (r?.width ?? window.innerWidth) * 0.5;
+    const y = (r?.height ?? window.innerHeight) * 0.42;
+    targetRef.current = { x, y };
+    curRef.current = { x, y };
+    if (spotlightRef.current) {
+      spotlightRef.current.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+    }
     return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener('deviceorientation', onOrient, true);
+      if (spotlightRafRef.current) {
+        cancelAnimationFrame(spotlightRafRef.current);
+        spotlightRafRef.current = 0;
+      }
     };
-  }, []);
+  }, [phone]);
 
   const moveGlow = (clientX: number, clientY: number) => {
+    if (phone) return;
     const el = screenRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const x = Math.min(95, Math.max(5, ((clientX - r.left) / Math.max(1, r.width)) * 100));
-    const y = Math.min(95, Math.max(5, ((clientY - r.top) / Math.max(1, r.height)) * 100));
+    const x = Math.min(r.width, Math.max(0, clientX - r.left));
+    const y = Math.min(r.height, Math.max(0, clientY - r.top));
     targetRef.current = { x, y };
+    scheduleSpotlight();
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (enteringPortal) return;
-    moveGlow(e.clientX, e.clientY);
+    if (!phone && e.pointerType !== 'touch') moveGlow(e.clientX, e.clientY);
     const el = screenRef.current;
     if (el) {
       const r = el.getBoundingClientRect();
@@ -405,10 +432,6 @@ export function LoadingScreen({
       const rid = Date.now() + Math.random();
       setRipples(prev => [...prev.slice(-3), { id: rid, x, y }]);
       setTimeout(() => setRipples(prev => prev.filter(p => p.id !== rid)), 950);
-    }
-    const DOE = window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> } | undefined;
-    if (typeof DOE?.requestPermission === 'function') {
-      DOE.requestPermission().catch(() => {});
     }
   };
 
@@ -435,42 +458,21 @@ export function LoadingScreen({
       }}
       onPointerDown={handlePointerDown}
     >
-      {/* Studio title-card + GTA-6 / Rockstar-inspired Maxie husky emblem portal fly-through mask */}
-      {enteringPortal && (
-        <div className={s.bootPortal} aria-hidden="true">
-          <div className={s.bootPortalVignette} />
-          <div className={s.bootPortalFlare} />
-          <svg className={s.bootPortalSvg} viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice">
-            <defs>
-              <linearGradient id={gradId} x1="15%" y1="10%" x2="85%" y2="90%">
-                <stop offset="0%" stopColor="var(--clay)" />
-                <stop offset="55%" stopColor="var(--amber)" />
-                <stop offset="100%" stopColor="var(--clay)" />
-              </linearGradient>
-              <mask id={maskId}>
-                <rect x="-250" y="-250" width="600" height="600" fill="white" />
-                <g className={s.bootPortalCutout}>
-                  <g transform="translate(50 50) scale(0.22) translate(-32 -32)" fill="black">
-                    <path d={MAXIE_LEFT_EAR} />
-                    <path d={MAXIE_RIGHT_EAR} />
-                    <path d={MAXIE_FACE} />
-                  </g>
-                </g>
-              </mask>
-            </defs>
-            <rect
-              x="-250"
-              y="-250"
-              width="600"
-              height="600"
-              fill="var(--bg)"
-              mask={`url(#${maskId})`}
-              className={s.bootPortalBackdrop}
-            />
-            <g className={s.bootPortalRim}>
+      {/* GPU-composited mobile cross-fade emblem OR full desktop SVG mask zoom portal */}
+      {enteringPortal &&
+        (phone ? (
+          <div className={s.bootPortalMobile} aria-hidden="true">
+            <div className={s.bootPortalMobileBackdrop} />
+            <svg className={s.bootPortalMobileEmblem} viewBox="0 0 64 64">
+              <defs>
+                <linearGradient id={gradId} x1="15%" y1="10%" x2="85%" y2="90%">
+                  <stop offset="0%" stopColor="var(--clay)" />
+                  <stop offset="55%" stopColor="var(--amber)" />
+                  <stop offset="100%" stopColor="var(--clay)" />
+                </linearGradient>
+              </defs>
               <g
-                transform="translate(50 50) scale(0.22) translate(-32 -32)"
-                fill="none"
+                fill="color-mix(in srgb, var(--clay) 10%, transparent)"
                 stroke={`url(#${gradId})`}
                 strokeWidth="2.1"
                 strokeLinejoin="round"
@@ -480,18 +482,67 @@ export function LoadingScreen({
                 <path d={MAXIE_RIGHT_EAR} />
                 <path d={MAXIE_FACE} />
               </g>
-            </g>
-          </svg>
-          <div className={s.bootPortalWordmark}>
-            <span>MAXIE</span>
+            </svg>
+            <div className={s.bootPortalWordmark}>
+              <span>MAXIE</span>
+            </div>
           </div>
-        </div>
-      )}
+        ) : (
+          <div className={s.bootPortal} aria-hidden="true">
+            <div className={s.bootPortalVignette} />
+            <div className={s.bootPortalFlare} />
+            <svg className={s.bootPortalSvg} viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <linearGradient id={gradId} x1="15%" y1="10%" x2="85%" y2="90%">
+                  <stop offset="0%" stopColor="var(--clay)" />
+                  <stop offset="55%" stopColor="var(--amber)" />
+                  <stop offset="100%" stopColor="var(--clay)" />
+                </linearGradient>
+                <mask id={maskId}>
+                  <rect x="-250" y="-250" width="600" height="600" fill="white" />
+                  <g className={s.bootPortalCutout}>
+                    <g transform="translate(50 50) scale(0.22) translate(-32 -32)" fill="black">
+                      <path d={MAXIE_LEFT_EAR} />
+                      <path d={MAXIE_RIGHT_EAR} />
+                      <path d={MAXIE_FACE} />
+                    </g>
+                  </g>
+                </mask>
+              </defs>
+              <rect
+                x="-250"
+                y="-250"
+                width="600"
+                height="600"
+                fill="var(--bg)"
+                mask={`url(#${maskId})`}
+                className={s.bootPortalBackdrop}
+              />
+              <g className={s.bootPortalRim}>
+                <g
+                  transform="translate(50 50) scale(0.22) translate(-32 -32)"
+                  fill="none"
+                  stroke={`url(#${gradId})`}
+                  strokeWidth="2.1"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                >
+                  <path d={MAXIE_LEFT_EAR} />
+                  <path d={MAXIE_RIGHT_EAR} />
+                  <path d={MAXIE_FACE} />
+                </g>
+              </g>
+            </svg>
+            <div className={s.bootPortalWordmark}>
+              <span>MAXIE</span>
+            </div>
+          </div>
+        ))}
 
       <div className={s.bootGlow} aria-hidden="true" />
-      <div className={s.bootGrain} aria-hidden="true" />
+      {!phone && <div className={s.bootGrain} aria-hidden="true" />}
       <div className={s.bootMotes} aria-hidden="true">
-        {AMBIENT_MOTES.map((m, idx) => (
+        {(phone ? AMBIENT_MOTES.slice(0, 3) : AMBIENT_MOTES).map((m, idx) => (
           <span
             key={idx}
             className={s.bootMote}
@@ -508,7 +559,7 @@ export function LoadingScreen({
           />
         ))}
       </div>
-      <div className={s.bootSpotlight} aria-hidden="true" />
+      {!phone && <div ref={spotlightRef} className={s.bootSpotlight} aria-hidden="true" />}
       {ripples.map(rp => (
         <span key={rp.id} className={s.bootRipple} style={{ left: `${rp.x}%`, top: `${rp.y}%` }} aria-hidden="true" />
       ))}
@@ -547,6 +598,7 @@ export function LoadingScreen({
               transform="rotate(-90 62 62)"
             />
             <g ref={ringDotRef} className={s.bootRingDotWrap} style={{ transformOrigin: '62px 62px', opacity: 1 }}>
+              <circle cx={62} cy={62 - RING_RADIUS} r={6.2} className={s.bootRingDotGlow} data-aura={aura} />
               <circle cx={62} cy={62 - RING_RADIUS} r={3.2} className={s.bootRingDot} data-aura={aura} />
             </g>
           </svg>
@@ -591,7 +643,7 @@ export function LoadingScreen({
             onPointerLeave={() => setHovered(false)}
             onClick={handlePetMaxie}
           >
-            <Logo size={62} mood={activeMood} followCursor celebrate={booping} />
+            <Logo size={62} mood={activeMood} followCursor={!phone} celebrate={booping} />
           </button>
           {isMorningCup && (
             <span className={s.bootCup} aria-hidden="true" title="Morning coffee">

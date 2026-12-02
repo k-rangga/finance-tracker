@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPreloadEnvironment, shouldReusePooledScene, type StoryEnvironmentKey } from './preload';
+import { buildPreloadEnvironment, shouldDeferPreloadOnDevice, shouldReusePooledScene, type StoryEnvironmentKey } from './preload';
 
 test('buildPreloadEnvironment derives accurate dayPhase and Christmas flag from date and weather', () => {
   const morning = buildPreloadEnvironment(new Date(2026, 6, 15, 8, 30), 'sunny');
@@ -21,4 +21,11 @@ test('shouldReusePooledScene matches identical environments and invalidates on d
   assert.equal(shouldReusePooledScene(base, { ...base, dayPhase: 'sunset' }), false);
   assert.equal(shouldReusePooledScene(base, { ...base, weather: 'rain' }), false);
   assert.equal(shouldReusePooledScene(base, { ...base, isChristmas: true }), false);
+});
+
+test('shouldDeferPreloadOnDevice skips synchronous WebGL warmup on phones and touch devices', () => {
+  assert.equal(shouldDeferPreloadOnDevice({ innerWidth: 390, coarsePointer: true }), true);
+  assert.equal(shouldDeferPreloadOnDevice({ innerWidth: 720, coarsePointer: false }), true);
+  assert.equal(shouldDeferPreloadOnDevice({ innerWidth: 1024, coarsePointer: true }), true);
+  assert.equal(shouldDeferPreloadOnDevice({ innerWidth: 1280, coarsePointer: false }), false);
 });

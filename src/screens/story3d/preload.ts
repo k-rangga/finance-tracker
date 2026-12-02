@@ -31,6 +31,11 @@ export function shouldReusePooledScene(
   );
 }
 
+/** Pure helper: defer synchronous WebGL shader compilation during boot on phones / touch devices for smooth loading animations. */
+export function shouldDeferPreloadOnDevice(opts: { innerWidth: number; coarsePointer: boolean }): boolean {
+  return opts.innerWidth < 760 || opts.coarsePointer;
+}
+
 let stagingHost: HTMLDivElement | null = null;
 let pooledScene: CycleStoryScene | null = null;
 let pooledEnv: StoryEnvironmentKey | null = null;
@@ -79,12 +84,24 @@ export function isCycleStoryPreloaded(): boolean {
  * compiled GPU shaders during the initial loading screen, then pause the loop at 0% CPU/GPU
  * until the user opens Cycle Story.
  */
-export function preloadCycleStory(opts?: { weatherTimeoutMs?: number }): Promise<boolean> {
+export function preloadCycleStory(opts?: { weatherTimeoutMs?: number; force?: boolean }): Promise<boolean> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return Promise.resolve(false);
   }
   if (preloaded && pooledScene) return Promise.resolve(true);
   if (preloadPromise) return preloadPromise;
+
+  const defer =
+    !opts?.force &&
+    shouldDeferPreloadOnDevice({
+      innerWidth: window.innerWidth,
+      coarsePointer: window.matchMedia?.('(pointer: coarse)').matches === true,
+    });
+  if (defer) {
+    // Still fetch live weather quietly without stalling mobile boot on WebGL shader compilation.
+    void preloadAtmosphere(opts?.weatherTimeoutMs ?? 420);
+    return Promise.resolve(false);
+  }
 
   preloadPromise = (async () => {
     try {
