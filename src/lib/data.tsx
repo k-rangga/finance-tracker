@@ -24,11 +24,16 @@ export type BootSyncState = {
   detail?: string;
 };
 
+export type BootDestination = 'summary' | 'chat' | 'buffer';
+
 type Ctx = UserData & {
   /** Re-read imported transactions and Gmail status. */
   refreshImports: () => Promise<void>;
   /** ISO timestamp of the next scheduled in-app email sync, or null when manual/paused/disconnected. */
   nextAutoSyncAt: string | null;
+  /** Optional shortcut target selected on the loading screen (e.g., Ask Maxie or Buffer). */
+  bootDestination: BootDestination | null;
+  clearBootDestination: () => void;
   /** Last write that failed, shown as a banner until dismissed. */
   saveError: string | null;
   dismissError: () => void;
@@ -88,8 +93,9 @@ export function DataProvider({
         ready: boolean;
         preloadDone: boolean;
         bootSync: BootSyncState;
-        enterNow: () => void;
-        skipSync: () => void;
+        beginEnter: () => void;
+        enterNow: (dest?: BootDestination) => void;
+        skipSync: (dest?: BootDestination) => void;
       }) => ReactNode);
   failed: (msg: string, retry: () => void) => ReactNode;
   /** Optional minimum display time (ms) from `bootAt` so the initial loading quote stays readable. */
@@ -106,10 +112,12 @@ export function DataProvider({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [minElapsed, setMinElapsed] = useState(() => minLoadMs <= 0);
   const [preloadDone, setPreloadDone] = useState(() => !preload);
   const [bootSync, setBootSync] = useState<BootSyncState>({ phase: 'idle' });
-  const [syncGateDone, setSyncGateDone] = useState(false);
+  const [entered, setEntered] = useState(false);
+  const [entering, setEntering] = useState(false);
+  const [bootDestination, setBootDestination] = useState<BootDestination | null>(null);
+  const clearBootDestination = useCallback(() => setBootDestination(null), []);
   const [startedAt] = useState(() => bootAt ?? Date.now());
   const bootSyncStarted = useRef(false);
   const bgSyncInFlight = useRef(false);
@@ -134,15 +142,8 @@ export function DataProvider({
   }, [preload, maxPreloadMs, startedAt]);
 
   useEffect(() => {
-    if (minLoadMs <= 0) return;
-    const rem = Math.max(0, minLoadMs - (Date.now() - startedAt));
-    if (rem === 0) {
-      setMinElapsed(true);
-      return;
-    }
-    const t = setTimeout(() => setMinElapsed(true), rem);
-    return () => clearTimeout(t);
-  }, [minLoadMs, startedAt]);
+    void minLoadMs;
+  }, [minLoadMs]);
 
   useEffect(() => {
     let live = true;
@@ -160,19 +161,19 @@ export function DataProvider({
 
         if (!canSync || !syncOnOpen || bootSyncStarted.current) {
           setBootSync({ phase: 'skipped' });
-          setSyncGateDone(true);
           return;
         }
         if (recentlySynced) {
           setBootSync({ phase: 'done', imported: 0, scanned: 0 });
-          setSyncGateDone(true);
           return;
         }
 
         bootSyncStarted.current = true;
         setBootSync({ phase: 'syncing' });
         const cap = setTimeout(() => {
-          if (live) setSyncGateDone(true);
+          if (live) {
+            setBootSync(cur => (cur.phase === 'syncing' ? { phase: 'done', imported: 0, scanned: 0 } : cur));
+          }
         }, maxSyncMs);
 
         syncNow()
@@ -197,7 +198,6 @@ export function DataProvider({
           })
           .finally(() => {
             clearTimeout(cap);
-            if (live) setSyncGateDone(true);
           });
       })
       .catch(e => live && setLoadError(e instanceof Error ? e.message : String(e)));
@@ -264,6 +264,8 @@ export function DataProvider({
     return {
       ...data,
       nextAutoSyncAt,
+      bootDestination,
+      clearBootDestination,
       refreshImports: async () => {
         const imports = await backend.loadImports(importsSince());
         setData(d => d && { ...d, ...imports });
@@ -403,23 +405,22 @@ export function DataProvider({
         write(backend.saveSnapshot(s));
       },
     };
-  }, [data, backend, nextAutoSyncAt, saveError, write]);
+  }, [data, backend, nextAutoSyncAt, bootDestination, clearBootDestination, saveError, write]);
 
   if (loadError) return <>{failed(loadError, () => setAttempt(a => a + 1))}</>;
+  const finishEnter = (dest?: BootDestination) => {
+    if (dest && dest !== 'summary') setBootDestination(dest);
+    setEntered(true);
+  };
   const renderLoading = (ready: boolean) =>
     typeof loading === 'function'
       ? loading({
           ready,
           preloadDone,
           bootSync,
-          enterNow: () => {
-            setMinElapsed(true);
-            setSyncGateDone(true);
-          },
-          skipSync: () => {
-            setSyncGateDone(true);
-            setMinElapsed(true);
-          },
+          beginEnter: () => setEntering(true),
+          enterNow: finishEnter,
+          skipSync: finishEnter,
         })
       : loading;
 
@@ -427,13 +428,30 @@ export function DataProvider({
     return <>{renderLoading(false)}</>;
   }
 
-  const booting = !minElapsed || !preloadDone || !syncGateDone;
+  const booting = !entered;
   return (
     <BootCtx.Provider value={booting}>
       <DataCtx.Provider value={value}>
         <div
           aria-hidden={booting || undefined}
-          style={booting ? { pointerEvents: 'none', userSelect: 'none' } : undefined}
+          style={
+            booting
+              ? entering
+                ? {
+                    pointerEvents: 'none',
+                    userSelect: 'none',
+                    transform: 'scale(1)',
+                    filter: 'blur(0px)',
+                    transition: 'transform 760ms cubic-bezier(0.22, 1, 0.36, 1), filter 680ms ease-out',
+                  }
+                : {
+                    pointerEvents: 'none',
+                    userSelect: 'none',
+                    transform: 'scale(1.045)',
+                    filter: 'blur(3px)',
+                  }
+              : undefined
+          }
         >
           {children}
         </div>

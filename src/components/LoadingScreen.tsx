@@ -1,44 +1,66 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import s from '../styles/ui.module.css';
 import { Logo, type MaxieMood } from './Logo';
 import { IC, Icon } from './Icon';
 import { getBootReflections, pickBootReflection, readBootHint } from '../lib/bootHint';
-import type { BootSyncState } from '../lib/data';
+import type { BootDestination, BootSyncState } from '../lib/data';
 import { isCycleStoryPreloaded, preloadCycleStory } from '../screens/story3d/preload';
 
-const MIN_LOAD_MS = 2800;
+const MIN_PROGRESS_MS = 1800;
 const MAX_PROGRESS_MS = 5500;
+const PORTAL_REVEAL_DELAY_MS = 240;
+const PORTAL_TOTAL_MS = 1040;
+const RING_RADIUS = 56;
+const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
 const PET_MOODS: MaxieMood[] = ['happy', 'wink', 'curious', 'cozy'];
 
 const PET_WHISPERS_EN = [
   'Good to see you!',
-  'Tail wagging, almost set.',
+  'Tail wagging, ready when you are.',
   'Keeping an eye on your cycle.',
   'Fresh receipts, calm mind.',
 ];
 
 const PET_WHISPERS_ID = [
   'Senang bertemu lagi!',
-  'Ekor bergoyang, sebentar lagi siap.',
+  'Ekor bergoyang, siap kapan saja.',
   'Menjaga ritme siklusmu.',
   'Struk rapi, pikiran tenang.',
+];
+
+/** Exact Siberian Husky emblem silhouette paths from Logo.tsx (64×64 viewBox) for the portal fly-through mask. */
+const MAXIE_FACE =
+  'M32 60C26.5 60 21 57 17.5 52L11.5 48.5L13.8 43.2L9.8 39L12.6 32.8C11.4 28.5 12 24 13.5 19.5Q19.5 15 27.6 13.6Q32 12.6 36.4 13.6Q44.5 15 50.5 19.5C52 24 52.6 28.5 51.4 32.8L54.2 39L50.2 43.2L52.5 48.5L46.5 52C43 57 37.5 60 32 60Z';
+const MAXIE_LEFT_EAR = 'M13.2 23L13.5 19.5L16.6 5.6Q17.6 3 19.8 4.8L27.6 13.6L28.2 16.5Z';
+const MAXIE_RIGHT_EAR = 'M50.8 23L50.5 19.5L47.4 5.6Q46.4 3 44.2 4.8L36.4 13.6L35.8 16.5Z';
+
+/** Quiet drifting ambient light motes framing the outer canvas without crowding the central editorial stage. */
+const AMBIENT_MOTES: { left: string; top: string; size: number; dur: string; delay: string; dx: string; dy: string }[] = [
+  { left: '16%', top: '24%', size: 5, dur: '13s', delay: '-2s', dx: '18px', dy: '-26px' },
+  { left: '82%', top: '20%', size: 4, dur: '15s', delay: '-6s', dx: '-16px', dy: '-22px' },
+  { left: '12%', top: '68%', size: 6, dur: '17s', delay: '-4s', dx: '22px', dy: '-30px' },
+  { left: '86%', top: '64%', size: 5, dur: '14s', delay: '-9s', dx: '-20px', dy: '-24px' },
+  { left: '28%', top: '82%', size: 4, dur: '16s', delay: '-11s', dx: '14px', dy: '-28px' },
+  { left: '72%', top: '80%', size: 3.5, dur: '12s', delay: '-3s', dx: '-14px', dy: '-20px' },
 ];
 
 type Spark = { id: number; dx: number; dy: number; delay: number };
 
 /**
  * Interactive, warm editorial loading screen:
- * - Syncs your Gmail receipts automatically right on open (with live step feedback & skip option)
- * - Pet/tap Maxie for playful mood reactions, gentle spring bounce, sparkles, and warm whispers
- * - Tap the reflection quote to shuffle through your personalized habits and calm reminders
- * - Cursor/tilt-reactive warm ambient glow & tap ripples
+ * - Living time-of-day atmospheric light washes, subtle paper grain, and quiet drifting light motes
+ * - Orbital terracotta-to-amber progress ring wrapping Maxie's halo with a golden bloom and happy nod when ready
+ * - Privacy-safe cycle pulse subtitle (zero currency figures) & shufflable personal reflections
+ * - Studio title-card + GTA-6/Rockstar-inspired Maxie husky emblem zoom-through portal into your live cycle
+ * - Quiet 1-tap shortcuts (Sort Buffer / Ask Maxie) that fly through the same emblem reveal
  */
 export function LoadingScreen({
   bootAt,
   ready = false,
   preloadDone = false,
   bootSync = { phase: 'idle' },
+  onEntering,
   onEnter,
   onSkipSync,
 }: {
@@ -46,11 +68,15 @@ export function LoadingScreen({
   ready?: boolean;
   preloadDone?: boolean;
   bootSync?: BootSyncState;
-  onEnter?: () => void;
-  onSkipSync?: () => void;
+  onEntering?: () => void;
+  onEnter?: (dest?: BootDestination) => void;
+  onSkipSync?: (dest?: BootDestination) => void;
 }) {
   const hint = useMemo(() => readBootHint(), []);
   const id = hint?.lang === 'id';
+  const maskId = useId();
+  const gradId = useId();
+  const ringGradId = useId();
   const reflections = useMemo(() => getBootReflections(hint), [hint]);
   const initialRefIdx = useMemo(() => {
     const picked = pickBootReflection(hint);
@@ -62,12 +88,17 @@ export function LoadingScreen({
   const [hovered, setHovered] = useState(false);
   const [petCount, setPetCount] = useState(0);
   const [booping, setBooping] = useState(false);
+  const [readyBloom, setReadyBloom] = useState(false);
   const [whisper, setWhisper] = useState<string | null>(null);
   const [sparks, setSparks] = useState<Spark[]>([]);
-  const [progress, setProgress] = useState(8);
+  const [progress, setProgress] = useState(10);
   const [slow, setSlow] = useState(false);
+  const [enteringPortal, setEnteringPortal] = useState(false);
   const [localStoryReady, setLocalStoryReady] = useState(() => isCycleStoryPreloaded());
   const whisperTimer = useRef<number | null>(null);
+  const bloomTimer = useRef<number | null>(null);
+  const wasReadyRef = useRef(false);
+  const enterTimers = useRef<number[]>([]);
 
   useEffect(() => {
     if (preloadDone || localStoryReady) return;
@@ -84,49 +115,90 @@ export function LoadingScreen({
   const syncSettled = bootSync.phase !== 'syncing' && bootSync.phase !== 'idle';
   const allReady = ready && storyReady && syncSettled;
 
-  // Smooth progress glide reacting to real boot phases (data load -> inbox sync -> ready).
+  // Trigger a soft golden bloom around Maxie's orbital ring + gentle happy nod the instant everything is ready.
+  useEffect(() => {
+    if (allReady && !wasReadyRef.current) {
+      wasReadyRef.current = true;
+      setReadyBloom(true);
+      if (bloomTimer.current) window.clearTimeout(bloomTimer.current);
+      bloomTimer.current = window.setTimeout(() => setReadyBloom(false), 1150);
+    }
+  }, [allReady]);
+
+  // Smooth orbital progress glide reacting quietly to data load & inbox sync behind the scenes.
   useEffect(() => {
     let raf = 0;
     const tick = () => {
       const elapsed = Date.now() - bootAt;
       if (elapsed >= MAX_PROGRESS_MS) setSlow(true);
-      const baseTarget = allReady
-        ? Math.min(100, Math.max(88, (elapsed / MIN_LOAD_MS) * 100))
+      const target = allReady
+        ? 100
         : ready && bootSync.phase === 'syncing'
-          ? 64 + Math.min(28, (elapsed / MAX_PROGRESS_MS) * 28)
-          : elapsed < MIN_LOAD_MS
-            ? 8 + (elapsed / MIN_LOAD_MS) * 72
-            : 80 + Math.min(1, (elapsed - MIN_LOAD_MS) / (MAX_PROGRESS_MS - MIN_LOAD_MS)) * 14;
-      setProgress(baseTarget);
-      if (elapsed < MAX_PROGRESS_MS + 400 || !allReady) raf = requestAnimationFrame(tick);
+          ? 68 + Math.min(26, (elapsed / MAX_PROGRESS_MS) * 26)
+          : elapsed < MIN_PROGRESS_MS
+            ? 10 + (elapsed / MIN_PROGRESS_MS) * 66
+            : 76 + Math.min(1, (elapsed - MIN_PROGRESS_MS) / (MAX_PROGRESS_MS - MIN_PROGRESS_MS)) * 16;
+      setProgress(target);
+      if (!allReady || target < 100) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [allReady, ready, bootSync.phase, bootAt]);
 
-  // Allow Enter / Space to enter once ready.
+  const launchEnterAnimation = useCallback(
+    (skip = false, dest: BootDestination = 'summary') => {
+      if (enteringPortal) return;
+      const doneCb = skip ? onSkipSync ?? onEnter : onEnter;
+      if (!doneCb) return;
+
+      const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      setEnteringPortal(true);
+      setWhisper(null);
+
+      if (reduced) {
+        onEntering?.();
+        const t = window.setTimeout(() => doneCb(dest), 220);
+        enterTimers.current.push(t);
+        return;
+      }
+
+      const tReveal = window.setTimeout(() => {
+        onEntering?.();
+      }, PORTAL_REVEAL_DELAY_MS);
+      const tDone = window.setTimeout(() => {
+        doneCb(dest);
+      }, PORTAL_TOTAL_MS);
+      enterTimers.current.push(tReveal, tDone);
+    },
+    [enteringPortal, onEntering, onEnter, onSkipSync],
+  );
+
+  // Allow Enter / Space once ready to trigger the cinematic portal entry.
   useEffect(() => {
-    if (!allReady || !onEnter) return;
+    if (!allReady || enteringPortal || !onEnter) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Enter' || e.key === ' ') {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'BUTTON') return;
         e.preventDefault();
-        onEnter();
+        launchEnterAnimation(false, 'summary');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [allReady, onEnter]);
+  }, [allReady, enteringPortal, onEnter, launchEnterAnimation]);
 
   useEffect(
     () => () => {
       if (whisperTimer.current) window.clearTimeout(whisperTimer.current);
+      if (bloomTimer.current) window.clearTimeout(bloomTimer.current);
+      for (const t of enterTimers.current) window.clearTimeout(t);
     },
     [],
   );
 
   const hr = new Date().getHours();
+  const timePhase = hr >= 5 && hr < 11 ? 'morning' : hr >= 11 && hr < 16 ? 'afternoon' : hr >= 16 && hr < 20 ? 'dusk' : 'night';
   const isLateNight = hr >= 22 || hr < 5;
   const isMorningCup = hr >= 6 && hr < 11 && !hint?.quiet;
   const isPayday = !!hint?.isPayday;
@@ -141,13 +213,15 @@ export function LoadingScreen({
   const activeMood: MaxieMood =
     petCount > 0
       ? PET_MOODS[(petCount - 1) % PET_MOODS.length]
-      : bootSync.phase === 'syncing'
-        ? 'curious'
-        : hovered
-          ? baseMood === 'wink' || baseMood === 'happy'
-            ? 'happy'
-            : 'wink'
-          : baseMood;
+      : readyBloom
+        ? 'happy'
+        : bootSync.phase === 'syncing'
+          ? 'curious'
+          : hovered
+            ? baseMood === 'wink' || baseMood === 'happy'
+              ? 'happy'
+              : 'wink'
+            : baseMood;
 
   const aura = isPayday ? 'payday' : isLateNight ? 'sky' : hint?.aura ?? 'clay';
 
@@ -174,50 +248,32 @@ export function LoadingScreen({
             : 'Good evening';
   const greeting = `${baseHi}${hint?.name ? `, ${hint.name}` : ''}.`;
 
-  const syncLabel = (() => {
+  const statusText = (() => {
+    if (allReady) {
+      if (bootSync.phase === 'done' && (bootSync.imported ?? 0) > 0) {
+        const imp = bootSync.imported ?? 0;
+        return id
+          ? `${imp} struk baru masuk, semua siap`
+          : `${imp} new ${imp === 1 ? 'receipt' : 'receipts'} synced, all set`;
+      }
+      return id ? 'Semua siap — masuk kapan saja' : 'All set — ready when you are';
+    }
     if (bootSync.phase === 'syncing') {
       return id ? 'Mengecek email struk terbaru…' : 'Checking your inbox for new receipts…';
     }
-    if (bootSync.phase === 'done') {
-      const imp = bootSync.imported ?? 0;
-      if (imp > 0) {
-        return id
-          ? `${imp} struk baru masuk`
-          : `${imp} new ${imp === 1 ? 'receipt' : 'receipts'} synced`;
-      }
-      return id ? 'Email sudah terbaru' : 'Inbox is up to date';
+    if (slow) {
+      return id ? 'Hampir siap — merapikan catatanmu…' : 'Almost ready — finishing up…';
     }
-    if (bootSync.phase === 'error') {
-      return id ? 'Sinkronisasi email dilewati dulu' : 'Skipped inbox sync for now';
+    if (ready && !storyReady) {
+      return id ? 'Menyiapkan perjalanan siklusmu…' : 'Warming up your cycle story…';
     }
-    return null;
+    return id ? 'Menyiapkan siklusmu…' : 'Setting up your cycle…';
   })();
-
-  const statusText = allReady
-    ? syncLabel && bootSync.phase === 'done'
-      ? id
-        ? `${syncLabel} — siap masuk`
-        : `${syncLabel} — ready when you are`
-      : id
-        ? 'Siap — ketuk untuk masuk'
-        : 'Ready — tap anywhere to enter'
-    : bootSync.phase === 'syncing'
-      ? syncLabel!
-      : slow
-        ? id
-          ? 'Hampir siap — menyinkronkan catatanmu…'
-          : 'Almost ready — finishing up…'
-        : ready && !storyReady
-          ? id
-            ? 'Menyiapkan perjalanan siklusmu…'
-            : 'Warming up your cycle story…'
-          : id
-            ? 'Menyiapkan siklusmu…'
-            : 'Setting up your cycle…';
 
   const handlePetMaxie = useCallback(
     (e: React.MouseEvent | React.KeyboardEvent) => {
       e.stopPropagation();
+      if (enteringPortal) return;
       const next = petCount + 1;
       setPetCount(next);
       setBooping(true);
@@ -230,7 +286,7 @@ export function LoadingScreen({
 
       const batch: Spark[] = Array.from({ length: 5 }, (_, i) => {
         const angle = (-135 + i * 34 + (Math.random() * 14 - 7)) * (Math.PI / 180);
-        const dist = 42 + Math.random() * 18;
+        const dist = 46 + Math.random() * 18;
         return {
           id: Date.now() + i + Math.random(),
           dx: Math.round(Math.cos(angle) * dist),
@@ -244,16 +300,16 @@ export function LoadingScreen({
         setSparks(prev => prev.filter(sp => !ids.has(sp.id)));
       }, 800);
     },
-    [petCount, id],
+    [petCount, id, enteringPortal],
   );
 
   const handleNextReflection = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
-      if (reflections.length <= 1) return;
+      if (enteringPortal || reflections.length <= 1) return;
       setRefIdx(i => (i + 1) % reflections.length);
     },
-    [reflections.length],
+    [reflections.length, enteringPortal],
   );
 
   const screenRef = useRef<HTMLDivElement>(null);
@@ -304,6 +360,7 @@ export function LoadingScreen({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (enteringPortal) return;
     moveGlow(e.clientX, e.clientY);
     const el = screenRef.current;
     if (el) {
@@ -326,29 +383,129 @@ export function LoadingScreen({
     month: 'long',
   });
 
-  const showSyncStep = bootSync.phase === 'syncing' || bootSync.phase === 'done' || bootSync.phase === 'error';
+  const ringOffset = RING_CIRC * (1 - Math.min(100, Math.max(0, progress)) / 100);
+  const bufferCount = hint?.bufferCount ?? 0;
 
   return (
     <div
       ref={screenRef}
       className={s.bootScreen}
+      data-phase={timePhase}
+      data-entering={enteringPortal || undefined}
       role="status"
       aria-label={statusText}
       onPointerMove={e => {
-        if (e.pointerType !== 'touch') moveGlow(e.clientX, e.clientY);
+        if (!enteringPortal && e.pointerType !== 'touch') moveGlow(e.clientX, e.clientY);
       }}
       onPointerDown={handlePointerDown}
-      onClick={allReady && onEnter ? onEnter : undefined}
-      style={allReady && onEnter ? { cursor: 'pointer' } : undefined}
     >
+      {/* Studio title-card + GTA-6 / Rockstar-inspired Maxie husky emblem portal fly-through mask */}
+      {enteringPortal && (
+        <div className={s.bootPortal} aria-hidden="true">
+          <div className={s.bootPortalVignette} />
+          <div className={s.bootPortalFlare} />
+          <svg className={s.bootPortalSvg} viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <linearGradient id={gradId} x1="15%" y1="10%" x2="85%" y2="90%">
+                <stop offset="0%" stopColor="var(--clay)" />
+                <stop offset="55%" stopColor="var(--amber)" />
+                <stop offset="100%" stopColor="var(--clay)" />
+              </linearGradient>
+              <mask id={maskId}>
+                <rect x="-250" y="-250" width="600" height="600" fill="white" />
+                <g className={s.bootPortalCutout}>
+                  <g transform="translate(50 50) scale(0.22) translate(-32 -32)" fill="black">
+                    <path d={MAXIE_LEFT_EAR} />
+                    <path d={MAXIE_RIGHT_EAR} />
+                    <path d={MAXIE_FACE} />
+                  </g>
+                </g>
+              </mask>
+            </defs>
+            <rect
+              x="-250"
+              y="-250"
+              width="600"
+              height="600"
+              fill="var(--bg)"
+              mask={`url(#${maskId})`}
+              className={s.bootPortalBackdrop}
+            />
+            <g className={s.bootPortalRim}>
+              <g
+                transform="translate(50 50) scale(0.22) translate(-32 -32)"
+                fill="none"
+                stroke={`url(#${gradId})`}
+                strokeWidth="2.1"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              >
+                <path d={MAXIE_LEFT_EAR} />
+                <path d={MAXIE_RIGHT_EAR} />
+                <path d={MAXIE_FACE} />
+              </g>
+            </g>
+          </svg>
+          <div className={s.bootPortalWordmark}>
+            <span>MAXIE</span>
+          </div>
+        </div>
+      )}
+
       <div className={s.bootGlow} aria-hidden="true" />
+      <div className={s.bootGrain} aria-hidden="true" />
+      <div className={s.bootMotes} aria-hidden="true">
+        {AMBIENT_MOTES.map((m, idx) => (
+          <span
+            key={idx}
+            className={s.bootMote}
+            style={{
+              left: m.left,
+              top: m.top,
+              width: m.size,
+              height: m.size,
+              animationDuration: m.dur,
+              animationDelay: m.delay,
+              ['--mdx' as string]: m.dx,
+              ['--mdy' as string]: m.dy,
+            }}
+          />
+        ))}
+      </div>
       <div className={s.bootSpotlight} aria-hidden="true" />
       {ripples.map(rp => (
         <span key={rp.id} className={s.bootRipple} style={{ left: `${rp.x}%`, top: `${rp.y}%` }} aria-hidden="true" />
       ))}
-      <div className={s.bootStage}>
-        <span className={s.bootEyebrow}>{dateEyebrow}</span>
+
+      <div className={s.bootStage} data-entering={enteringPortal || undefined}>
+        <div className={s.bootHeader}>
+          <span className={s.bootEyebrow}>{dateEyebrow}</span>
+          {hint?.pulse && <span className={s.bootPulse}>{hint.pulse}</span>}
+        </div>
+
         <div className={s.bootHaloWrap}>
+          {readyBloom && <span className={s.bootRingBloom} aria-hidden="true" />}
+          <svg className={s.bootRingSvg} viewBox="0 0 124 124" aria-hidden="true">
+            <defs>
+              <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="var(--clay)" />
+                <stop offset="60%" stopColor="var(--amber)" />
+                <stop offset="100%" stopColor={allReady ? 'var(--good)' : 'var(--clay)'} />
+              </linearGradient>
+            </defs>
+            <circle cx={62} cy={62} r={RING_RADIUS} className={s.bootRingTrack} />
+            <circle
+              cx={62}
+              cy={62}
+              r={RING_RADIUS}
+              className={s.bootRingArc}
+              data-ready={allReady || undefined}
+              stroke={`url(#${ringGradId})`}
+              strokeDasharray={RING_CIRC}
+              strokeDashoffset={ringOffset}
+              transform="rotate(-90 62 62)"
+            />
+          </svg>
           {whisper && (
             <span key={petCount} className={s.bootWhisper} aria-live="polite">
               {whisper}
@@ -371,6 +528,7 @@ export function LoadingScreen({
             className={`${s.bootHalo} ${s.bootHaloBtn}`}
             data-aura={aura}
             data-boop={booping || undefined}
+            data-nod={readyBloom || undefined}
             aria-label={id ? 'Sapa Maxie' : 'Say hi to Maxie'}
             title={id ? 'Ketuk untuk menyapa Maxie' : 'Tap to say hi to Maxie'}
             onPointerEnter={() => setHovered(true)}
@@ -416,42 +574,6 @@ export function LoadingScreen({
           </>
         )}
 
-        <div className={s.bootTrack} aria-hidden="true">
-          <span className={s.bootFill} style={{ width: `${Math.min(100, progress).toFixed(1)}%` }} />
-        </div>
-
-        <div className={s.bootSteps} aria-live="polite">
-          <span className={s.bootStep} data-done={ready || undefined} data-active={!ready || undefined}>
-            <Icon d={ready ? IC.check : IC.calendar} size={12} strokeWidth={2.2} />
-            <span>{id ? 'Siklus' : 'Cycle'}</span>
-          </span>
-          {showSyncStep && (
-            <>
-              <span className={s.bootStepSep} aria-hidden="true" />
-              <span
-                className={s.bootStep}
-                data-done={bootSync.phase === 'done' || undefined}
-                data-active={bootSync.phase === 'syncing' || undefined}
-              >
-                <span className={bootSync.phase === 'syncing' ? s.syncSpin : undefined} style={{ display: 'inline-flex' }}>
-                  <Icon d={bootSync.phase === 'done' ? IC.check : IC.refresh} size={12} strokeWidth={2.2} />
-                </span>
-                <span>
-                  {bootSync.phase === 'syncing'
-                    ? id
-                      ? 'Cek email'
-                      : 'Inbox sync'
-                    : bootSync.phase === 'done' && (bootSync.imported ?? 0) > 0
-                      ? `+${bootSync.imported}`
-                      : id
-                        ? 'Email aman'
-                        : 'Inbox'}
-                </span>
-              </span>
-            </>
-          )}
-        </div>
-
         <span className={s.bootStatus}>{statusText}</span>
 
         <div className={s.bootActions}>
@@ -461,24 +583,55 @@ export function LoadingScreen({
               className={s.bootActionGhost}
               onClick={e => {
                 e.stopPropagation();
-                onSkipSync();
+                launchEnterAnimation(true, 'summary');
               }}
             >
               {id ? 'Masuk sambil sinkronkan' : 'Enter while syncing'}
             </button>
           )}
           {allReady && onEnter && (
-            <button
-              type="button"
-              className={s.bootEnterBtn}
-              onClick={e => {
-                e.stopPropagation();
-                onEnter();
-              }}
-            >
-              <span>{id ? 'Masuk ke siklusmu' : 'Enter your cycle'}</span>
-              <Icon d={IC.arrowRight} size={14} strokeWidth={2.1} />
-            </button>
+            <>
+              <button
+                type="button"
+                className={s.bootEnterBtn}
+                onClick={e => {
+                  e.stopPropagation();
+                  launchEnterAnimation(false, 'summary');
+                }}
+              >
+                <span>{id ? 'Masuk ke siklusmu' : 'Enter your cycle'}</span>
+                <Icon d={IC.arrowRight} size={14} strokeWidth={2.1} />
+              </button>
+              <div className={s.bootShortcuts}>
+                {bufferCount > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className={s.bootShortcutBtn}
+                      onClick={e => {
+                        e.stopPropagation();
+                        launchEnterAnimation(false, 'buffer');
+                      }}
+                    >
+                      {id ? `Rapikan ${bufferCount} di Buffer` : `Sort ${bufferCount} in Buffer`}
+                    </button>
+                    <span className={s.bootShortcutSep} aria-hidden="true">
+                      /
+                    </span>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className={s.bootShortcutBtn}
+                  onClick={e => {
+                    e.stopPropagation();
+                    launchEnterAnimation(false, 'chat');
+                  }}
+                >
+                  {id ? 'Tanya Maxie' : 'Ask Maxie'}
+                </button>
+              </div>
+            </>
           )}
         </div>
       </div>

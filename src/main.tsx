@@ -37,12 +37,13 @@ const app = (
     minLoadMs={MIN_LOAD_MS}
     bootAt={BOOT_AT}
     preload={preloadCycleStory}
-    loading={({ ready, preloadDone, bootSync, enterNow, skipSync }) => (
+    loading={({ ready, preloadDone, bootSync, beginEnter, enterNow, skipSync }) => (
       <LoadingScreen
         bootAt={BOOT_AT}
         ready={ready}
         preloadDone={preloadDone}
         bootSync={bootSync}
+        onEntering={beginEnter}
         onEnter={enterNow}
         onSkipSync={skipSync}
       />

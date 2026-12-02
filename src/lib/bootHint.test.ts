@@ -72,17 +72,30 @@ test('generates personalized reflections from zero-spend days, savings goal, cat
   assert.ok(hint.reflections.some(r => /1 payment left on MacBook Air/i.test(r)));
   assert.equal(hint.aura, 'good');
   assert.equal(hint.isPayday, false);
+  assert.equal(hint.bufferCount, 0);
+  assert.ok(hint.pulse && /Day 12 of 31/i.test(hint.pulse));
+  assert.ok(!/\bRp\b|\$|·/.test(hint.pulse));
   assert.ok(pickBootReflection(hint).length > 10);
 });
 
 test('localizes personalized reflections in Bahasa Indonesia, detects payday aura, and respects quietMode flag', () => {
   const settings: Settings = { ...DEFAULT_SETTINGS, name: 'Rangga', maxieLanguage: 'id', quietMode: true };
   const paydayCycle: Cycle = { ...sampleCycle, dayN: 1, dayIdx: 0 };
-  const hint = buildBootHint({ cycle: paydayCycle, budget: baseBudget, settings, plans: [] });
+  const budgetWithBuffer = {
+    ...baseBudget,
+    txs: [
+      ...baseBudget.txs,
+      { id: '3', offset: 0, cat: 'Buffer', net: 75_000, amount: 75_000, isIncome: false, isTransfer: false, isSavings: false },
+    ],
+  } as unknown as Budget;
+  const hint = buildBootHint({ cycle: paydayCycle, budget: budgetWithBuffer, settings, plans: [] });
   assert.equal(hint.lang, 'id');
   assert.equal(hint.quiet, true);
   assert.equal(hint.isPayday, true);
   assert.equal(hint.aura, 'payday');
+  assert.equal(hint.bufferCount, 1);
+  assert.ok(hint.pulse && /Hari gajian/i.test(hint.pulse));
+  assert.ok(!/\bRp\b|\$|·/.test(hint.pulse));
   assert.ok(hint.reflections.some(r => /Target tabungan/i.test(r)));
 });
 

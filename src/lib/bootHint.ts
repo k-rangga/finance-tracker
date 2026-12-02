@@ -14,6 +14,8 @@ export type BootHint = {
   quiet: boolean;
   lang: 'en' | 'id';
   reflections: string[];
+  pulse?: string;
+  bufferCount?: number;
   isPayday?: boolean;
   aura?: BootAura;
   updatedAt: string;
@@ -159,11 +161,33 @@ export function buildBootHint({
   const underPace = cycle.dayN >= 4 && b.paceToday > 0 && b.spent <= b.paceToday * 0.92;
   const aura: BootAura = isPayday ? 'payday' : hitSavings || (zeroDays >= 3 && left >= 0) || (underPace && left >= 0) ? 'good' : 'clay';
 
+  const pulse = isPayday
+    ? id
+      ? 'Hari gajian — siklus baru dimulai'
+      : 'Payday — fresh cycle ahead'
+    : cycle.daysLeft <= 5
+      ? id
+        ? `Hari ke-${cycle.dayN} dari ${cycle.cycleDays}, ${cycle.daysLeft + 1} hari menuju gajian`
+        : `Day ${cycle.dayN} of ${cycle.cycleDays}, ${cycle.daysLeft + 1} ${cycle.daysLeft === 0 ? 'day' : 'days'} to payday`
+      : cycle.dayN >= 3 && b.paceToday > 0 && b.spent <= b.paceToday && left >= 0
+        ? id
+          ? `Hari ke-${cycle.dayN} dari ${cycle.cycleDays}, ritme tenang`
+          : `Day ${cycle.dayN} of ${cycle.cycleDays}, steady pace`
+        : left < 0 || (cycle.dayN >= 3 && b.paceToday > 0 && b.spent > b.paceToday * 1.12)
+          ? id
+            ? `Hari ke-${cycle.dayN} dari ${cycle.cycleDays}, atur ritme santai`
+            : `Day ${cycle.dayN} of ${cycle.cycleDays}, gentle reset ahead`
+          : id
+            ? `Hari ke-${cycle.dayN} dari ${cycle.cycleDays}`
+            : `Day ${cycle.dayN} of ${cycle.cycleDays}`;
+
   return {
     name: settings.name.trim(),
     quiet: !!settings.quietMode,
     lang: id ? 'id' : 'en',
     reflections: reflections.slice(0, 5),
+    pulse,
+    bufferCount,
     isPayday,
     aura,
     updatedAt: new Date().toISOString(),

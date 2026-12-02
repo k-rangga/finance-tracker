@@ -61,7 +61,7 @@ export default function App() {
     const t = storage.getRaw(KEYS.tab) as Tab | null;
     return t && TABS.some(x => x.key === t) ? t : 'summary';
   });
-  const { recat: fixed, links, shares, removed, installments, rules, ruleSubs, subs: picked, setOverride, setLink, setShare, setRemoved, saveError, dismissError, txRows, gmail, email, refreshImports, subscriptions, notes, journal, updates, prices } = useData();
+  const { recat: fixed, links, shares, removed, installments, rules, ruleSubs, subs: picked, setOverride, setLink, setShare, setRemoved, saveError, dismissError, txRows, gmail, email, refreshImports, subscriptions, notes, journal, updates, prices, bootDestination, clearBootDestination } = useData();
   const isBooting = useIsBooting();
   // Transactions remembers your last dates, category and search on this device.
   const [txFilter, setTxFilterState] = useState<ActivityFilter>(() => storage.get<ActivityFilter>(KEYS.txFilter, { range: 'week', cat: '', q: '' }));
@@ -513,6 +513,18 @@ export default function App() {
     },
     [setTab],
   );
+
+  // Honor a 1-tap shortcut picked on the loading screen right after the Maxie portal reveal completes.
+  useEffect(() => {
+    if (isBooting || !bootDestination) return;
+    if (bootDestination === 'chat') {
+      setChat({});
+    } else if (bootDestination === 'buffer') {
+      setTxFilter({ range: 'cycle', cat: 'Buffer', q: '' });
+      setTab('tx');
+    }
+    clearBootDestination();
+  }, [isBooting, bootDestination, clearBootDestination, setTxFilter, setTab]);
 
 
   const current = TABS.find(t => t.key === tab)!;
