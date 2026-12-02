@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import s from '../styles/ui.module.css';
 import { Checkbox, IconChip, Modal, Toast } from '../components/ui';
 import { Logo } from '../components/Logo';
 import { IC, Icon } from '../components/Icon';
 import { CategoryDialog } from '../components/CategoryDialog';
 import { DateRangePicker } from '../components/DateRangePicker';
-import { Select } from '../components/Select';
+import { Select, type SelectOption } from '../components/Select';
 import { InstallmentDialog } from '../components/InstallmentDialog';
 import { planOf, planSummary, usePlans } from '../components/Plans';
 import { leftAfter, type PlanView } from '../lib/installments';
@@ -46,6 +47,9 @@ export type ActivityFilter = {
   sort?: TxSort;
   account?: string;
   txType?: TxTypeFilter;
+  hasReceipt?: boolean;
+  needsSort?: boolean;
+  minAmount?: number;
 };
 
 const SORT_LABELS: Record<TxSort, string> = {
@@ -135,7 +139,8 @@ export function Activity({
   subscriptions = {},
   plans = [],
 }: Props) {
-  const { full, settings, update } = useSettings();
+  const { full, short, settings, update } = useSettings();
+  const phone = useIsPhone();
   const [view, setView] = useState<'list' | 'calendar'>('list');
   /** The row with an open popover: an income's "paid back for" picker or an expense's "my share" editor. */
   const [open, setOpen] = useState<{ id: string; kind: Popover } | null>(null);
@@ -144,19 +149,30 @@ export function Activity({
   /** Transaction currently being turned into a recurring fixed bill (supports both expenses and account transfers). */
   const [recurringTx, setRecurringTx] = useState<TxView | null>(null);
   const [panel, setPanel] = useState<'cal' | 'filter' | 'sort' | null>(null);
+  const [catQuery, setCatQuery] = useState('');
   const panelSwipe = useSwipeDown(() => setPanel(null));
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (!panel) setCatQuery('');
     if (!panel || panel === 'cal') return;
-    const onDown = (e: MouseEvent) => !toolbarRef.current?.contains(e.target as Node) && setPanel(null);
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setPanel(null);
-    document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
+    if (phone) {
+      return () => document.removeEventListener('keydown', onKey);
+    }
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (!toolbarRef.current?.contains(target) && !sheetRef.current?.contains(target)) {
+        setPanel(null);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
     return () => {
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [panel]);
+  }, [panel, phone]);
   const { installments, setInstallment, notes, rules, ruleSubs, subs, setRules, setSub, setOverride, receipts, recat } = useData();
   const linkedBillTxIds = useMemo(
     () => new Set(fixedBillStatuses.map(x => x.matchedTx?.id).filter((id): id is string => !!id)),
@@ -207,7 +223,6 @@ export function Activity({
   /** What just changed, with a way to take it back, for a few seconds. */
   const [toast, setToast] = useState<{ text: string; action?: string; run?: () => void } | null>(null);
   const [showRemoved, setShowRemoved] = useState(false);
-  const phone = useIsPhone();
   /** Phones: the recap is folded. */
   const [recapOpen, setRecapOpen] = useState(false);
   /** Height of the pinned bar, so day headings pin just below it. */
@@ -335,6 +350,16 @@ export function Activity({
   const pick = parseCatFilter(cat);
   const account = filter.account ?? '';
   const txType: TxTypeFilter = filter.txType ?? 'all';
+  const hasReceipt = !!filter.hasReceipt;
+  const needsSort = !!filter.needsSort;
+  const minAmount = filter.minAmount && filter.minAmount > 0 ? filter.minAmount : 0;
+  const largeStep = settings.currency === 'IDR' ? 50_000 : 10;
+  const largeThreshold =
+    settings.income > 0
+      ? Math.max(largeStep, Math.round((settings.income * 0.02) / largeStep) * largeStep)
+      : settings.currency === 'IDR'
+        ? 250_000
+        : 50;
   const accounts = useMemo(() => {
     const set = new Set<string>();
     for (const t of allTxs) {
@@ -345,9 +370,12 @@ export function Activity({
   }, [allTxs]);
   const matchesAccountAndType = (t: TxView) => {
     if (account && t.account !== account && t.toAccount !== account) return false;
-    if (txType === 'expense') return !t.isIncome && !t.isTransfer;
-    if (txType === 'income') return t.isIncome;
-    if (txType === 'transfer') return t.isTransfer;
+    if (txType === 'expense' && (t.isIncome || t.isTransfer)) return false;
+    if (txType === 'income' && !t.isIncome) return false;
+    if (txType === 'transfer' && !t.isTransfer) return false;
+    if (hasReceipt && !receipts[receiptTxId(t)]) return false;
+    if (needsSort && (t.isIncome || t.isTransfer || t.cat !== 'Buffer')) return false;
+    if (minAmount > 0 && (t.isIncome ? t.amount : t.net) < minAmount) return false;
     return true;
   };
   /** Everything in the range that matches the filters: what the recap adds up. */
@@ -426,8 +454,17 @@ export function Activity({
             : from === to
               ? dayMonth(parseISO(from))
               : fromTo(parseISO(from), parseISO(to));
-  const activeFilterCount = (cat ? 1 : 0) + (account ? 1 : 0) + (txType !== 'all' ? 1 : 0) + (hideTransfersActive ? 1 : 0);
-  const categoryOptions = [
+  const needsSortCount = guesses.toSort.length;
+  const activeFilterCount =
+    (cat ? 1 : 0) +
+    (account ? 1 : 0) +
+    (txType !== 'all' ? 1 : 0) +
+    (hideTransfersActive ? 1 : 0) +
+    (hasReceipt ? 1 : 0) +
+    (needsSort ? 1 : 0) +
+    (minAmount > 0 ? 1 : 0) +
+    (phone && view === 'list' && sort !== 'newest' ? 1 : 0);
+  const categoryOptions: SelectOption<string>[] = [
     { value: '', label: 'All categories' },
     ...CATEGORIES.flatMap(c => [
       { value: c.name, label: c.name, dot: c.color, group: 'Spending' },
@@ -435,12 +472,26 @@ export function Activity({
     ]),
     ...[...OTHER_CATEGORIES, CC_PAYMENT_CATEGORY].map(c => ({ value: c, label: categoryLabel(c), group: 'Not spending' })),
   ];
+  const catNeedle = catQuery.trim().toLowerCase();
+  const filteredCategoryOptions = catNeedle
+    ? categoryOptions.filter(o => o.value === '' || o.label.toLowerCase().includes(catNeedle))
+    : categoryOptions;
   const accountOptions = [
     { value: '', label: 'All accounts' },
     ...accounts.map(a => ({ value: a, label: a })),
   ];
   const clearAllFilters = () =>
-    setFilter({ ...filter, cat: '', account: '', txType: 'all', hideTransfers: false, sort: 'newest' });
+    setFilter({
+      ...filter,
+      cat: '',
+      account: '',
+      txType: 'all',
+      hideTransfers: false,
+      hasReceipt: false,
+      needsSort: false,
+      minAmount: undefined,
+      sort: 'newest',
+    });
   const exportCsv = () => {
     if (txs.length === 0) return;
     const csv = buildTransactionsCsv(txs, { notes, currency: settings.currency });
@@ -476,9 +527,9 @@ export function Activity({
   );
 
   const calTxs = useMemo(
-    () => (account || txType !== 'all' ? allTxs.filter(matchesAccountAndType) : allTxs),
+    () => (account || txType !== 'all' || hasReceipt || needsSort || minAmount > 0 ? allTxs.filter(matchesAccountAndType) : allTxs),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allTxs, account, txType],
+    [allTxs, account, txType, hasReceipt, needsSort, minAmount, receipts],
   );
 
   const cal = useCalendarMonth({
@@ -497,12 +548,244 @@ export function Activity({
     setView('list');
   };
 
+  const calPanel = (
+    <DateRangePicker
+      from={from}
+      to={to}
+      min={earliestISO}
+      max={todayISO}
+      cycleStart={toISO(cycle.start)}
+      isSheet={phone}
+      onChange={(a, b) => setFilter({ ...filter, range: 'custom', from: a, to: b })}
+      onClose={() => setPanel(null)}
+    />
+  );
+
+  const filterPanel = (
+    <div
+      ref={sheetRef}
+      className={`${s.mxPop} ${s.mxPopFilter}`}
+      role="dialog"
+      aria-label="Filter transactions"
+      style={phone ? panelSwipe.style : undefined}
+      {...(phone ? panelSwipe.handlers : {})}
+    >
+      <div className={s.sheetGrab} aria-hidden="true" />
+      <div className={s.mxPopHead}>
+        <span className={s.mxPopTitle}>{phone && view === 'list' ? 'Filter & sort' : 'Filters'}</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          {!phone && activeFilterCount > 0 && (
+            <button type="button" className={s.mxLinkBtn} onClick={clearAllFilters}>
+              Clear all
+            </button>
+          )}
+          <button type="button" className={`${s.iconBtnSm} ${s.mobileOnly}`} aria-label="Close filters" onClick={() => setPanel(null)}>
+            <Icon d={IC.close} size={16} />
+          </button>
+        </span>
+      </div>
+      <div className={s.txFilterBody}>
+        {phone && view === 'list' && (
+          <div className={s.txFilterField}>
+            <span className={s.txFilterLabel}>Sort by</span>
+            <div className={s.txTypeSeg} role="group" aria-label="Sort order">
+              {(
+                [
+                  ['newest', 'Newest'],
+                  ['oldest', 'Oldest'],
+                  ['highest', 'Highest'],
+                  ['lowest', 'Lowest'],
+                ] as [TxSort, string][]
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={s.txTypeBtn}
+                  aria-pressed={sort === k}
+                  onClick={() => setFilter({ ...filter, sort: k })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className={s.txFilterField}>
+          <span className={s.txFilterLabel}>Type</span>
+          <div className={s.txTypeSeg} role="group" aria-label="Transaction type">
+            {(['all', 'expense', 'income', 'transfer'] as TxTypeFilter[]).map(kind => (
+              <button
+                key={kind}
+                type="button"
+                className={s.txTypeBtn}
+                aria-pressed={txType === kind}
+                onClick={() => setFilter({ ...filter, txType: kind, hideTransfers: kind === 'transfer' ? false : filter.hideTransfers })}
+              >
+                {TYPE_LABELS[kind]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className={s.txFilterField}>
+          <span className={s.txFilterLabel}>Quick filters</span>
+          <div className={s.txQuickRow} role="group" aria-label="Quick filters">
+            <button
+              type="button"
+              className={s.txChipBtn}
+              aria-pressed={needsSort}
+              onClick={() => setFilter({ ...filter, needsSort: !needsSort })}
+            >
+              <Icon d={IC.tag} size={13} />
+              <span>Needs sorting</span>
+              {needsSortCount > 0 && <span className={s.txChipCount}>{needsSortCount}</span>}
+            </button>
+            <button
+              type="button"
+              className={s.txChipBtn}
+              aria-pressed={hasReceipt}
+              onClick={() => setFilter({ ...filter, hasReceipt: !hasReceipt })}
+            >
+              <Icon d={IC.clip} size={13} />
+              <span>Has receipt</span>
+            </button>
+            <button
+              type="button"
+              className={s.txChipBtn}
+              aria-pressed={minAmount > 0}
+              onClick={() => setFilter({ ...filter, minAmount: minAmount > 0 ? undefined : largeThreshold })}
+            >
+              <Icon d={IC.coins} size={13} />
+              <span>Large ({short(largeThreshold)}+)</span>
+            </button>
+          </div>
+        </div>
+        <div className={s.txFilterField}>
+          <span className={s.txFilterLabel}>Category</span>
+          {phone ? (
+            <>
+              {categoryOptions.length > 10 && (
+                <label className={s.txChipSearch}>
+                  <Icon d={IC.search} size={14} color={C.textMuted} />
+                  <input
+                    type="search"
+                    value={catQuery}
+                    onChange={e => setCatQuery(e.target.value)}
+                    placeholder="Search categories"
+                    aria-label="Search categories"
+                  />
+                  {catQuery && (
+                    <button type="button" className={s.mxSearchClear} aria-label="Clear category search" onClick={() => setCatQuery('')}>
+                      <Icon d={IC.close} size={13} />
+                    </button>
+                  )}
+                </label>
+              )}
+              <div className={s.txChipGrid} role="group" aria-label="Category">
+                {filteredCategoryOptions.map(o => (
+                  <button
+                    key={o.value || '__all'}
+                    type="button"
+                    className={s.txChipBtn}
+                    aria-pressed={cat === o.value}
+                    onClick={() => setFilter({ ...filter, cat: o.value })}
+                  >
+                    {o.dot && <span aria-hidden="true" style={{ flex: 'none', width: 7, height: 7, borderRadius: '50%', background: o.dot }} />}
+                    <span>{o.value === '' ? 'All' : o.label}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <Select value={cat} onChange={v => setFilter({ ...filter, cat: v })} ariaLabel="Category" options={categoryOptions} style={{ minHeight: 36, fontSize: 14, padding: '6px 10px' }} />
+          )}
+        </div>
+        {accounts.length > 0 && (
+          <div className={s.txFilterField}>
+            <span className={s.txFilterLabel}>Account or card</span>
+            {phone || accounts.length <= 8 ? (
+              <div className={s.txChipGrid} role="group" aria-label="Account or card">
+                {accountOptions.map(o => (
+                  <button
+                    key={o.value || '__all_acc'}
+                    type="button"
+                    className={s.txChipBtn}
+                    aria-pressed={account === o.value}
+                    onClick={() => setFilter({ ...filter, account: o.value })}
+                  >
+                    <span>{o.value === '' ? 'All' : o.label}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <Select value={account} onChange={v => setFilter({ ...filter, account: v })} ariaLabel="Account or card" options={accountOptions} style={{ minHeight: 36, fontSize: 14, padding: '6px 10px' }} />
+            )}
+          </div>
+        )}
+        {txType === 'all' && (
+          <div className={s.txFilterDivider}>
+            <Checkbox checked={!!filter.hideTransfers} onChange={on => setFilter({ ...filter, hideTransfers: on })}>
+              Hide transfers between your own accounts
+            </Checkbox>
+          </div>
+        )}
+      </div>
+      {phone && (
+        <div className={s.txFilterFoot}>
+          {activeFilterCount > 0 && (
+            <button type="button" className={s.btnOutlineSm} onClick={clearAllFilters}>
+              Reset
+            </button>
+          )}
+          <button type="button" className={`${s.btnPrimary} ${s.txFilterApply}`} onClick={() => setPanel(null)}>
+            {view === 'list' ? `Show ${txs.length} ${txs.length === 1 ? 'transaction' : 'transactions'}` : 'Done'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  const sortPanel = (
+    <div
+      ref={sheetRef}
+      className={`${s.mxPop} ${s.mxPopSort}`}
+      role="dialog"
+      aria-label="Sort transactions"
+      style={phone ? panelSwipe.style : undefined}
+      {...(phone ? panelSwipe.handlers : {})}
+    >
+      <div className={s.sheetGrab} aria-hidden="true" />
+      <div className={s.mxPopHead}>
+        <span className={s.mxPopTitle}>Sort by</span>
+        <button type="button" className={`${s.iconBtnSm} ${s.mobileOnly}`} aria-label="Close sort" onClick={() => setPanel(null)}>
+          <Icon d={IC.close} size={16} />
+        </button>
+      </div>
+      <div className={s.mxSortList} role="listbox" aria-label="Sort order">
+        {(Object.keys(SORT_LABELS) as TxSort[]).map(k => (
+          <button
+            key={k}
+            type="button"
+            role="option"
+            aria-selected={sort === k}
+            className={s.mxSortOpt}
+            data-selected={sort === k || undefined}
+            onClick={() => {
+              setFilter({ ...filter, sort: k });
+              setPanel(null);
+            }}
+          >
+            {SORT_LABELS[k]}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
   return (
     <div className={s.splitGrid} style={{ ['--bar-h' as string]: barH + 'px' }}>
       <div className={s.splitMain}>
         {/* Maxie Toolbar: view switcher, date chip, Filter, Sort on the left; Search on the right. */}
         <div ref={bar} className={s.stickyBar}>
-          {phone && panel && <div className={s.sheetBackdrop} onClick={() => setPanel(null)} aria-hidden="true" />}
           <div ref={toolbarRef} className={s.mxToolbar} role="toolbar" aria-label="Transaction view controls">
             <div className={s.mxToolbarLeft} data-own-gestures>
               <div className={s.mxViewSeg} role="group" aria-label="View mode">
@@ -530,17 +813,7 @@ export function Activity({
                     <span>{dateChipLabel}</span>
                     <Icon d={IC.chevDown} size={14} style={{ transform: panel === 'cal' ? 'rotate(180deg)' : undefined, transition: 'transform 160ms ease' }} />
                   </button>
-                  {panel === 'cal' && (
-                    <DateRangePicker
-                      from={from}
-                      to={to}
-                      min={earliestISO}
-                      max={todayISO}
-                      cycleStart={toISO(cycle.start)}
-                      onChange={(a, b) => setFilter({ ...filter, range: 'custom', from: a, to: b })}
-                      onClose={() => setPanel(null)}
-                    />
-                  )}
+                  {!phone && panel === 'cal' && calPanel}
                 </div>
               )}
 
@@ -560,62 +833,10 @@ export function Activity({
                   <span className={s.mxTbtnLabel}>Filter</span>
                   {activeFilterCount > 0 && <span className={s.mxCount}>{activeFilterCount}</span>}
                 </button>
-                {panel === 'filter' && (
-                  <div className={`${s.mxPop} ${s.mxPopFilter}`} role="dialog" aria-label="Filter transactions" style={panelSwipe.style} {...panelSwipe.handlers}>
-                    <div className={s.sheetGrab} aria-hidden="true" />
-                    <div className={s.mxPopHead}>
-                      <span className={s.mxPopTitle}>Filters</span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        {activeFilterCount > 0 && (
-                          <button type="button" className={s.mxLinkBtn} onClick={() => setFilter({ ...filter, cat: '', account: '', txType: 'all', hideTransfers: false })}>
-                            Clear all
-                          </button>
-                        )}
-                        <button type="button" className={`${s.iconBtnSm} ${s.mobileOnly}`} aria-label="Close filters" onClick={() => setPanel(null)}>
-                          <Icon d={IC.close} size={16} />
-                        </button>
-                      </span>
-                    </div>
-                    <div className={s.txFilterBody}>
-                      <div className={s.txFilterField}>
-                        <span className={s.txFilterLabel}>Type</span>
-                        <div className={s.txTypeSeg} role="group" aria-label="Transaction type">
-                          {(['all', 'expense', 'income', 'transfer'] as TxTypeFilter[]).map(kind => (
-                            <button
-                              key={kind}
-                              type="button"
-                              className={s.txTypeBtn}
-                              aria-pressed={txType === kind}
-                              onClick={() => setFilter({ ...filter, txType: kind, hideTransfers: kind === 'transfer' ? false : filter.hideTransfers })}
-                            >
-                              {TYPE_LABELS[kind]}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <div className={s.txFilterField}>
-                        <span className={s.txFilterLabel}>Category</span>
-                        <Select value={cat} onChange={v => setFilter({ ...filter, cat: v })} ariaLabel="Category" options={categoryOptions} style={{ minHeight: 36, fontSize: 14, padding: '6px 10px' }} />
-                      </div>
-                      {accounts.length > 0 && (
-                        <div className={s.txFilterField}>
-                          <span className={s.txFilterLabel}>Account or card</span>
-                          <Select value={account} onChange={v => setFilter({ ...filter, account: v })} ariaLabel="Account or card" options={accountOptions} style={{ minHeight: 36, fontSize: 14, padding: '6px 10px' }} />
-                        </div>
-                      )}
-                      {txType === 'all' && (
-                        <div className={s.txFilterDivider}>
-                          <Checkbox checked={!!filter.hideTransfers} onChange={on => setFilter({ ...filter, hideTransfers: on })}>
-                            Hide transfers between your own accounts
-                          </Checkbox>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
+                {!phone && panel === 'filter' && filterPanel}
               </div>
 
-              {view === 'list' && (
+              {!phone && view === 'list' && (
                 <div className={s.mxPopWrap}>
                   <button
                     type="button"
@@ -631,38 +852,21 @@ export function Activity({
                     <Icon d={IC.sort} size={15} />
                     <span className={s.mxTbtnLabel}>Sort</span>
                   </button>
-                  {panel === 'sort' && (
-                    <div className={`${s.mxPop} ${s.mxPopSort}`} role="dialog" aria-label="Sort transactions" style={panelSwipe.style} {...panelSwipe.handlers}>
-                      <div className={s.sheetGrab} aria-hidden="true" />
-                      <div className={s.mxPopHead}>
-                        <span className={s.mxPopTitle}>Sort by</span>
-                        <button type="button" className={`${s.iconBtnSm} ${s.mobileOnly}`} aria-label="Close sort" onClick={() => setPanel(null)}>
-                          <Icon d={IC.close} size={16} />
-                        </button>
-                      </div>
-                      <div className={s.mxSortList} role="listbox" aria-label="Sort order">
-                        {(Object.keys(SORT_LABELS) as TxSort[]).map(k => (
-                          <button
-                            key={k}
-                            type="button"
-                            role="option"
-                            aria-selected={sort === k}
-                            className={s.mxSortOpt}
-                            data-selected={sort === k || undefined}
-                            onClick={() => {
-                              setFilter({ ...filter, sort: k });
-                              setPanel(null);
-                            }}
-                          >
-                            {SORT_LABELS[k]}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                  {panel === 'sort' && sortPanel}
                 </div>
               )}
             </div>
+
+            {phone &&
+              panel &&
+              typeof document !== 'undefined' &&
+              createPortal(
+                <>
+                  <div className={s.sheetBackdrop} onClick={() => setPanel(null)} aria-hidden="true" />
+                  {panel === 'cal' ? calPanel : panel === 'filter' ? filterPanel : sortPanel}
+                </>,
+                document.body,
+              )}
 
             <div className={s.mxToolbarRight}>
               <label className={s.mxSearch}>
@@ -699,7 +903,9 @@ export function Activity({
             <div className={s.txActiveBar} role="region" aria-label="Active filters">
               {txType !== 'all' && (
                 <span className={s.txActiveTag}>
-                  <span className={s.txActiveTagMuted}>Type:</span> {TYPE_LABELS[txType]}
+                  <button type="button" className={s.txActiveTagBtn} onClick={() => setPanel('filter')}>
+                    <span className={s.txActiveTagMuted}>Type:</span> {TYPE_LABELS[txType]}
+                  </button>
                   <button type="button" className={s.txActiveTagX} aria-label="Remove type filter" onClick={() => setFilter({ ...filter, txType: 'all' })}>
                     <Icon d={IC.close} size={12} />
                   </button>
@@ -707,7 +913,9 @@ export function Activity({
               )}
               {cat && (
                 <span className={s.txActiveTag}>
-                  <span className={s.txActiveTagMuted}>Category:</span> {cat}
+                  <button type="button" className={s.txActiveTagBtn} onClick={() => setPanel('filter')}>
+                    <span className={s.txActiveTagMuted}>Category:</span> {cat}
+                  </button>
                   <button type="button" className={s.txActiveTagX} aria-label="Remove category filter" onClick={() => setFilter({ ...filter, cat: '' })}>
                     <Icon d={IC.close} size={12} />
                   </button>
@@ -715,15 +923,49 @@ export function Activity({
               )}
               {account && (
                 <span className={s.txActiveTag}>
-                  <span className={s.txActiveTagMuted}>Account:</span> {account}
+                  <button type="button" className={s.txActiveTagBtn} onClick={() => setPanel('filter')}>
+                    <span className={s.txActiveTagMuted}>Account:</span> {account}
+                  </button>
                   <button type="button" className={s.txActiveTagX} aria-label="Remove account filter" onClick={() => setFilter({ ...filter, account: '' })}>
+                    <Icon d={IC.close} size={12} />
+                  </button>
+                </span>
+              )}
+              {needsSort && (
+                <span className={s.txActiveTag}>
+                  <button type="button" className={s.txActiveTagBtn} onClick={() => setPanel('filter')}>
+                    Needs sorting
+                  </button>
+                  <button type="button" className={s.txActiveTagX} aria-label="Remove needs sorting filter" onClick={() => setFilter({ ...filter, needsSort: false })}>
+                    <Icon d={IC.close} size={12} />
+                  </button>
+                </span>
+              )}
+              {hasReceipt && (
+                <span className={s.txActiveTag}>
+                  <button type="button" className={s.txActiveTagBtn} onClick={() => setPanel('filter')}>
+                    Has receipt
+                  </button>
+                  <button type="button" className={s.txActiveTagX} aria-label="Remove receipt filter" onClick={() => setFilter({ ...filter, hasReceipt: false })}>
+                    <Icon d={IC.close} size={12} />
+                  </button>
+                </span>
+              )}
+              {minAmount > 0 && (
+                <span className={s.txActiveTag}>
+                  <button type="button" className={s.txActiveTagBtn} onClick={() => setPanel('filter')}>
+                    <span className={s.txActiveTagMuted}>Amount:</span> {short(minAmount)}+
+                  </button>
+                  <button type="button" className={s.txActiveTagX} aria-label="Remove minimum amount filter" onClick={() => setFilter({ ...filter, minAmount: undefined })}>
                     <Icon d={IC.close} size={12} />
                   </button>
                 </span>
               )}
               {hideTransfersActive && (
                 <span className={s.txActiveTag}>
-                  Own transfers hidden
+                  <button type="button" className={s.txActiveTagBtn} onClick={() => setPanel('filter')}>
+                    Own transfers hidden
+                  </button>
                   <button type="button" className={s.txActiveTagX} aria-label="Show transfers again" onClick={() => setFilter({ ...filter, hideTransfers: false })}>
                     <Icon d={IC.close} size={12} />
                   </button>
@@ -731,7 +973,9 @@ export function Activity({
               )}
               {view === 'list' && sort !== 'newest' && (
                 <span className={s.txActiveTag}>
-                  <span className={s.txActiveTagMuted}>Sorted:</span> {SORT_LABELS[sort]}
+                  <button type="button" className={s.txActiveTagBtn} onClick={() => setPanel(phone ? 'filter' : 'sort')}>
+                    <span className={s.txActiveTagMuted}>Sorted:</span> {SORT_LABELS[sort]}
+                  </button>
                   <button type="button" className={s.txActiveTagX} aria-label="Reset sort order" onClick={() => setFilter({ ...filter, sort: 'newest' })}>
                     <Icon d={IC.close} size={12} />
                   </button>
@@ -752,6 +996,9 @@ export function Activity({
             {txType !== 'all' ? `, ${TYPE_LABELS[txType].toLowerCase()}` : ''}
             {cat ? `, ${cat}` : ''}
             {account ? `, ${account}` : ''}
+            {needsSort ? ', needs sorting' : ''}
+            {hasReceipt ? ', with receipt' : ''}
+            {minAmount > 0 ? `, ${short(minAmount)}+` : ''}
             {hideTransfersActive ? ', transfers hidden' : ''}
             {guesses.toSort.length > 0 && (
               <>

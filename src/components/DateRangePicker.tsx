@@ -19,12 +19,14 @@ type Props = {
   max: string;
   /** Payday that opened the current cycle, for the "This cycle" quick range. */
   cycleStart: string;
+  /** When true, rendered inside a portaled mobile bottom sheet with its own backdrop handling outside taps. */
+  isSheet?: boolean;
   onChange: (from: string, to: string) => void;
   onClose: () => void;
 };
 
 /** Two-month range calendar: click a start day, then an end day. Quick ranges underneath. */
-export function DateRangePicker({ from, to, min, max, cycleStart, onChange, onClose }: Props) {
+export function DateRangePicker({ from, to, min, max, cycleStart, isSheet = false, onChange, onClose }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const today = parseISO(max);
   // The right-hand month; the left one is the month before (hidden on phones).
@@ -36,15 +38,18 @@ export function DateRangePicker({ from, to, min, max, cycleStart, onChange, onCl
   const minMonth = firstOfMonth(parseISO(min));
 
   useEffect(() => {
-    const onDown = (e: MouseEvent) => !box.current?.parentElement?.contains(e.target as Node) && onClose();
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
+    if (isSheet) {
+      return () => document.removeEventListener('keydown', onKey);
+    }
+    const onDown = (e: MouseEvent) => !box.current?.parentElement?.contains(e.target as Node) && onClose();
+    document.addEventListener('mousedown', onDown);
     return () => {
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [onClose]);
+  }, [isSheet, onClose]);
 
   const pick = (a: string, b: string) => {
     onChange(a < b ? a : b, a < b ? b : a);

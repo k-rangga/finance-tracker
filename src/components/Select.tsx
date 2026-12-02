@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEv
 import s from '../styles/ui.module.css';
 import { IC, Icon } from './Icon';
 import { C } from '../lib/tokens';
+import { useIsPhone } from '../lib/media';
 
 export type SelectOption<V extends string> = {
   value: V;
@@ -28,6 +29,7 @@ type Props<V extends string> = {
 /** Dropdown with a search box: type to filter, arrow keys and Enter to pick, Escape to close. */
 export function Select<V extends string>({ value, onChange, options, ariaLabel, placeholder = 'Choose…', disabled, align = 'left', style }: Props<V>) {
   const id = useId();
+  const phone = useIsPhone();
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -100,7 +102,7 @@ export function Select<V extends string>({ value, onChange, options, ariaLabel, 
           <label className={s.pickSearch}>
             <Icon d={IC.search} size={15} color={C.textMuted} />
             <input
-              autoFocus
+              autoFocus={!phone}
               value={q}
               onChange={e => {
                 setQ(e.target.value);
