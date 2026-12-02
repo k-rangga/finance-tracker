@@ -8342,122 +8342,6 @@ button.sxTile:active:not(:disabled),
   .projDot { transition: none; }
 }
 
-/* ---- Editorial Sanctuary Initial Loader ---- */
-.bootScreen {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 32px 24px;
-}
-.bootStage {
-  width: min(100%, 380px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 16px;
-}
-.bootHaloWrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.bootHalo {
-  display: grid;
-  place-items: center;
-  width: 92px;
-  height: 92px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  box-shadow: 0 0 0 10px color-mix(in srgb, var(--clay) 5%, transparent);
-  animation: bootBreathe 3.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
-}
-.bootHalo[data-aura='good'] {
-  border-color: color-mix(in srgb, var(--good) 35%, var(--border));
-  box-shadow: 0 0 0 10px color-mix(in srgb, var(--good) 8%, transparent);
-}
-.bootHalo[data-aura='sky'] {
-  border-color: color-mix(in srgb, var(--sky) 35%, var(--border));
-  box-shadow: 0 0 0 10px color-mix(in srgb, var(--sky) 8%, transparent);
-}
-.bootHalo[data-aura='payday'] {
-  border-color: color-mix(in srgb, var(--amber) 55%, var(--border));
-  box-shadow:
-    0 0 0 5px color-mix(in srgb, var(--amber) 14%, transparent),
-    0 0 0 13px color-mix(in srgb, var(--amber) 7%, transparent);
-}
-.bootCup {
-  position: absolute;
-  right: -6px;
-  bottom: 2px;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--clay-ink);
-  box-shadow: var(--shadow-sm);
-}
-.bootSteam {
-  animation: bootSteamRise 2.8s ease-in-out infinite;
-}
-@keyframes bootSteamRise {
-  0%, 100% { opacity: 0.45; transform: translateY(0.5px); }
-  50% { opacity: 0.95; transform: translateY(-1px); }
-}
-@keyframes bootBreathe {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.03); }
-}
-.bootGreeting {
-  font-family: var(--font-serif);
-  font-size: 28px;
-  font-weight: 500;
-  font-optical-sizing: auto;
-  line-height: 1.2;
-  letter-spacing: -0.015em;
-  color: var(--ink);
-  margin: 4px 0 0;
-}
-.bootReflection {
-  margin: -4px 0 6px;
-  font-family: var(--font-serif);
-  font-size: 16px;
-  line-height: 1.55;
-  color: var(--text-soft);
-  max-width: 320px;
-}
-.bootTrack {
-  position: relative;
-  width: min(190px, 68%);
-  height: 2px;
-  border-radius: 999px;
-  background: var(--divider);
-  overflow: hidden;
-}
-.bootFill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--clay);
-  opacity: 0.85;
-  transition: width 160ms linear;
-}
-.bootStatus {
-  font-size: 12.5px;
-  color: var(--text-muted);
-  letter-spacing: 0.01em;
-}
-@media (prefers-reduced-motion: reduce) {
-  .bootHalo,
-  .bootSteam { animation: none; }
-  .bootFill { transition: none; }
-}
-
 /* ---- Transactions Integrated Cashflow Calendar ---- */
 .cfCalHead {
   display: flex;
@@ -11640,121 +11524,6 @@ button.sxTile:active:not(:disabled),
   }
 }
 
-/* Warm, sophisticated editorial loader overrides */
-.bootScreen {
-  position: fixed;
-  inset: 0;
-  z-index: 999;
-  overflow: hidden;
-  min-height: 100dvh;
-  background: var(--bg);
-}
-.bootGlow {
-  position: absolute;
-  inset: -20%;
-  pointer-events: none;
-  background:
-    radial-gradient(46% 38% at 50% 42%, color-mix(in srgb, var(--clay) 14%, transparent) 0%, transparent 72%),
-    radial-gradient(34% 28% at 52% 48%, color-mix(in srgb, var(--amber) 9%, transparent) 0%, transparent 75%);
-  animation: bootGlowPulse 6s ease-in-out infinite;
-}
-@keyframes bootGlowPulse {
-  0%, 100% { opacity: 0.72; transform: scale(1); }
-  50% { opacity: 1; transform: scale(1.04); }
-}
-.bootStage {
-  position: relative;
-  z-index: 1;
-  width: min(100%, 400px);
-  gap: 14px;
-}
-.bootEyebrow {
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  opacity: 0.8;
-  margin-bottom: 4px;
-}
-.bootHalo {
-  width: 96px;
-  height: 96px;
-  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--surface) 92%, transparent), color-mix(in srgb, var(--surface) 60%, transparent));
-  border: 1px solid color-mix(in srgb, var(--clay) 28%, var(--border));
-  box-shadow:
-    0 12px 32px -12px color-mix(in srgb, var(--clay) 22%, transparent),
-    0 0 0 10px color-mix(in srgb, var(--clay) 4%, transparent),
-    0 0 0 11px color-mix(in srgb, var(--border) 45%, transparent);
-}
-.bootGreeting {
-  font-size: 32px;
-  font-weight: 400;
-  letter-spacing: -0.02em;
-  margin: 8px 0 0;
-}
-.bootRule {
-  width: 28px;
-  height: 1px;
-  background: color-mix(in srgb, var(--clay) 55%, var(--border));
-  margin: 0 auto;
-}
-.bootReflection {
-  margin: 0 0 8px;
-  font-style: italic;
-  font-size: 16.5px;
-  line-height: 1.6;
-  max-width: 340px;
-}
-.bootTrack {
-  width: 148px;
-  height: 2px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--border) 75%, transparent);
-  overflow: hidden;
-  margin-top: 6px;
-}
-.bootFill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--clay) 65%, transparent), var(--clay));
-  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.bootStatus {
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  opacity: 0.8;
-}
-/* ---- Antigravity Interactive Loader Spotlight/Ripples + Quiet-Luxury Summary Polish ---- */
-.bootScreen {
-  --gx: 50%;
-  --gy: 42%;
-}
-.bootSpotlight {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(460px 460px at var(--gx) var(--gy), color-mix(in srgb, var(--clay) 24%, transparent) 0%, color-mix(in srgb, var(--amber) 11%, transparent) 34%, transparent 72%);
-  transition: opacity 0.3s ease;
-}
-.bootRipple {
-  position: absolute;
-  width: 24px;
-  height: 24px;
-  margin: -12px 0 0 -12px;
-  border-radius: 50%;
-  pointer-events: none;
-  background: radial-gradient(circle, color-mix(in srgb, var(--clay) 36%, transparent) 0%, color-mix(in srgb, var(--amber) 18%, transparent) 45%, transparent 72%);
-  animation: bootRippleOut 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-@keyframes bootRippleOut {
-  0% { transform: scale(1); opacity: 0.9; }
-  100% { transform: scale(14); opacity: 0; }
-}
-
 /* Quiet-luxury Summary refinements (keeping warm clay/amber/moss palette) */
 .sxSumGrid {
   gap: 20px;
@@ -14659,17 +14428,161 @@ button.sumPulsePill:hover {
   border-color: var(--line-strong);
 }
 
-/* ---- Interactive Loading Screen: Pettable Maxie, Shufflable Reflections & Live Sync Steps ---- */
+/* ---- Interactive Living Loading Screen: Aura Medallion, Orbital Ring, Portal Reveal & Shortcuts ---- */
+.bootScreen {
+  --gx: 50%;
+  --gy: 42%;
+  --aura: var(--clay);
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  overflow: hidden;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 32px 24px;
+  background: var(--bg);
+}
+.bootScreen[data-aura='good'] {
+  --aura: var(--good);
+}
+.bootScreen[data-aura='sky'] {
+  --aura: var(--sky);
+}
+.bootScreen[data-aura='payday'] {
+  --aura: var(--amber);
+}
+.bootGlow {
+  position: absolute;
+  inset: -20%;
+  pointer-events: none;
+  background:
+    radial-gradient(46% 38% at 50% 42%, color-mix(in srgb, var(--aura) 14%, transparent) 0%, transparent 72%),
+    radial-gradient(34% 28% at 52% 48%, color-mix(in srgb, var(--amber) 9%, transparent) 0%, transparent 75%);
+  animation: bootGlowPulse 6s ease-in-out infinite;
+}
+@keyframes bootGlowPulse {
+  0%, 100% { opacity: 0.72; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+.bootSpotlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(460px 460px at var(--gx) var(--gy), color-mix(in srgb, var(--aura) 22%, transparent) 0%, color-mix(in srgb, var(--amber) 11%, transparent) 34%, transparent 72%);
+  transition: opacity 0.3s ease;
+}
+.bootRipple {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, color-mix(in srgb, var(--aura) 34%, transparent) 0%, color-mix(in srgb, var(--amber) 18%, transparent) 45%, transparent 72%);
+  animation: bootRippleOut 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes bootRippleOut {
+  0% { transform: scale(1); opacity: 0.9; }
+  100% { transform: scale(14); opacity: 0; }
+}
+.bootStage {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 400px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+}
+.bootStage > * {
+  animation: bootStageIn 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.bootStage > :nth-child(1) { animation-delay: 20ms; }
+.bootStage > :nth-child(2) { animation-delay: 75ms; }
+.bootStage > :nth-child(3) { animation-delay: 135ms; }
+.bootStage > :nth-child(4) { animation-delay: 185ms; }
+.bootStage > :nth-child(5) { animation-delay: 225ms; }
+.bootStage > :nth-child(6) { animation-delay: 270ms; }
+.bootStage > :nth-child(7) { animation-delay: 315ms; }
+@keyframes bootStageIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.bootEyebrow {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  opacity: 0.8;
+  margin-bottom: 4px;
+}
+.bootHaloWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 124px;
+  height: 124px;
+}
+.bootHaloPulse {
+  position: absolute;
+  inset: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--aura) 14%, transparent), transparent 68%);
+  pointer-events: none;
+  animation: bootBreathe 3.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+@keyframes bootBreathe {
+  0%, 100% { transform: scale(1); opacity: 0.72; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+.bootHalo {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 94px;
+  height: 94px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--surface) 94%, transparent), color-mix(in srgb, var(--surface) 66%, transparent));
+  border: 1px solid color-mix(in srgb, var(--clay) 30%, var(--border));
+  box-shadow:
+    0 12px 28px -12px color-mix(in srgb, var(--clay) 24%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #fffaf2 24%, transparent);
+}
+.bootHalo[data-aura='good'] {
+  border-color: color-mix(in srgb, var(--good) 42%, var(--border));
+  box-shadow:
+    0 12px 28px -12px color-mix(in srgb, var(--good) 26%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #fffaf2 24%, transparent);
+}
+.bootHalo[data-aura='sky'] {
+  border-color: color-mix(in srgb, var(--sky) 42%, var(--border));
+  box-shadow:
+    0 12px 28px -12px color-mix(in srgb, var(--sky) 28%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #fffaf2 24%, transparent);
+}
+.bootHalo[data-aura='payday'] {
+  border-color: color-mix(in srgb, var(--amber) 58%, var(--border));
+  box-shadow:
+    0 14px 32px -10px color-mix(in srgb, var(--amber) 34%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--amber) 12%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #fffaf2 24%, transparent);
+}
 .bootHaloBtn {
   padding: 0;
   cursor: pointer;
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease, border-color 220ms ease;
 }
 .bootHaloBtn:hover {
-  transform: translateY(-2px) scale(1.03);
+  transform: translateY(-2px) scale(1.035);
 }
 .bootHaloBtn:active {
-  transform: scale(0.96);
+  transform: scale(0.95);
 }
 .bootHaloBtn[data-boop] {
   animation: bootBoop 360ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -14680,15 +14593,93 @@ button.sumPulsePill:hover {
   65% { transform: scale(0.96) rotate(3deg); }
   100% { transform: scale(1) rotate(0deg); }
 }
+.bootTapWave {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--aura) 55%, transparent);
+  pointer-events: none;
+  animation: bootTapWaveOut 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes bootTapWaveOut {
+  0% { opacity: 0.85; transform: scale(0.95); }
+  100% { opacity: 0; transform: scale(1.46); }
+}
+.bootCup {
+  position: absolute;
+  right: 6px;
+  bottom: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--clay-ink);
+  box-shadow: var(--shadow-sm);
+}
+.bootSteam {
+  animation: bootSteamRise 2.8s ease-in-out infinite;
+}
+@keyframes bootSteamRise {
+  0%, 100% { opacity: 0.45; transform: translateY(0.5px); }
+  50% { opacity: 0.95; transform: translateY(-1px); }
+}
+.bootGreeting {
+  font-family: var(--font-serif);
+  font-size: clamp(27px, 5vw, 32px);
+  font-weight: 450;
+  font-optical-sizing: auto;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  margin: 6px 0 0;
+  text-wrap: balance;
+}
+.bootRule {
+  width: 28px;
+  height: 1px;
+  background: color-mix(in srgb, var(--aura) 55%, var(--border));
+  margin: 0 auto;
+  transform-origin: center;
+  animation: bootRuleDraw 460ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+@keyframes bootRuleDraw {
+  from { opacity: 0; transform: scaleX(0); }
+  to { opacity: 1; transform: scaleX(1); }
+}
+.bootReflection {
+  margin: 0 0 8px;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 16.5px;
+  line-height: 1.6;
+  color: var(--text-soft);
+  max-width: 340px;
+  animation: bootQuoteIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes bootQuoteIn {
+  from { opacity: 0; filter: blur(3px); transform: translateY(5px); }
+  to { opacity: 1; filter: blur(0); transform: translateY(0); }
+}
+.bootStatus {
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  opacity: 0.82;
+}
 .bootWhisper {
   position: absolute;
-  bottom: calc(100% + 10px);
+  bottom: calc(100% + 4px);
   left: 50%;
   transform: translateX(-50%);
+  z-index: 4;
   white-space: nowrap;
   padding: 5px 11px;
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--clay) 28%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--aura) 30%, var(--border));
   background: var(--surface);
   color: var(--ink);
   font-size: 12px;
@@ -14705,17 +14696,29 @@ button.sumPulsePill:hover {
   position: absolute;
   top: 50%;
   left: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  display: grid;
+  place-items: center;
+  color: var(--clay);
+  pointer-events: none;
+  animation: bootSparkFly 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.bootSpark[data-kind='heart'] {
+  color: var(--aura);
+}
+.bootSpark[data-kind='dot'] {
   width: 6px;
   height: 6px;
   margin: -3px 0 0 -3px;
   border-radius: 50%;
-  background: var(--clay);
-  pointer-events: none;
-  animation: bootSparkFly 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  background: var(--amber);
 }
 @keyframes bootSparkFly {
-  0% { opacity: 0.95; transform: translate(0, 0) scale(1); }
-  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.2); }
+  0% { opacity: 0.95; transform: translate(0, 0) scale(0.65) rotate(0deg); }
+  35% { opacity: 1; transform: translate(calc(var(--dx) * 0.55), calc(var(--dy) * 0.55)) scale(1.1) rotate(calc(var(--rot) * 0.5)); }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.25) rotate(var(--rot)); }
 }
 .bootReflectionBtn {
   border: none;
@@ -14732,7 +14735,7 @@ button.sumPulsePill:hover {
   transition: background-color 150ms ease;
 }
 .bootReflectionBtn:hover {
-  background: color-mix(in srgb, var(--clay) 7%, transparent);
+  background: color-mix(in srgb, var(--aura) 7%, transparent);
 }
 .bootReflectionHint {
   display: inline-flex;
@@ -14819,17 +14822,6 @@ button.sumPulsePill:hover {
   color: var(--text-soft);
   opacity: 0.9;
 }
-.bootHaloWrap {
-  width: 124px;
-  height: 124px;
-}
-.bootHalo {
-  position: relative;
-  z-index: 1;
-  box-shadow:
-    0 12px 28px -12px color-mix(in srgb, var(--clay) 24%, transparent),
-    inset 0 1px 0 color-mix(in srgb, #fffaf2 24%, transparent);
-}
 .bootRingSvg {
   position: absolute;
   inset: 0;
@@ -14837,6 +14829,7 @@ button.sumPulsePill:hover {
   height: 124px;
   pointer-events: none;
   z-index: 0;
+  overflow: visible;
 }
 .bootRingTrack {
   fill: none;
@@ -14847,10 +14840,17 @@ button.sumPulsePill:hover {
   fill: none;
   stroke-width: 2.15;
   stroke-linecap: round;
-  transition: stroke-dashoffset 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .bootRingArc[data-ready] {
   filter: drop-shadow(0 0 6px color-mix(in srgb, var(--amber) 45%, transparent));
+}
+.bootRingDotWrap {
+  pointer-events: none;
+  transition: opacity 240ms ease;
+}
+.bootRingDot {
+  fill: var(--aura);
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--aura) 72%, transparent));
 }
 .bootRingBloom {
   position: absolute;
@@ -14874,14 +14874,6 @@ button.sumPulsePill:hover {
   28% { transform: scale(1.045) translateY(-3px); }
   58% { transform: scale(0.99) translateY(2px); }
   100% { transform: scale(1) translateY(0); }
-}
-.bootGreeting {
-  text-wrap: balance;
-}
-.bootCup {
-  right: 8px;
-  bottom: 10px;
-  z-index: 2;
 }
 
 /* ---- GTA-6 / Rockstar-inspired Maxie Emblem Zoom-Through Portal ---- */
@@ -15015,6 +15007,8 @@ button.sumPulsePill:hover {
   margin-top: 6px;
 }
 .bootEnterBtn {
+  position: relative;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -15032,6 +15026,19 @@ button.sumPulsePill:hover {
   box-shadow: 0 10px 24px -12px color-mix(in srgb, var(--clay) 45%, transparent);
   transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
   animation: bootFadeUp 280ms ease;
+}
+.bootEnterBtn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 25%, color-mix(in srgb, var(--surface) 60%, transparent) 50%, transparent 75%);
+  transform: translateX(-120%);
+  animation: bootSheen 3.2s ease-in-out 400ms infinite;
+}
+@keyframes bootSheen {
+  0% { transform: translateX(-120%); }
+  55%, 100% { transform: translateX(130%); }
 }
 .bootEnterBtn:hover {
   background: var(--clay-soft);
@@ -15118,11 +15125,19 @@ button.sumPulsePill:hover {
   .bootRingBloom {
     display: none;
   }
+  .bootGlow,
+  .bootHaloPulse,
+  .bootStage > *,
+  .bootRule,
+  .bootReflection,
+  .bootSteam,
+  .bootTapWave,
   .bootHaloBtn[data-boop],
   .bootHaloBtn[data-nod],
   .bootWhisper,
   .bootSpark,
   .bootEnterBtn,
+  .bootEnterBtn::after,
   .bootShortcuts,
   .bootPortalVignette,
   .bootPortalFlare,
@@ -15131,7 +15146,8 @@ button.sumPulsePill:hover {
   .bootPortalRim {
     animation: none;
   }
-  .bootRingArc {
+  .bootRingArc,
+  .bootRingDotWrap {
     transition: none;
   }
   .bootScreen[data-entering] {

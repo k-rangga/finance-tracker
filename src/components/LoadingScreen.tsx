@@ -45,7 +45,15 @@ const AMBIENT_MOTES: { left: string; top: string; size: number; dur: string; del
   { left: '72%', top: '80%', size: 3.5, dur: '12s', delay: '-3s', dx: '-14px', dy: '-20px' },
 ];
 
-type Spark = { id: number; dx: number; dy: number; delay: number };
+type Spark = { id: number; dx: number; dy: number; rot: number; delay: number; kind: 'star' | 'heart' | 'dot' };
+
+function computeBootProgress(bootAt: number, ready: boolean, allReady: boolean, syncing: boolean): number {
+  const elapsed = Math.max(0, Date.now() - bootAt);
+  if (allReady) return 100;
+  if (ready && syncing) return 68 + Math.min(26, (elapsed / MAX_PROGRESS_MS) * 26);
+  if (elapsed < MIN_PROGRESS_MS) return 10 + (elapsed / MIN_PROGRESS_MS) * 66;
+  return 76 + Math.min(1, (elapsed - MIN_PROGRESS_MS) / (MAX_PROGRESS_MS - MIN_PROGRESS_MS)) * 16;
+}
 
 /**
  * Interactive, warm editorial loading screen:
@@ -91,7 +99,7 @@ export function LoadingScreen({
   const [readyBloom, setReadyBloom] = useState(false);
   const [whisper, setWhisper] = useState<string | null>(null);
   const [sparks, setSparks] = useState<Spark[]>([]);
-  const [progress, setProgress] = useState(10);
+  const [tapWaves, setTapWaves] = useState<number[]>([]);
   const [slow, setSlow] = useState(false);
   const [enteringPortal, setEnteringPortal] = useState(false);
   const [localStoryReady, setLocalStoryReady] = useState(() => isCycleStoryPreloaded());
@@ -99,6 +107,10 @@ export function LoadingScreen({
   const bloomTimer = useRef<number | null>(null);
   const wasReadyRef = useRef(false);
   const enterTimers = useRef<number[]>([]);
+  const ringArcRef = useRef<SVGCircleElement>(null);
+  const ringDotRef = useRef<SVGGElement>(null);
+  const initialPct = computeBootProgress(bootAt, ready, false, bootSync.phase === 'syncing');
+  const progressRef = useRef(initialPct);
 
   useEffect(() => {
     if (preloadDone || localStoryReady) return;
@@ -125,21 +137,37 @@ export function LoadingScreen({
     }
   }, [allReady]);
 
-  // Smooth orbital progress glide reacting quietly to data load & inbox sync behind the scenes.
+  // Smooth orbital progress glide driven directly via DOM refs so 3D shader preloading stays 60fps.
   useEffect(() => {
     let raf = 0;
+    let slowMarked = Date.now() - bootAt >= MAX_PROGRESS_MS;
+    if (slowMarked) setSlow(true);
+
+    const paint = (pct: number) => {
+      const clamped = Math.max(0, Math.min(100, pct));
+      if (ringArcRef.current) {
+        ringArcRef.current.style.strokeDashoffset = (RING_CIRC * (1 - clamped / 100)).toFixed(2);
+      }
+      if (ringDotRef.current) {
+        const deg = (clamped / 100) * 360;
+        ringDotRef.current.style.transform = `rotate(${deg.toFixed(2)}deg)`;
+        ringDotRef.current.style.opacity = clamped > 3 && !allReady ? '1' : '0';
+      }
+    };
+
     const tick = () => {
       const elapsed = Date.now() - bootAt;
-      if (elapsed >= MAX_PROGRESS_MS) setSlow(true);
-      const target = allReady
-        ? 100
-        : ready && bootSync.phase === 'syncing'
-          ? 68 + Math.min(26, (elapsed / MAX_PROGRESS_MS) * 26)
-          : elapsed < MIN_PROGRESS_MS
-            ? 10 + (elapsed / MIN_PROGRESS_MS) * 66
-            : 76 + Math.min(1, (elapsed - MIN_PROGRESS_MS) / (MAX_PROGRESS_MS - MIN_PROGRESS_MS)) * 16;
-      setProgress(target);
-      if (!allReady || target < 100) raf = requestAnimationFrame(tick);
+      if (!slowMarked && elapsed >= MAX_PROGRESS_MS) {
+        slowMarked = true;
+        setSlow(true);
+      }
+      const target = computeBootProgress(bootAt, ready, allReady, bootSync.phase === 'syncing');
+      const cur = progressRef.current;
+      const next = allReady ? Math.min(100, cur + Math.max(1.1, (100 - cur) * 0.22)) : cur + (target - cur) * 0.14;
+      progressRef.current = next;
+      paint(next);
+      if (!allReady || next < 99.6) raf = requestAnimationFrame(tick);
+      else paint(100);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
@@ -279,26 +307,33 @@ export function LoadingScreen({
       setBooping(true);
       setTimeout(() => setBooping(false), 380);
 
+      const waveId = Date.now() + Math.random();
+      setTapWaves(prev => [...prev.slice(-2), waveId]);
+      setTimeout(() => setTapWaves(prev => prev.filter(w => w !== waveId)), 780);
+
       const pool = id ? PET_WHISPERS_ID : PET_WHISPERS_EN;
       setWhisper(pool[(next - 1) % pool.length]);
       if (whisperTimer.current) window.clearTimeout(whisperTimer.current);
       whisperTimer.current = window.setTimeout(() => setWhisper(null), 2200);
 
-      const batch: Spark[] = Array.from({ length: 5 }, (_, i) => {
-        const angle = (-135 + i * 34 + (Math.random() * 14 - 7)) * (Math.PI / 180);
-        const dist = 46 + Math.random() * 18;
+      const kinds: Spark['kind'][] = ['star', 'heart', 'dot', 'star', 'dot'];
+      const batch: Spark[] = Array.from({ length: 6 }, (_, i) => {
+        const angle = (-150 + i * 28 + (Math.random() * 14 - 7)) * (Math.PI / 180);
+        const dist = 54 + Math.random() * 20;
         return {
           id: Date.now() + i + Math.random(),
           dx: Math.round(Math.cos(angle) * dist),
           dy: Math.round(Math.sin(angle) * dist),
-          delay: i * 35,
+          rot: Math.round((Math.random() - 0.5) * 44),
+          delay: i * 32,
+          kind: kinds[i % kinds.length],
         };
       });
-      setSparks(prev => [...prev.slice(-6), ...batch]);
+      setSparks(prev => [...prev.slice(-8), ...batch]);
       setTimeout(() => {
         const ids = new Set(batch.map(b => b.id));
         setSparks(prev => prev.filter(sp => !ids.has(sp.id)));
-      }, 800);
+      }, 850);
     },
     [petCount, id, enteringPortal],
   );
@@ -383,13 +418,14 @@ export function LoadingScreen({
     month: 'long',
   });
 
-  const ringOffset = RING_CIRC * (1 - Math.min(100, Math.max(0, progress)) / 100);
+  const ringOffset = RING_CIRC * (1 - initialPct / 100);
   const bufferCount = hint?.bufferCount ?? 0;
 
   return (
     <div
       ref={screenRef}
       className={s.bootScreen}
+      data-aura={aura}
       data-phase={timePhase}
       data-entering={enteringPortal || undefined}
       role="status"
@@ -484,7 +520,11 @@ export function LoadingScreen({
         </div>
 
         <div className={s.bootHaloWrap}>
+          <span className={s.bootHaloPulse} data-aura={aura} aria-hidden="true" />
           {readyBloom && <span className={s.bootRingBloom} aria-hidden="true" />}
+          {tapWaves.map(idKey => (
+            <span key={idKey} className={s.bootTapWave} aria-hidden="true" />
+          ))}
           <svg className={s.bootRingSvg} viewBox="0 0 124 124" aria-hidden="true">
             <defs>
               <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
@@ -495,6 +535,7 @@ export function LoadingScreen({
             </defs>
             <circle cx={62} cy={62} r={RING_RADIUS} className={s.bootRingTrack} />
             <circle
+              ref={ringArcRef}
               cx={62}
               cy={62}
               r={RING_RADIUS}
@@ -505,6 +546,9 @@ export function LoadingScreen({
               strokeDashoffset={ringOffset}
               transform="rotate(-90 62 62)"
             />
+            <g ref={ringDotRef} className={s.bootRingDotWrap} style={{ transformOrigin: '62px 62px', opacity: 1 }}>
+              <circle cx={62} cy={62 - RING_RADIUS} r={3.2} className={s.bootRingDot} data-aura={aura} />
+            </g>
           </svg>
           {whisper && (
             <span key={petCount} className={s.bootWhisper} aria-live="polite">
@@ -515,13 +559,25 @@ export function LoadingScreen({
             <span
               key={sp.id}
               className={s.bootSpark}
+              data-kind={sp.kind}
               style={{
                 ['--dx' as string]: `${sp.dx}px`,
                 ['--dy' as string]: `${sp.dy}px`,
+                ['--rot' as string]: `${sp.rot}deg`,
                 animationDelay: `${sp.delay}ms`,
               }}
               aria-hidden="true"
-            />
+            >
+              {sp.kind === 'star' ? (
+                <svg width={10} height={10} viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M8 0 9.9 6.1 16 8 9.9 9.9 8 16 6.1 9.9 0 8 6.1 6.1Z" />
+                </svg>
+              ) : sp.kind === 'heart' ? (
+                <svg width={10} height={10} viewBox="0 0 16 16" fill="currentColor">
+                  <path d="M8 14s-5.5-3.4-6.8-6.6A3.8 3.8 0 0 1 8 4.4a3.8 3.8 0 0 1 6.8 3C13.5 10.6 8 14 8 14Z" />
+                </svg>
+              ) : null}
+            </span>
           ))}
           <button
             type="button"
@@ -535,7 +591,7 @@ export function LoadingScreen({
             onPointerLeave={() => setHovered(false)}
             onClick={handlePetMaxie}
           >
-            <Logo size={62} mood={activeMood} followCursor />
+            <Logo size={62} mood={activeMood} followCursor celebrate={booping} />
           </button>
           {isMorningCup && (
             <span className={s.bootCup} aria-hidden="true" title="Morning coffee">
