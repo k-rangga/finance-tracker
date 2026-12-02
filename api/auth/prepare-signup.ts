@@ -6,12 +6,18 @@
  */
 import { releaseInactiveEmail } from '../../server/account.js';
 import { json } from '../../server/env.js';
+import { clientIpFromRequest, createRateLimiter, isValidEmail } from '../../server/security.js';
+
+const ipLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 10 });
+const emailLimiter = createRateLimiter({ windowMs: 10 * 60_000, max: 5 });
 
 export async function POST(req: Request) {
   try {
     const body = (await req.json().catch(() => ({}))) as { email?: unknown };
-    const email = typeof body.email === 'string' ? body.email : '';
-    if (email) await releaseInactiveEmail(email);
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    if (isValidEmail(email) && ipLimiter.allow(clientIpFromRequest(req)) && emailLimiter.allow(email)) {
+      await releaseInactiveEmail(email);
+    }
   } catch {
     /* keep endpoint idempotent and non-enumerating */
   }
