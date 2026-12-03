@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { WeatherMood } from '../../lib/atmosphere';
-import { dayBackdropCss, type CycleStoryScene, type DayPhase, type MaxieReactionType } from './CycleStoryScene';
+import {
+  dayBackdropCss,
+  type CycleStoryScene,
+  type DayPhase,
+  type MaxieReactionType,
+  type StoryWorldTapKind,
+} from './CycleStoryScene';
 import { acquireCycleStory, isCycleStoryPreloaded, releaseCycleStory } from './preload';
 
 export interface CycleStoryCanvasProps {
@@ -16,7 +22,7 @@ export interface CycleStoryCanvasProps {
   treatSeq?: number;
   resetCamSeq: number;
   onPetMaxie?: (reaction: MaxieReactionType) => void;
-  onWorldTap?: (kind: 'campfire' | 'lake' | 'bellyRub') => void;
+  onWorldTap?: (kind: StoryWorldTapKind) => void;
   fallback?: ReactNode;
   className?: string;
 }

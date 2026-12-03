@@ -19,7 +19,7 @@ import {
   type WealthSnapshot,
 } from '../lib/wealth';
 import { CycleStoryCanvas } from './story3d/CycleStoryCanvas';
-import { resolveDayPhase, type MaxieReactionType } from './story3d/CycleStoryScene';
+import { resolveDayPhase, type MaxieReactionType, type StoryWorldTapKind } from './story3d/CycleStoryScene';
 import { ValleyAmbientAudio } from './story3d/ambientAudio';
 
 export type VignetteScene = 'payday' | 'bloom' | 'cozy' | 'rain' | 'steady';
@@ -566,33 +566,72 @@ export function CycleStoryModal({
   );
 
   const handleWorldTap = useCallback(
-    (kind: 'campfire' | 'lake' | 'bellyRub') => {
+    (kind: StoryWorldTapKind) => {
       dismissExploreHint();
-      if (kind === 'campfire') {
-        haptic('tap', settings.quietMode);
-        setPetNote({
-          icon: IC.sparkle,
-          text: isId
-            ? 'Kamu mengaduk api unggun — bara hangat menari ke udara.'
-            : 'You stoke the campfire — warm embers swirl into the air.',
-        });
-      } else if (kind === 'lake') {
-        haptic('tap', settings.quietMode);
-        setPetNote({
-          icon: IC.leaf,
-          text: isId
-            ? 'Riak tenang menyebar di Danau Cermin dan ikan melompat di dekatmu.'
-            : 'Ripples fan across Mirror Lake as an alpine fish arcs nearby.',
-        });
-      } else {
+      if (kind === 'bellyRub' || kind === 'puppy' || kind === 'cat') {
         haptic('success', settings.quietMode);
-        setPetNote({
-          icon: IC.heart,
-          text: isId
-            ? 'Perut buncit Maxie membal gemas! Terlalu kenyang untuk melangkah.'
-            : 'Maxie’s round belly bounces gently! Too cozy and full to budge.',
-        });
+      } else {
+        haptic('tap', settings.quietMode);
       }
+      const notes: Record<StoryWorldTapKind, { icon: string; en: string; id: string }> = {
+        campfire: {
+          icon: IC.sparkle,
+          en: 'You stoke the campfire — warm embers swirl into the air.',
+          id: 'Kamu mengaduk api unggun — bara hangat menari ke udara.',
+        },
+        lake: {
+          icon: IC.leaf,
+          en: 'Ripples fan across Mirror Lake as an alpine fish arcs nearby.',
+          id: 'Riak tenang menyebar di Danau Cermin dan ikan melompat di dekatmu.',
+        },
+        bellyRub: {
+          icon: IC.heart,
+          en: 'Maxie’s round belly bounces gently! Too cozy and full to budge.',
+          id: 'Perut buncit Maxie membal gemas! Terlalu kenyang untuk melangkah.',
+        },
+        puppy: {
+          icon: IC.heart,
+          en: 'The little husky puppy bounds with joy, eager to follow Maxie everywhere.',
+          id: 'Anak husky kecil melompat riang, setia mengikuti langkah Maxie ke mana saja.',
+        },
+        fox: {
+          icon: IC.sparkle,
+          en: 'The friendly valley fox perks its ears and swishes its white-tipped tail.',
+          id: 'Rubah lembah yang ramah menegakkan telinga dan mengibaskan ekor putihnya.',
+        },
+        cat: {
+          icon: IC.heart,
+          en: 'The sleepy camp tabby blinks slowly and purrs beside the warm bench.',
+          id: 'Kucing camp yang mengantuk berkedip pelan dan mendengkur di atas bangku.',
+        },
+        deer: {
+          icon: IC.leaf,
+          en: 'Across Mirror Lake, the alpine doe and spotted fawn pause to look your way.',
+          id: 'Di seberang Danau Cermin, induk rusa dan anaknya menoleh lembut ke arahmu.',
+        },
+        ducks: {
+          icon: IC.leaf,
+          en: 'The fluffy ducklings paddle eagerly in a neat line behind their mother.',
+          id: 'Anak-anak bebek berenang rapi dan bersemangat di belakang induknya.',
+        },
+        plant: {
+          icon: IC.leaf,
+          en: 'Golden pollen lifts softly into the breeze as the meadow plant rustles.',
+          id: 'Serbuk sari keemasan beterbangan saat tanaman padang rumput bergoyang lembut.',
+        },
+        lantern: {
+          icon: IC.sparkle,
+          en: 'The pier lantern sways softly, casting a warmer golden reflection.',
+          id: 'Lentera dermaga berayun pelan dan memancarkan cahaya hangat yang lebih terang.',
+        },
+        boat: {
+          icon: IC.leaf,
+          en: 'The moored wooden rowboat rocks gently, sending soft rings over Mirror Lake.',
+          id: 'Perahu kayu berayun lembut dan menciptakan riak tenang di Danau Cermin.',
+        },
+      };
+      const entry = notes[kind];
+      setPetNote({ icon: entry.icon, text: isId ? entry.id : entry.en });
       if (petTimerRef.current) window.clearTimeout(petTimerRef.current);
       petTimerRef.current = window.setTimeout(() => setPetNote(null), 2800);
     },
@@ -1120,8 +1159,8 @@ export function CycleStoryModal({
             <Icon d={IC.sparkle} size={12} />
             <span>
               {isId
-                ? 'Ketuk Maxie, api unggun, atau danau untuk berinteraksi'
-                : 'Tap Maxie, the campfire, or lake to explore'}
+                ? 'Ketuk Maxie, teman-temannya, atau lembah untuk berinteraksi'
+                : 'Tap Maxie, her friends, or the valley to explore'}
             </span>
           </button>
         ) : null}

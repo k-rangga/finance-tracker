@@ -3,14 +3,36 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   buildTerrainGeometry,
+  distanceToTrail,
   groundHeightAt,
   LAKE_CENTER_X,
   LAKE_CENTER_Z,
+  lakeDistance,
   seededRand,
   WATER_LEVEL,
 } from './terrain';
 import { createStoryTextures, type StoryTextureSet } from './textures';
 import type { WeatherMood } from '../../lib/atmosphere';
+import {
+  createAlpineDeer,
+  createCampCat,
+  createCampFairyLights,
+  createCampMugs,
+  createCampSquirrel,
+  createDistantCabin,
+  createDuckling,
+  createSoftCircleTexture,
+  createSunCoronaTexture,
+  createValleyFox,
+  type AlpineDeerRig,
+  type CampCatRig,
+  type CampFairyLightsRig,
+  type CampMugsRig,
+  type CampSquirrelRig,
+  type DistantCabinRig,
+  type DucklingRig,
+  type ValleyFoxRig,
+} from './companions';
 import {
   createAlpineBird,
   createBoulderCluster,
@@ -93,6 +115,18 @@ import {
 
 export type DayPhase = 'morning' | 'afternoon' | 'sunset' | 'night';
 export type MaxieReactionType = 'happyHop' | 'playBow' | 'happySpin' | 'headTilt' | 'pawShake';
+export type StoryWorldTapKind =
+  | 'campfire'
+  | 'lake'
+  | 'bellyRub'
+  | 'puppy'
+  | 'fox'
+  | 'cat'
+  | 'deer'
+  | 'ducks'
+  | 'plant'
+  | 'lantern'
+  | 'boat';
 
 const ALL_REACTIONS: MaxieReactionType[] = ['happyHop', 'playBow', 'happySpin', 'headTilt', 'pawShake'];
 
@@ -131,7 +165,7 @@ export interface StorySceneConfig {
   /** When true, compiles shaders and renders 1 warmup frame without starting the RAF loop (used during boot preload). */
   paused?: boolean;
   onPetMaxie?: (reaction: MaxieReactionType) => void;
-  onWorldTap?: (kind: 'campfire' | 'lake' | 'bellyRub') => void;
+  onWorldTap?: (kind: StoryWorldTapKind) => void;
   onReady?: () => void;
 }
 
@@ -465,6 +499,7 @@ export class CycleStoryScene {
 
   // Lights & Atmosphere
   private sunLight: THREE.DirectionalLight;
+  private baseSunIntensity = 2.0;
   private fireLight: THREE.PointLight;
   private lanternLight: THREE.PointLight;
   private trailLanternLights: THREE.PointLight[] = [];
@@ -472,7 +507,14 @@ export class CycleStoryScene {
   private lanternPivots: THREE.Group[] = [];
   private fog: THREE.FogExp2;
   private starMat: THREE.PointsMaterial;
-  private waterUniforms = { uTime: { value: 0 }, uAmp: { value: 0.018 } };
+  private starSpriteTex: THREE.CanvasTexture | null = null;
+  private sunCoronaTex: THREE.CanvasTexture | null = null;
+  private dustSpriteTex: THREE.CanvasTexture | null = null;
+  private waterUniforms = {
+    uTime: { value: 0 },
+    uAmp: { value: 0.018 },
+    uFoamColor: { value: new THREE.Color('#dbe8ec') },
+  };
   private windUniforms = { uTime: { value: 0 }, uWind: { value: 1.0 } };
 
   // Living Weather & Scenery
@@ -578,6 +620,54 @@ export class CycleStoryScene {
   private campfireHitProxy!: THREE.Mesh;
   private lakeHitProxy!: THREE.Mesh;
 
+  // Maxie realistic blinking, ear flicks & paw dust puffs
+  private maxieNextBlinkAt = 2.9;
+  private maxieBlinkTimer = 0;
+  private maxieNextEarFlickAt = 3.4;
+  private maxieEarFlickTimer = 0;
+  private maxieEarFlickSide = 1;
+  private pawDustPuffs: { sprite: THREE.Sprite; mat: THREE.SpriteMaterial; age: number; vx: number; vy: number; vz: number }[] = [];
+  private pawDustCooldown = 0;
+
+  // Drifting valley dandelion seeds / petals / snow flurries
+  private breezeMesh: THREE.InstancedMesh | null = null;
+  private breezeSpecs: { x: number; y: number; z: number; phase: number; speed: number; scale: number }[] = [];
+
+  // Companions & lived-in valley props
+  private puppy!: MaxieRig;
+  private puppyTrailHistory: { x: number; z: number }[] = [];
+  private puppyWalkPhase = 0;
+  private puppyYaw = 0.7;
+  private puppySitBlend = 0;
+  private puppyHopTimer = 0;
+  private puppyNextBlinkAt = 1.8;
+  private puppyBlinkTimer = 0;
+
+  private valleyFox!: ValleyFoxRig;
+  private foxBasePos = new THREE.Vector3();
+  private foxReactTimer = 0;
+  private campCat!: CampCatRig;
+  private catReactTimer = 0;
+  private alpineDoe!: AlpineDeerRig;
+  private alpineFawn!: AlpineDeerRig;
+  private deerReactTimer = 0;
+  private ducklings: { rig: DucklingRig; phaseOffset: number }[] = [];
+  private ducksHitProxy: THREE.Mesh | null = null;
+  private ducksReactTimer = 0;
+  private campSquirrel!: CampSquirrelRig;
+  private campMugs!: CampMugsRig;
+  private campFairyLights!: CampFairyLightsRig;
+  private distantCabin!: DistantCabinRig;
+  private benchGroup!: THREE.Group;
+  private firewoodGroup!: THREE.Group;
+  private plantHitProxy!: THREE.Mesh;
+  private plantRustleTimer = 0;
+  private lanternHitProxy!: THREE.Mesh;
+  private lanternTapTimer = 0;
+  private pierLanternWorldPos = new THREE.Vector3();
+  private boatHitProxy!: THREE.Mesh;
+  private boatRockTimer = 0;
+
   // Pointer picking for petting Maxie & world landmarks
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
@@ -671,6 +761,7 @@ export class CycleStoryScene {
     this.textures = createStoryTextures(this.renderer);
 
     // 5. Warm daytime-matched lights (1024px fast soft shadows with tight frustum)
+    this.baseSunIntensity = day.sunIntensity;
     this.sunLight = new THREE.DirectionalLight(day.sunColor, day.sunIntensity);
     this.sunLight.position.copy(day.sunPos);
     this.sunLight.target.position.copy(chCam.target);
@@ -711,6 +802,8 @@ export class CycleStoryScene {
     ];
     const flowerPlacements = this.buildInstancedWildflowers(pinePlacements);
     this.buildInstancedShrubs(pinePlacements, flowerPlacements);
+    this.buildInstancedGrassAndPebbles();
+    this.buildBreezeSeeds();
     this.buildValleyProps();
     this.buildLakesideReeds();
     this.buildTrailJumpHurdles();
@@ -728,6 +821,7 @@ export class CycleStoryScene {
     this.trailLanternLights = landmarks.trailLanternLights;
     this.trailLanternMats = landmarks.trailLanternMats;
     this.lanternPivots = landmarks.lanternPivots;
+    this.benchGroup = landmarks.benchGroup;
 
     this.smokeMesh = this.buildCampfireSmoke();
     this.buildLivingWildlife();
@@ -738,6 +832,11 @@ export class CycleStoryScene {
     this.maxie.root.rotation.order = 'YXZ';
     this.scene.add(this.maxie.root);
     this.snapMaxieToChapter(this.chapter);
+
+    // 8b. Build Valley Companions (Husky Puppy sidekick, Fox, Camp Cat, Deer & Fawn, Ducklings, Squirrel) & Lived-in Props
+    this.buildCompanionsAndLivedInProps(config.dayPhase === 'night');
+    this.snapPuppyToMaxie(this.chapter);
+    this.snapFoxToChapter(this.chapter);
 
     // 9. Build Calm Atmospheric Motes / Fireflies & Joy Spark Burst
     this.moteMesh = this.buildAtmosphericMotes(day.moteColor);
@@ -778,6 +877,40 @@ export class CycleStoryScene {
         this.campfireStokeTimer = 2.6;
         this.spawnCampfireStokeSparks();
         this.config.onWorldTap?.('campfire');
+      } else if (hit.kind === 'puppy') {
+        this.puppyHopTimer = 1.15;
+        this.spawnJoyBurstAt(this.puppy.root.position.x, this.puppy.root.position.y + 0.45, this.puppy.root.position.z, '#ffe4a6');
+        this.config.onWorldTap?.('puppy');
+      } else if (hit.kind === 'fox') {
+        this.foxReactTimer = 1.4;
+        this.spawnJoyBurstAt(this.valleyFox.group.position.x, this.valleyFox.group.position.y + 0.45, this.valleyFox.group.position.z, '#f7b987');
+        this.config.onWorldTap?.('fox');
+      } else if (hit.kind === 'cat') {
+        this.catReactTimer = 1.6;
+        this.config.onWorldTap?.('cat');
+      } else if (hit.kind === 'deer') {
+        this.deerReactTimer = 2.1;
+        this.config.onWorldTap?.('deer');
+      } else if (hit.kind === 'ducks') {
+        this.ducksReactTimer = 1.5;
+        if (this.lakeDucks[0]) {
+          const dp = this.lakeDucks[0].rig.group.position;
+          this.spawnWaterRipple(dp.x, dp.z, 1.8, 1.3);
+        }
+        this.config.onWorldTap?.('ducks');
+      } else if (hit.kind === 'plant') {
+        this.plantRustleTimer = 1.5;
+        this.spawnJoyBurstAt(this.meadowPlant.position.x, this.meadowPlant.position.y + 0.52, this.meadowPlant.position.z, '#f7dd8f');
+        this.config.onWorldTap?.('plant');
+      } else if (hit.kind === 'lantern') {
+        this.lanternTapTimer = 1.8;
+        this.config.onWorldTap?.('lantern');
+      } else if (hit.kind === 'boat') {
+        this.boatRockTimer = 2.1;
+        if (this.mooredBoat) {
+          this.spawnWaterRipple(this.mooredBoat.position.x, this.mooredBoat.position.z, 2.2, 1.6);
+        }
+        this.config.onWorldTap?.('boat');
       } else if (hit.kind === 'lake') {
         this.spawnWaterRipple(hit.point.x, hit.point.z, 2.8, 1.8);
         this.spawnWaterRipple(hit.point.x + 0.14, hit.point.z - 0.12, 1.9, 1.4);
@@ -798,6 +931,7 @@ export class CycleStoryScene {
     this.paused = Boolean(config.paused);
     this.lastFrameMs = performance.now();
     this.animateMaxie(0, 0);
+    this.animateCompanions(0, 0);
     this.renderer.compile(this.scene, this.camera);
     this.renderer.render(this.scene, this.camera);
     this.config.onReady?.();
@@ -840,8 +974,8 @@ export class CycleStoryScene {
     terrainMesh.receiveShadow = true;
     this.scene.add(terrainMesh);
 
-    // Mirror Lake PBR water plane with gentle calm ripples (36 segments for fast build)
-    const lakeGeo = new THREE.CircleGeometry(7.6, 36);
+    // Mirror Lake PBR water plane with multi-octave ripple normals, depth tint & soft shoreline foam
+    const lakeGeo = new THREE.CircleGeometry(7.6, 48);
     lakeGeo.rotateX(-Math.PI / 2);
     const lakeMat = new THREE.MeshPhysicalMaterial({
       color: day.waterColor,
@@ -855,16 +989,47 @@ export class CycleStoryScene {
     });
     const uniforms = this.waterUniforms;
     uniforms.uAmp.value = this.config.weather === 'rain' || this.config.weather === 'storm' ? 0.028 : 0.018;
+    uniforms.uFoamColor.value.set(
+      this.config.dayPhase === 'night'
+        ? '#bfd6f0'
+        : this.config.dayPhase === 'sunset'
+          ? '#f2d4ba'
+          : '#e4f0f2',
+    );
     lakeMat.onBeforeCompile = shader => {
       shader.uniforms.uTime = uniforms.uTime;
       shader.uniforms.uAmp = uniforms.uAmp;
-      shader.vertexShader = 'uniform float uTime;\nuniform float uAmp;\n' + shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-         float w1 = sin(position.x * 1.45 + uTime * 0.95) * cos(position.z * 1.2 + uTime * 0.78);
-         float w2 = sin((position.x - position.z) * 1.9 - uTime * 1.15) * 0.45;
-         transformed.y += (w1 + w2) * uAmp;`,
+      shader.uniforms.uFoamColor = uniforms.uFoamColor;
+      shader.vertexShader =
+        'uniform float uTime;\nuniform float uAmp;\nvarying vec2 vLakeLocal;\n' + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+           float rnx = cos(position.x * 2.1 + uTime * 1.15) * 0.036 + cos((position.x + position.z) * 3.4 - uTime * 1.45) * 0.022;
+           float rnz = sin(position.z * 2.3 + uTime * 0.95) * 0.036 + sin((position.x - position.z) * 3.1 + uTime * 1.3) * 0.022;
+           objectNormal = normalize(vec3(rnx, 1.0, rnz));`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vLakeLocal = vec2(position.x, position.z);
+           float w1 = sin(position.x * 1.45 + uTime * 0.95) * cos(position.z * 1.2 + uTime * 0.78);
+           float w2 = sin((position.x - position.z) * 1.9 - uTime * 1.15) * 0.45;
+           transformed.y += (w1 + w2) * uAmp;`,
+        );
+      shader.fragmentShader =
+        'uniform float uTime;\nuniform vec3 uFoamColor;\nvarying vec2 vLakeLocal;\n' + shader.fragmentShader;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         float lakeR = clamp(length(vLakeLocal / vec2(6.2, 4.6)), 0.0, 1.05);
+         diffuseColor.rgb = mix(diffuseColor.rgb * 0.74, diffuseColor.rgb * 1.16, smoothstep(0.18, 0.94, lakeR));
+         float shoreWave = sin(vLakeLocal.x * 3.6 + uTime * 1.75) * cos(vLakeLocal.y * 4.1 - uTime * 1.4) * 0.032;
+         float foamRim = smoothstep(0.85, 0.97, lakeR + shoreWave) * (1.0 - smoothstep(0.99, 1.05, lakeR));
+         diffuseColor.rgb = mix(diffuseColor.rgb, uFoamColor, foamRim * 0.36);
+         float glint = pow(max(0.0, sin(vLakeLocal.x * 7.8 + uTime * 2.2) * cos(vLakeLocal.y * 7.2 - uTime * 1.7)), 6.0) * 0.14;
+         diffuseColor.rgb += uFoamColor * glint;`,
       );
     };
     const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
@@ -907,18 +1072,34 @@ export class CycleStoryScene {
   }
 
   private buildSkyAndStars(day: DayLighting) {
-    // Smooth vertical gradient sky dome (horizon -> mid -> zenith)
-    const skyGeo = new THREE.SphereGeometry(86, 20, 14);
+    // Smooth vertical gradient sky dome with subtle directional sun/moon horizon glow
+    const skyGeo = new THREE.SphereGeometry(86, 24, 16);
     const skyPos = skyGeo.attributes.position as THREE.BufferAttribute;
     const skyColors = new Float32Array(skyPos.count * 3);
     const cSky = new THREE.Color();
+    const sunDir = day.sunPos.clone().normalize();
+    const vDir = new THREE.Vector3();
+    const cSunScatter = new THREE.Color(
+      this.config.dayPhase === 'sunset'
+        ? '#ffb378'
+        : this.config.dayPhase === 'night'
+          ? '#243a62'
+          : '#ffe9c4',
+    );
     for (let i = 0; i < skyPos.count; i++) {
-      const h = Math.max(0, Math.min(1, skyPos.getY(i) / 86));
+      const vx = skyPos.getX(i);
+      const vy = skyPos.getY(i);
+      const vz = skyPos.getZ(i);
+      const h = Math.max(0, Math.min(1, vy / 86));
       if (h < 0.28) {
         cSky.copy(day.skyColor).lerp(day.skyMid, h / 0.28);
       } else {
         cSky.copy(day.skyMid).lerp(day.skyZenith, (h - 0.28) / 0.72);
       }
+      vDir.set(vx, vy, vz).normalize();
+      const align = Math.max(0, vDir.dot(sunDir));
+      const glow = Math.pow(align, 5) * (this.config.dayPhase === 'sunset' ? 0.36 : 0.16);
+      cSky.lerp(cSunScatter, glow);
       skyColors[i * 3] = cSky.r;
       skyColors[i * 3 + 1] = cSky.g;
       skyColors[i * 3 + 2] = cSky.b;
@@ -935,7 +1116,7 @@ export class CycleStoryScene {
     );
     this.scene.add(skyMesh);
 
-    // Crisp starry night dome (320 stars across upper hemisphere)
+    // Crisp starry night dome with soft circular star sprites (320 stars across upper hemisphere)
     const rand = seededRand(4049);
     const starCount = 320;
     const positions = new Float32Array(starCount * 3);
@@ -959,11 +1140,14 @@ export class CycleStoryScene {
       colors[i * 3 + 2] = cTmp.b * bright;
     }
 
+    this.starSpriteTex = createSoftCircleTexture();
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const starMat = new THREE.PointsMaterial({
-      size: 0.72,
+      size: 0.92,
+      map: this.starSpriteTex ?? undefined,
+      alphaTest: 0.02,
       vertexColors: true,
       transparent: true,
       opacity: day.starOpacity,
@@ -971,6 +1155,8 @@ export class CycleStoryScene {
       fog: false,
     });
     this.scene.add(new THREE.Points(starGeo, starMat));
+
+    this.sunCoronaTex = createSunCoronaTexture();
 
     if (day.sunOrbOpacity > 0.01) {
       const sunOrbMat = new THREE.MeshBasicMaterial({
@@ -982,6 +1168,22 @@ export class CycleStoryScene {
       const sunOrb = new THREE.Mesh(new THREE.SphereGeometry(2.2, 16, 12), sunOrbMat);
       sunOrb.position.copy(day.sunPos).normalize().multiplyScalar(44);
       this.scene.add(sunOrb);
+
+      if (this.sunCoronaTex) {
+        const coronaMat = new THREE.SpriteMaterial({
+          map: this.sunCoronaTex,
+          color: this.config.dayPhase === 'sunset' ? '#ffc582' : '#fff0c8',
+          transparent: true,
+          opacity: day.sunOrbOpacity * 0.56,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        });
+        const corona = new THREE.Sprite(coronaMat);
+        corona.position.copy(sunOrb.position);
+        corona.scale.set(16, 16, 1);
+        this.scene.add(corona);
+      }
     }
 
     if (day.moonOpacity > 0.01) {
@@ -996,17 +1198,33 @@ export class CycleStoryScene {
       moonOrb.position.copy(moonPos);
       this.scene.add(moonOrb);
 
-      // Soft silver moonlight aura halo around the moon
-      const haloMat = new THREE.MeshBasicMaterial({
-        color: '#9ebce8',
-        transparent: true,
-        opacity: day.moonOpacity * 0.22,
-        fog: false,
-        depthWrite: false,
-      });
-      const halo = new THREE.Mesh(new THREE.SphereGeometry(3.2, 14, 10), haloMat);
-      halo.position.copy(moonPos);
-      this.scene.add(halo);
+      if (this.sunCoronaTex) {
+        const moonGlowMat = new THREE.SpriteMaterial({
+          map: this.sunCoronaTex,
+          color: '#a8c6f0',
+          transparent: true,
+          opacity: day.moonOpacity * 0.34,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        });
+        const moonGlow = new THREE.Sprite(moonGlowMat);
+        moonGlow.position.copy(moonPos);
+        moonGlow.scale.set(12, 12, 1);
+        this.scene.add(moonGlow);
+      } else {
+        // Soft silver moonlight aura halo around the moon
+        const haloMat = new THREE.MeshBasicMaterial({
+          color: '#9ebce8',
+          transparent: true,
+          opacity: day.moonOpacity * 0.22,
+          fog: false,
+          depthWrite: false,
+        });
+        const halo = new THREE.Mesh(new THREE.SphereGeometry(3.2, 14, 10), haloMat);
+        halo.position.copy(moonPos);
+        this.scene.add(halo);
+      }
 
       // Gentle occasional shooting star across the night sky
       const mGeo = new THREE.BufferGeometry().setFromPoints([
@@ -1169,15 +1387,50 @@ export class CycleStoryScene {
 
     const trunkGeo = new THREE.CylinderGeometry(0.11, 0.17, 1.05, 6);
     trunkGeo.translate(0, 0.52, 0);
-    const tier1Geo = new THREE.ConeGeometry(0.96, 1.55, 7);
-    tier1Geo.translate(0, 1.48, 0);
-    const tier2Geo = new THREE.ConeGeometry(0.75, 1.38, 7);
-    tier2Geo.translate(0, 2.24, 0);
-    const tier3Geo = new THREE.ConeGeometry(0.48, 1.15, 7);
-    tier3Geo.translate(0, 2.94, 0);
+
+    const sculptPineTier = (radius: number, height: number, centerY: number, phase: number) => {
+      const geo = new THREE.ConeGeometry(radius, height, 9, 2);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      const colors = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i);
+        let y = pos.getY(i);
+        let z = pos.getZ(i);
+        const horiz = Math.hypot(x, z);
+        const hNorm = THREE.MathUtils.clamp((y + height * 0.5) / height, 0, 1);
+        if (horiz > 0.01) {
+          const ang = Math.atan2(z, x);
+          const bough = 1 + Math.sin(ang * 5 + phase) * 0.13 + Math.cos(ang * 3 - phase) * 0.06;
+          x *= bough;
+          z *= bough;
+          // Gently droop lower bough tips downward
+          if (hNorm < 0.35) {
+            y -= (0.06 + Math.max(0, Math.sin(ang * 5 + phase)) * 0.07) * (1 - hNorm);
+          }
+        }
+        pos.setXYZ(i, x, y + centerY, z);
+        // Subtle baked ambient occlusion: darker shadowed underside/inner needles, sunlit upper tips
+        const ao = THREE.MathUtils.clamp(0.72 + hNorm * 0.28 + (horiz / Math.max(0.01, radius)) * 0.08, 0.68, 1.04);
+        colors[i * 3] = ao;
+        colors[i * 3 + 1] = ao;
+        colors[i * 3 + 2] = ao;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const tier1Geo = sculptPineTier(0.96, 1.55, 1.48, 0.2);
+    const tier2Geo = sculptPineTier(0.75, 1.38, 2.24, 1.9);
+    const tier3Geo = sculptPineTier(0.48, 1.15, 2.94, 3.6);
 
     const trunkMat = new THREE.MeshStandardMaterial({ color: '#614835', roughness: 0.92, metalness: 0.02 });
-    const foliageMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.86, metalness: 0.02 });
+    const foliageMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      vertexColors: true,
+      roughness: 0.86,
+      metalness: 0.02,
+    });
     this.attachWindSway(foliageMat, 0.75, 0.036);
 
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
@@ -1333,6 +1586,172 @@ export class CycleStoryScene {
     }
   }
 
+  /** Scatter 1,500 wind-swept grass tufts + 160 river/trail pebbles in two single-draw-call InstancedMeshes off-road. */
+  private buildInstancedGrassAndPebbles() {
+    const rand = seededRand(9191);
+    // 1. 3-blade crossed grass tuft geometry with darker root-to-tip vertex AO
+    const bladeGeo = new THREE.BufferGeometry();
+    const verts: number[] = [];
+    const cols: number[] = [];
+    const cRoot = new THREE.Color('#415d33');
+    const cTip = new THREE.Color('#86a256');
+    for (let b = 0; b < 3; b++) {
+      const a = (b / 3) * Math.PI + (b === 1 ? 0.25 : 0);
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const lean = 0.055;
+      const w = 0.034;
+      const h = 0.22 + (b % 2) * 0.05;
+      const lx = ca * w;
+      const lz = sa * w;
+      const tx = -sa * lean;
+      const tz = ca * lean;
+      verts.push(-lx, 0, -lz, lx, 0, lz, tx, h, tz);
+      cols.push(cRoot.r, cRoot.g, cRoot.b, cRoot.r, cRoot.g, cRoot.b, cTip.r, cTip.g, cTip.b);
+    }
+    bladeGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    bladeGeo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    bladeGeo.computeVertexNormals();
+
+    const grassMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      vertexColors: true,
+      roughness: 0.88,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+    this.attachWindSway(grassMat, 0.015, 0.24);
+
+    const grassTarget = this.isSoftwareGl ? 450 : 1450;
+    const grassMatrices: THREE.Matrix4[] = [];
+    const grassColors: THREE.Color[] = [];
+    const dummy = new THREE.Object3D();
+    const cGrassA = new THREE.Color('#849e58');
+    const cGrassB = new THREE.Color('#a4b668');
+    const cTmp = new THREE.Color();
+
+    let attempts = 0;
+    while (grassMatrices.length < grassTarget && attempts < grassTarget * 6) {
+      attempts++;
+      const x = (rand() - 0.5) * 34;
+      const z = (rand() - 0.5) * 32;
+      if (Math.hypot(x, z) > 22.5) continue;
+      if (distanceToTrail(x, z) < 1.56) continue;
+      if (lakeDistance(x, z) < 1.18) continue;
+      const y = groundHeightAt(x, z);
+      if (y < WATER_LEVEL + 0.08) continue;
+
+      dummy.position.set(x, y - 0.02, z);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      const s = 0.72 + rand() * 0.78;
+      dummy.scale.set(s, s * (0.8 + rand() * 0.5), s);
+      dummy.updateMatrix();
+      grassMatrices.push(dummy.matrix.clone());
+
+      cTmp.copy(cGrassA).lerp(cGrassB, rand());
+      grassColors.push(cTmp.clone());
+    }
+
+    if (grassMatrices.length > 0) {
+      const grassMesh = new THREE.InstancedMesh(bladeGeo, grassMat, grassMatrices.length);
+      for (let i = 0; i < grassMatrices.length; i++) {
+        grassMesh.setMatrixAt(i, grassMatrices[i]);
+        grassMesh.setColorAt(i, grassColors[i]);
+      }
+      grassMesh.instanceMatrix.needsUpdate = true;
+      if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
+      grassMesh.receiveShadow = true;
+      grassMesh.computeBoundingSphere();
+      this.scene.add(grassMesh);
+    }
+
+    // 2. Small river & trail-edge pebbles (160 / 60 instances)
+    const pebbleGeo = new THREE.DodecahedronGeometry(0.062, 0);
+    pebbleGeo.scale(1.15, 0.55, 0.92);
+    const pebbleMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0.02 });
+    const pebbleTarget = this.isSoftwareGl ? 60 : 160;
+    const pebbleMats: THREE.Matrix4[] = [];
+    const pebbleCols: THREE.Color[] = [];
+    const cSlate = new THREE.Color('#7d7c76');
+    const cSand = new THREE.Color('#a4927a');
+
+    let pAttempts = 0;
+    while (pebbleMats.length < pebbleTarget && pAttempts < pebbleTarget * 12) {
+      pAttempts++;
+      const x = (rand() - 0.5) * 32;
+      const z = (rand() - 0.5) * 28;
+      const dRoad = distanceToTrail(x, z);
+      const ld = lakeDistance(x, z);
+      const nearRoad = dRoad > 1.18 && dRoad < 1.66 && ld > 1.16;
+      const nearShore = ld > 1.03 && ld < 1.32 && dRoad > 1.25;
+      if (!nearRoad && !nearShore) continue;
+      const y = groundHeightAt(x, z);
+      if (y < WATER_LEVEL + 0.02) continue;
+
+      dummy.position.set(x, y - 0.01, z);
+      dummy.rotation.set(rand() * 0.4, rand() * Math.PI * 2, rand() * 0.4);
+      dummy.scale.setScalar(0.65 + rand() * 1.1);
+      dummy.updateMatrix();
+      pebbleMats.push(dummy.matrix.clone());
+      pebbleCols.push(cTmp.copy(cSlate).lerp(cSand, rand()).clone());
+    }
+
+    if (pebbleMats.length > 0) {
+      const pebbleMesh = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleMats.length);
+      for (let i = 0; i < pebbleMats.length; i++) {
+        pebbleMesh.setMatrixAt(i, pebbleMats[i]);
+        pebbleMesh.setColorAt(i, pebbleCols[i]);
+      }
+      pebbleMesh.instanceMatrix.needsUpdate = true;
+      if (pebbleMesh.instanceColor) pebbleMesh.instanceColor.needsUpdate = true;
+      pebbleMesh.receiveShadow = true;
+      pebbleMesh.computeBoundingSphere();
+      this.scene.add(pebbleMesh);
+    }
+  }
+
+  /** Lightweight drifting dandelion seeds, meadow petals, or gentle wind flurries across the valley. */
+  private buildBreezeSeeds() {
+    const rand = seededRand(7272);
+    const count = this.isSoftwareGl ? 16 : 36;
+    const isSunset = this.config.dayPhase === 'sunset';
+    const isNight = this.config.dayPhase === 'night';
+    const color = this.config.isChristmas ? '#faf7f0' : isSunset ? '#f7cfa0' : isNight ? '#cad8ef' : '#f7f1de';
+    const geo = new THREE.PlaneGeometry(0.055, 0.055);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: isNight ? 0.42 : 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    mesh.frustumCulled = false;
+
+    const stageCenters: [number, number][] = [
+      [-11.2, 6.0],
+      [-0.5, -3.6],
+      [11.0, -4.6],
+      [3.1, 9.2],
+    ];
+    for (let i = 0; i < count; i++) {
+      const [cx, cz] = stageCenters[i % stageCenters.length];
+      const x = cx + (rand() - 0.5) * 9.5;
+      const z = cz + (rand() - 0.5) * 9.5;
+      const y = Math.max(WATER_LEVEL + 0.5, groundHeightAt(x, z)) + 0.45 + rand() * 2.8;
+      this.breezeSpecs.push({
+        x,
+        y,
+        z,
+        phase: rand() * Math.PI * 2,
+        speed: 0.45 + rand() * 0.45,
+        scale: 0.7 + rand() * 0.75,
+      });
+    }
+    this.scene.add(mesh);
+    this.breezeMesh = mesh;
+  }
+
   /** Place rustic off-road split-rail cedar fences, mossy stumps with mushrooms, boulder outcrops, firewood & moored rowboat. */
   private buildValleyProps() {
     const placeSlopeAligned = (obj: THREE.Object3D, x: number, z: number, yaw: number, halfSpan = 0.5) => {
@@ -1372,6 +1791,7 @@ export class CycleStoryScene {
 
     const firewood = createCampFirewoodStack(this.textures);
     placeSlopeAligned(firewood, CAMP_FIREWOOD_POS.x, CAMP_FIREWOOD_POS.z, -0.82, 0.35);
+    this.firewoodGroup = firewood;
 
     // Gently moored wooden lakeside rowboat + rustic mooring stake resting in the far bay of Mirror Lake
     const boat = createMooredRowboat(this.textures);
@@ -1503,6 +1923,7 @@ export class CycleStoryScene {
     const lanternWorldZ = pierStartZ + Math.cos(pierAngle) * 3.68 - Math.sin(pierAngle) * 0.38;
     const lanternLight = new THREE.PointLight('#ffbf72', day.lanternBase + ch.lanternBoost, 14, 1.5);
     lanternLight.position.set(lanternWorldX, WATER_LEVEL + 1.48, lanternWorldZ);
+    this.pierLanternWorldPos.set(lanternWorldX, WATER_LEVEL + 1.15, lanternWorldZ);
     this.scene.add(lanternLight);
 
     // Chapter 2: Campfire Knoll
@@ -1572,6 +1993,7 @@ export class CycleStoryScene {
       trailLanternLights,
       trailLanternMats,
       lanternPivots,
+      benchGroup: bench,
     };
   }
 
@@ -1932,6 +2354,8 @@ export class CycleStoryScene {
       this.travelYaw = -0.62;
       this.maxie.root.rotation.y = this.travelYaw;
     }
+    this.snapPuppyToMaxie(ch);
+    this.snapFoxToChapter(ch);
   }
 
   public setChapter(idx: number) {
@@ -1940,6 +2364,7 @@ export class CycleStoryScene {
     const prevChapter = this.chapter;
     this.chapter = clamped;
     this.cameraAutoGlide = true;
+    this.snapFoxToChapter(clamped);
 
     // If Maxie is already blissfully overfed and low-floating, she CANNOT MOVE to the next landmark!
     // Instead she stays hovering in place and paddles her little paws helplessly in mid-air.
@@ -2031,6 +2456,8 @@ export class CycleStoryScene {
     this.treatMesh.position.copy(this.treatStart);
     this.treatMesh.scale.setScalar(0.62);
     this.treatMesh.visible = true;
+    this.puppyHopTimer = Math.max(this.puppyHopTimer, 0.85);
+    this.foxReactTimer = Math.max(this.foxReactTimer, 0.75);
   }
 
   /** Check whether this pre-warmed scene matches the requested time-of-day, weather, and seasonal look. */
@@ -2116,7 +2543,7 @@ export class CycleStoryScene {
       savingsMet?: boolean;
       reducedMotion: boolean;
       onPetMaxie?: (reaction: MaxieReactionType) => void;
-      onWorldTap?: (kind: 'campfire' | 'lake' | 'bellyRub') => void;
+      onWorldTap?: (kind: StoryWorldTapKind) => void;
       onReady?: () => void;
     },
   ) {
@@ -2161,6 +2588,7 @@ export class CycleStoryScene {
 
     this.snapMaxieToChapter(this.chapter);
     this.animateMaxie(this.elapsed, 0);
+    this.animateCompanions(this.elapsed, 0);
     this.renderer.render(this.scene, this.camera);
     opts.onReady?.();
     this.setPaused(false);
@@ -2212,6 +2640,8 @@ export class CycleStoryScene {
     this.reactionDuration = reaction === 'headTilt' || reaction === 'pawShake' ? 1.7 : 1.45;
     this.reactionTimer = this.reactionDuration;
     this.reactionTiltSign = Math.random() < 0.5 ? 1 : -1;
+    this.puppyHopTimer = Math.max(this.puppyHopTimer, 0.85);
+    this.foxReactTimer = Math.max(this.foxReactTimer, 0.75);
 
     this.sparkLife = 1.0;
     this.sparkMesh.visible = true;
@@ -2320,6 +2750,227 @@ export class CycleStoryScene {
     this.lakeHitProxy.layers.set(1);
     this.lakeHitProxy.name = 'LakeHitProxy';
     this.scene.add(this.lakeHitProxy);
+
+    // 5. Interactive proxies for Meadow plant, Pier lantern & Moored rowboat
+    this.plantHitProxy = new THREE.Mesh(new THREE.SphereGeometry(0.65, 8, 6), proxyMat);
+    this.plantHitProxy.position.set(3.85, groundHeightAt(3.85, 8.95) + 0.55, 8.95);
+    this.plantHitProxy.layers.set(1);
+    this.plantHitProxy.name = 'PlantHitProxy';
+    this.scene.add(this.plantHitProxy);
+
+    this.lanternHitProxy = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 6), proxyMat);
+    this.lanternHitProxy.position.copy(this.pierLanternWorldPos);
+    this.lanternHitProxy.layers.set(1);
+    this.lanternHitProxy.name = 'LanternHitProxy';
+    this.scene.add(this.lanternHitProxy);
+
+    this.boatHitProxy = new THREE.Mesh(new THREE.SphereGeometry(1.15, 10, 8), proxyMat);
+    if (this.mooredBoat) {
+      this.boatHitProxy.position.set(this.mooredBoat.position.x, WATER_LEVEL + 0.25, this.mooredBoat.position.z);
+    } else {
+      this.boatHitProxy.position.set(5.45, WATER_LEVEL + 0.25, -5.55);
+    }
+    this.boatHitProxy.layers.set(1);
+    this.boatHitProxy.name = 'BoatHitProxy';
+    this.scene.add(this.boatHitProxy);
+
+    // 6. Soft paw dust puff pool for realistic trail running kick-ups
+    this.dustSpriteTex = createSoftCircleTexture();
+    for (let i = 0; i < 10; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.dustSpriteTex ?? undefined,
+        color: '#cbb698',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      this.scene.add(sprite);
+      this.pawDustPuffs.push({ sprite, mat, age: -1, vx: 0, vy: 0, vz: 0 });
+    }
+  }
+
+  /** Build all Valley companions (Husky Puppy, Fox, Camp Cat, Doe & Fawn, Ducklings, Squirrel) & cozy lived-in props. */
+  private buildCompanionsAndLivedInProps(isNight: boolean) {
+    // 1. Playful Husky Puppy sidekick sharing full 4-joint canine kinematics at 0.56x scale
+    this.puppy = createMaxieHusky(this.textures, this.config.isChristmas, {
+      isPuppy: true,
+      coatTint: 'silver',
+      bandanaColor: '#e5a352',
+    });
+    this.puppy.root.scale.setScalar(0.56);
+    this.puppy.root.rotation.order = 'YXZ';
+    this.scene.add(this.puppy.root);
+
+    // 2. Friendly russet Valley Fox peeking/curling across chapters
+    this.valleyFox = createValleyFox(this.textures);
+    this.scene.add(this.valleyFox.group);
+
+    // 3. Sleepy ginger Camp Cat curled warmly on the left half of the cedar log bench
+    this.campCat = createCampCat();
+    this.campCat.group.position.set(-0.28, 0.382, 0.02);
+    this.campCat.group.rotation.y = 0.28;
+    this.benchGroup.add(this.campCat.group);
+
+    // 4. Two steaming enamel camp mugs resting beside the bench on a small flat cedar log slice
+    this.campMugs = createCampMugs();
+    const mugTableX = 11.22;
+    const mugTableZ = -3.45;
+    const mugTableY = groundHeightAt(mugTableX, mugTableZ);
+    const coaster = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.27, 0.22, 12),
+      new THREE.MeshStandardMaterial({ color: '#6b4e38', roughness: 0.9, metalness: 0.02 }),
+    );
+    coaster.position.set(mugTableX, mugTableY + 0.1, mugTableZ);
+    coaster.castShadow = !this.isSoftwareGl;
+    coaster.receiveShadow = true;
+    this.scene.add(coaster);
+    this.campMugs.group.position.set(mugTableX, mugTableY + 0.21, mugTableZ);
+    this.campMugs.group.rotation.y = 0.55;
+    this.scene.add(this.campMugs.group);
+
+    // 5. Cheeky woodland red squirrel perched atop the firewood stack blanket
+    this.campSquirrel = createCampSquirrel();
+    this.campSquirrel.group.position.set(0.04, 0.452, -0.02);
+    this.campSquirrel.group.rotation.y = -0.75;
+    this.firewoodGroup.add(this.campSquirrel.group);
+
+    // 6. Camp fairy string lights draped gracefully behind the camp tent between two rustic timber stakes
+    const stakeMat = new THREE.MeshStandardMaterial({ color: '#5b4230', roughness: 0.9 });
+    const p1x = 10.25, p1z = -6.75;
+    const p2x = 13.75, p2z = -5.65;
+    const p1y = groundHeightAt(p1x, p1z) + 1.88;
+    const p2y = groundHeightAt(p2x, p2z) + 1.88;
+    for (const [sx, sz, sy] of [
+      [p1x, p1z, p1y],
+      [p2x, p2z, p2y],
+    ]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.055, 2.05, 7), stakeMat);
+      pole.position.set(sx, sy - 0.95, sz);
+      pole.castShadow = !this.isSoftwareGl;
+      this.scene.add(pole);
+    }
+    this.campFairyLights = createCampFairyLights(
+      new THREE.Vector3(p1x, p1y, p1z),
+      new THREE.Vector3(p2x, p2y, p2z),
+      isNight,
+      Boolean(this.config.savingsMet),
+    );
+    this.scene.add(this.campFairyLights.group);
+
+    // 7. Graceful Alpine Doe & Spotted Fawn grazing peacefully on the sunlit hill across Mirror Lake
+    this.alpineDoe = createAlpineDeer(this.textures, false);
+    const doeX = 8.15;
+    const doeZ = 2.95;
+    this.alpineDoe.group.position.set(doeX, groundHeightAt(doeX, doeZ), doeZ);
+    this.alpineDoe.group.rotation.y = -2.25;
+    this.scene.add(this.alpineDoe.group);
+
+    this.alpineFawn = createAlpineDeer(this.textures, true);
+    const fawnX = 7.15;
+    const fawnZ = 3.55;
+    this.alpineFawn.group.position.set(fawnX, groundHeightAt(fawnX, fawnZ), fawnZ);
+    this.alpineFawn.group.rotation.y = -2.05;
+    this.scene.add(this.alpineFawn.group);
+
+    // 8. 3 fluffy ducklings trailing behind the Mirror Lake hen + shared duck family hit proxy
+    if (this.lakeDucks.length > 0) {
+      const offsets = [-0.46, -0.62, -0.78];
+      for (const phaseOffset of offsets) {
+        const rig = createDuckling();
+        this.scene.add(rig.group);
+        this.ducklings.push({ rig, phaseOffset });
+      }
+      this.ducksHitProxy = new THREE.Mesh(
+        new THREE.SphereGeometry(0.9, 8, 6),
+        new THREE.MeshBasicMaterial({ visible: false }),
+      );
+      this.ducksHitProxy.layers.set(1);
+      this.ducksHitProxy.name = 'DucksHitProxy';
+      this.scene.add(this.ducksHitProxy);
+    }
+
+    // 9. Distant cozy alpine cabin with lit warm window & thin smoke on the far north-west ridge
+    this.distantCabin = createDistantCabin(isNight);
+    const cabX = -19.2;
+    const cabZ = -15.8;
+    this.distantCabin.group.position.set(cabX, groundHeightAt(cabX, cabZ) - 0.08, cabZ);
+    this.distantCabin.group.rotation.y = 0.72;
+    this.scene.add(this.distantCabin.group);
+  }
+
+  private getFoxSpotForChapter(ch: number): { x: number; z: number; yaw: number } {
+    if (ch === 0) return { x: -9.55, z: 7.75, yaw: -2.45 };
+    if (ch === 1) return { x: -4.15, z: -4.25, yaw: 1.15 };
+    if (ch === 2) return { x: 11.75, z: -2.95, yaw: -2.05 };
+    return { x: 4.75, z: 10.55, yaw: -2.15 };
+  }
+
+  private snapFoxToChapter(ch: number) {
+    if (!this.valleyFox) return;
+    const sp = this.getFoxSpotForChapter(ch);
+    const y = groundHeightAt(sp.x, sp.z);
+    this.foxBasePos.set(sp.x, y, sp.z);
+    this.valleyFox.group.position.copy(this.foxBasePos);
+    this.valleyFox.group.rotation.y = sp.yaw;
+  }
+
+  private snapPuppyToMaxie(ch: number) {
+    if (!this.puppy) return;
+    this.puppyTrailHistory.length = 0;
+    this.puppySitBlend = ch === 2 || ch === 3 ? 1 : 0;
+
+    let px: number;
+    let pz: number;
+    let py: number;
+    let pyaw: number;
+
+    if (ch === 1) {
+      // Directly behind Maxie on the Mirror Lake wooden pier planks
+      const fwdX = Math.sin(this.pierMaxieYaw - 0.35);
+      const fwdZ = Math.cos(this.pierMaxieYaw - 0.35);
+      px = this.pierMaxiePos.x - fwdX * 0.92 + fwdZ * 0.22;
+      pz = this.pierMaxiePos.z - fwdZ * 0.92 - fwdX * 0.22;
+      py = WATER_LEVEL + 0.538;
+      pyaw = this.pierMaxieYaw - 0.15;
+    } else if (ch === 2 || ch === 3) {
+      const m = this.maxie.root.position;
+      const sideX = Math.cos(this.travelYaw);
+      const sideZ = -Math.sin(this.travelYaw);
+      const rawX = m.x + sideX * 0.95 - Math.sin(this.travelYaw) * 0.35;
+      const rawZ = m.z + sideZ * 0.95 - Math.cos(this.travelYaw) * 0.35;
+      const safe = resolveObstacleAvoidance(rawX, rawZ, this.worldObstacles, 0.34, 0.1);
+      px = safe.x;
+      pz = safe.z;
+      py = groundHeightAt(px, pz);
+      pyaw = this.travelYaw;
+    } else {
+      const thetaBack = this.walkTheta - 0.42;
+      const rawX = -11.4 + Math.cos(thetaBack) * RIDGE_LOOP_RX;
+      const rawZ = 6.05 + Math.sin(thetaBack) * RIDGE_LOOP_RZ;
+      const safe = resolveObstacleAvoidance(rawX, rawZ, this.worldObstacles, 0.34, 0.1);
+      px = safe.x;
+      pz = safe.z;
+      py = groundHeightAt(px, pz);
+      pyaw = Math.atan2(-Math.sin(thetaBack) * RIDGE_LOOP_RX, Math.cos(thetaBack) * RIDGE_LOOP_RZ);
+    }
+
+    this.puppyYaw = pyaw;
+    this.puppy.root.position.set(px, py, pz);
+    this.puppy.root.rotation.set(0, pyaw, 0);
+  }
+
+  private spawnJoyBurstAt(x: number, y: number, z: number, colorHex: string) {
+    this.sparkLife = 0.85;
+    this.sparkMesh.visible = true;
+    this.sparkMat.color.set(colorHex);
+    for (let i = 0; i < this.sparkOrigins.length; i++) {
+      const a = (i / this.sparkOrigins.length) * Math.PI * 2 + (i % 3) * 0.25;
+      const spd = 0.42 + (i % 4) * 0.16;
+      this.sparkOrigins[i].set(x + Math.cos(a) * 0.08, y, z + Math.sin(a) * 0.08);
+      this.sparkVels[i].set(Math.cos(a) * spd, 0.85 + (i % 3) * 0.24, Math.sin(a) * spd);
+    }
   }
 
   private spawnWaterRipple(x: number, z: number, maxScale = 2.6, maxAge = 1.6) {
@@ -2419,19 +3070,41 @@ export class CycleStoryScene {
 
   private hitTestInteractive(
     e: PointerEvent,
-  ): { kind: 'maxie' | 'campfire' | 'lake'; point: THREE.Vector3 } | null {
+  ): { kind: 'maxie' | StoryWorldTapKind; point: THREE.Vector3 } | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObjects(
-      [this.maxie.hitProxy, this.campfireHitProxy, this.lakeHitProxy],
-      false,
-    );
+    const targets: THREE.Object3D[] = [
+      this.maxie.hitProxy,
+      this.puppy.hitProxy,
+      this.valleyFox.hitProxy,
+      this.campCat.hitProxy,
+      this.alpineDoe.hitProxy,
+      this.alpineFawn.hitProxy,
+      this.plantHitProxy,
+      this.lanternHitProxy,
+      this.boatHitProxy,
+      this.campfireHitProxy,
+    ];
+    if (this.ducksHitProxy) targets.push(this.ducksHitProxy);
+    targets.push(this.lakeHitProxy);
+
+    const hits = this.raycaster.intersectObjects(targets, false);
     if (hits.length === 0) return null;
     const first = hits[0];
     if (first.object === this.maxie.hitProxy) return { kind: 'maxie', point: first.point };
+    if (first.object === this.puppy.hitProxy) return { kind: 'puppy', point: first.point };
+    if (first.object === this.valleyFox.hitProxy) return { kind: 'fox', point: first.point };
+    if (first.object === this.campCat.hitProxy) return { kind: 'cat', point: first.point };
+    if (first.object === this.alpineDoe.hitProxy || first.object === this.alpineFawn.hitProxy) {
+      return { kind: 'deer', point: first.point };
+    }
+    if (first.object === this.ducksHitProxy) return { kind: 'ducks', point: first.point };
+    if (first.object === this.plantHitProxy) return { kind: 'plant', point: first.point };
+    if (first.object === this.lanternHitProxy) return { kind: 'lantern', point: first.point };
+    if (first.object === this.boatHitProxy) return { kind: 'boat', point: first.point };
     if (first.object === this.campfireHitProxy) return { kind: 'campfire', point: first.point };
     if (first.object === this.lakeHitProxy) return { kind: 'lake', point: first.point };
     return null;
@@ -2657,6 +3330,100 @@ export class CycleStoryScene {
   }
 
   private animateMaxie(t: number, dt: number) {
+    this.animateMaxieCore(t, dt);
+    this.animateMaxieMicroDetails(t, dt);
+  }
+
+  /** Natural blinking eyelids, joyful squint on pet/chew, micro ear-flicks & trail paw dust puffs. */
+  private animateMaxieMicroDetails(t: number, dt: number) {
+    const m = this.maxie;
+    const motionScale = this.config.reducedMotion ? 0.2 : 1.0;
+
+    // 1. Irregular natural blink every 3.2–6.0s + joyful squint when petted or chewing treats
+    let blinkAmt = 0;
+    if (dt > 0) {
+      if (t >= this.maxieNextBlinkAt && this.maxieBlinkTimer <= 0) {
+        this.maxieBlinkTimer = 0.16;
+        this.maxieNextBlinkAt = t + 3.1 + (Math.sin(t * 7.3) * 0.5 + 0.5) * 2.8;
+      }
+      if (this.maxieBlinkTimer > 0) {
+        const u = 1 - this.maxieBlinkTimer / 0.16;
+        blinkAmt = Math.sin(Math.max(0, Math.min(1, u)) * Math.PI);
+        this.maxieBlinkTimer = Math.max(0, this.maxieBlinkTimer - dt);
+      }
+    }
+    const isHappySquint = this.reactionTimer > 0 || this.treatState === 'chew';
+    const openAngle = isHappySquint ? -0.34 : -1.18;
+    const lidRot = THREE.MathUtils.lerp(openAngle, 0.56, blinkAmt);
+    m.eyelidL.rotation.x = lidRot;
+    m.eyelidR.rotation.x = lidRot;
+
+    // 2. Quick independent ear-flick toward valley sounds
+    if (dt > 0 && !this.config.reducedMotion) {
+      if (t >= this.maxieNextEarFlickAt && this.maxieEarFlickTimer <= 0) {
+        this.maxieEarFlickTimer = 0.28;
+        this.maxieEarFlickSide = Math.sin(t * 11.1) >= 0 ? 1 : -1;
+        this.maxieNextEarFlickAt = t + 3.4 + (Math.cos(t * 5.7) * 0.5 + 0.5) * 3.6;
+      }
+      if (this.maxieEarFlickTimer > 0) {
+        const eu = 1 - this.maxieEarFlickTimer / 0.28;
+        const flick = Math.sin(eu * Math.PI * 2) * 0.16 * motionScale;
+        if (this.maxieEarFlickSide < 0) m.earL.rotation.z += flick;
+        else m.earR.rotation.z -= flick;
+        this.maxieEarFlickTimer = Math.max(0, this.maxieEarFlickTimer - dt);
+      }
+    }
+
+    // 3. Soft paw dust puffs kicking up on dirt trail while walking/running (not on pier or floating)
+    const mx = m.root.position.x;
+    const mz = m.root.position.z;
+    const { pierBlend } = this.sampleMaxieSurface(mx, mz);
+    const isMovingDirt =
+      !this.config.reducedMotion &&
+      dt > 0 &&
+      pierBlend < 0.2 &&
+      this.floatBlend < 0.2 &&
+      (this.travelSpeed > 0.45 || (this.chapter === 0 && this.walkPauseBlend > 0.55));
+    if (isMovingDirt) {
+      this.pawDustCooldown -= dt * (this.travelSpeed > 1.8 ? 1.8 : 1.0);
+      if (this.pawDustCooldown <= 0) {
+        this.pawDustCooldown = 0.18;
+        const slot = this.pawDustPuffs.find(p => p.age < 0);
+        if (slot) {
+          const backX = -Math.sin(this.travelYaw);
+          const backZ = -Math.cos(this.travelYaw);
+          const sideX = Math.cos(this.travelYaw) * (Math.sin(t * 19.3) > 0 ? 0.14 : -0.14);
+          const sideZ = -Math.sin(this.travelYaw) * (Math.sin(t * 19.3) > 0 ? 0.14 : -0.14);
+          slot.age = 0;
+          slot.sprite.position.set(mx + backX * 0.28 + sideX, m.root.position.y + 0.08, mz + backZ * 0.28 + sideZ);
+          slot.vx = backX * 0.28 + sideX * 0.4;
+          slot.vy = 0.28 + Math.random() * 0.12;
+          slot.vz = backZ * 0.28 + sideZ * 0.4;
+          slot.sprite.scale.setScalar(0.14);
+          slot.mat.opacity = 0.34;
+          slot.sprite.visible = true;
+        }
+      }
+    }
+    for (let i = 0; i < this.pawDustPuffs.length; i++) {
+      const p = this.pawDustPuffs[i];
+      if (p.age < 0) continue;
+      p.age += dt;
+      const u = p.age / 0.58;
+      if (u >= 1) {
+        p.age = -1;
+        p.sprite.visible = false;
+      } else {
+        p.sprite.position.x += p.vx * dt;
+        p.sprite.position.y += p.vy * dt;
+        p.sprite.position.z += p.vz * dt;
+        p.sprite.scale.setScalar(0.14 + u * 0.28);
+        p.mat.opacity = Math.sin(u * Math.PI) * 0.32;
+      }
+    }
+  }
+
+  private animateMaxieCore(t: number, dt: number) {
     const m = this.maxie;
     const motionScale = this.config.reducedMotion ? 0.25 : 1.0;
 
@@ -3230,6 +3997,271 @@ export class CycleStoryScene {
     }
   }
 
+  /** Animate Husky Puppy sidekick, Fox, Camp Cat, Doe & Fawn, Ducklings, Red Squirrel, Mugs steam, Fairy lights & Cabin smoke. */
+  private animateCompanions(t: number, dt: number) {
+    const motionMult = this.config.reducedMotion ? 0.2 : 1.0;
+
+    // 1. Husky Puppy sidekick (follows smoothly along trail, sits warmly next to Maxie in calm scenes)
+    if (this.puppy) {
+      const p = this.puppy;
+      if (this.puppyHopTimer > 0 && dt > 0) this.puppyHopTimer = Math.max(0, this.puppyHopTimer - dt);
+      const pupHopEnv =
+        this.puppyHopTimer > 0 ? Math.abs(Math.sin((1 - this.puppyHopTimer / 1.15) * Math.PI * 3)) * 0.18 : 0;
+
+      // Desired anchor relative to Maxie
+      const mx = this.maxie.root.position.x;
+      const mz = this.maxie.root.position.z;
+      const mYaw = this.maxie.root.rotation.y;
+      let goalX = mx;
+      let goalZ = mz;
+      let goalYaw = mYaw;
+      let wantsSit = this.chapter === 2 || this.chapter === 3;
+
+      if (this.travelPath) {
+        wantsSit = false;
+        this.puppyTrailHistory.push({ x: mx, z: mz });
+        if (this.puppyTrailHistory.length > 26) this.puppyTrailHistory.shift();
+        const trailPt = this.puppyTrailHistory[0] ?? { x: mx, z: mz };
+        const backX = -Math.sin(mYaw) * 0.92 + Math.cos(mYaw) * 0.34;
+        const backZ = -Math.cos(mYaw) * 0.92 - Math.sin(mYaw) * 0.34;
+        goalX = trailPt.x + backX * 0.35;
+        goalZ = trailPt.z + backZ * 0.35;
+      } else if (this.chapter === 1) {
+        wantsSit = false;
+        const fwdX = Math.sin(this.pierMaxieYaw - 0.35);
+        const fwdZ = Math.cos(this.pierMaxieYaw - 0.35);
+        goalX = this.pierMaxiePos.x - fwdX * 0.92 + fwdZ * 0.22;
+        goalZ = this.pierMaxiePos.z - fwdZ * 0.92 - fwdX * 0.22;
+        goalYaw = this.pierMaxieYaw - 0.15;
+      } else if (this.chapter === 0) {
+        wantsSit = false;
+        const thetaBack = this.walkTheta - 0.42;
+        goalX = -11.4 + Math.cos(thetaBack) * RIDGE_LOOP_RX;
+        goalZ = 6.05 + Math.sin(thetaBack) * RIDGE_LOOP_RZ;
+        goalYaw = Math.atan2(-Math.sin(thetaBack) * RIDGE_LOOP_RX, Math.cos(thetaBack) * RIDGE_LOOP_RZ);
+      } else {
+        const sideX = Math.cos(this.travelYaw);
+        const sideZ = -Math.sin(this.travelYaw);
+        goalX = mx + sideX * 0.95 - Math.sin(this.travelYaw) * 0.35;
+        goalZ = mz + sideZ * 0.95 - Math.cos(this.travelYaw) * 0.35;
+        goalYaw = this.travelYaw;
+      }
+
+      const { pierBlend: pupGoalPier } = this.sampleMaxieSurface(goalX, goalZ);
+      const safeGoal =
+        pupGoalPier > 0.15
+          ? { x: goalX, z: goalZ }
+          : resolveObstacleAvoidance(goalX, goalZ, this.worldObstacles, 0.34, 0.1);
+      const curX = p.root.position.x;
+      const curZ = p.root.position.z;
+      const dx = safeGoal.x - curX;
+      const dz = safeGoal.z - curZ;
+      const dist = Math.hypot(dx, dz);
+
+      const moveBlend = dist > 0.06 && dt > 0 ? THREE.MathUtils.clamp((dist - 0.05) / 0.35, 0, 1) : 0;
+      const stepFactor = dt > 0 ? 1 - Math.exp(-4.6 * dt) : 1;
+      const nextX = curX + dx * stepFactor;
+      const nextZ = curZ + dz * stepFactor;
+      const surf = this.sampleMaxieSurface(nextX, nextZ);
+      p.root.position.set(nextX, surf.y, nextZ);
+
+      if (dist > 0.16) {
+        const moveYaw = Math.atan2(dx, dz);
+        this.puppyYaw += this.shortestAngleDelta(moveYaw, this.puppyYaw) * (dt > 0 ? 1 - Math.exp(-8.0 * dt) : 1);
+      } else {
+        this.puppyYaw += this.shortestAngleDelta(goalYaw, this.puppyYaw) * (dt > 0 ? 1 - Math.exp(-6.0 * dt) : 1);
+      }
+      p.root.rotation.set(0, this.puppyYaw, 0);
+
+      this.puppySitBlend = dt > 0 ? THREE.MathUtils.damp(this.puppySitBlend, wantsSit && moveBlend < 0.25 ? 1 : 0, 6.0, dt) : (wantsSit ? 1 : 0);
+      const sb = this.puppySitBlend;
+
+      const stepDist = dist * stepFactor;
+      this.puppyWalkPhase += stepDist / 0.24;
+      const gp = this.puppyWalkPhase;
+      const fStand = neutralStandPose(true);
+      const bStand = neutralStandPose(false);
+      const standBodyY = Math.max(-FRONT_LEG.hipY + fStand.reach, -HIND_LEG.hipY + bStand.reach);
+
+      if (moveBlend > 0.04) {
+        const rb = THREE.MathUtils.clamp((dist - 0.85) / 1.2, 0, 1);
+        const resBL = this.applyGaitLeg(p.legBL, gp + 0.0, false, moveBlend, rb);
+        const resFL = this.applyGaitLeg(p.legFL, gp + 0.35, true, moveBlend, rb);
+        const resBR = this.applyGaitLeg(p.legBR, gp + 0.5, false, moveBlend, rb);
+        const resFR = this.applyGaitLeg(p.legFR, gp + 0.85, true, moveBlend, rb);
+        const stanceYs = [resBL, resFL, resBR, resFR].filter(r => r.inStance).map(r => r.bodyY);
+        const baseY = stanceYs.length > 0 ? Math.max(...stanceYs) : standBodyY;
+        p.bodyGroup.position.set(0, baseY + pupHopEnv, 0);
+        p.bodyGroup.rotation.set(Math.sin(gp * Math.PI * 2) * 0.05 * rb, 0, 0);
+      } else {
+        const sitPitch = -0.8;
+        const bodyPitch = THREE.MathUtils.lerp(0, sitPitch, sb);
+        p.bodyGroup.position.set(0, THREE.MathUtils.lerp(standBodyY, 0.376, sb) + Math.sin(t * 2.1 + 0.5) * 0.008 * motionMult + pupHopEnv, 0);
+        p.bodyGroup.rotation.set(bodyPitch, 0, 0);
+        p.legFL.hip.rotation.set(fStand.hipX, -0.03, 0);
+        p.legFL.knee.rotation.set(fStand.kneeX, 0, 0);
+        p.legFL.ankle.rotation.set(fStand.ankleX, 0, 0);
+        p.legFL.paw.rotation.set(fStand.pawX, 0, 0);
+        p.legFR.hip.rotation.set(fStand.hipX, 0.03, 0);
+        p.legFR.knee.rotation.set(fStand.kneeX, 0, 0);
+        p.legFR.ankle.rotation.set(fStand.ankleX, 0, 0);
+        p.legFR.paw.rotation.set(fStand.pawX, 0, 0);
+        p.legBL.hip.rotation.set(bStand.hipX, -0.03, 0);
+        p.legBL.knee.rotation.set(bStand.kneeX, 0, 0);
+        p.legBL.ankle.rotation.set(bStand.ankleX, 0, 0);
+        p.legBL.paw.rotation.set(bStand.pawX, 0, 0);
+        p.legBR.hip.rotation.set(bStand.hipX, 0.03, 0);
+        p.legBR.knee.rotation.set(bStand.kneeX, 0, 0);
+        p.legBR.ankle.rotation.set(bStand.ankleX, 0, 0);
+        p.legBR.paw.rotation.set(bStand.pawX, 0, 0);
+        if (sb > 0.01) {
+          this.blendLegTowardSeated(p.legFL, 0.14, -0.03, -0.14, sitPitch, -0.03, null, sb);
+          this.blendLegTowardSeated(p.legFR, 0.14, -0.03, -0.14, sitPitch, 0.03, null, sb);
+          this.blendLegTowardSeated(p.legBL, -1.24, 1.18, -1.55, sitPitch, -0.28, null, sb);
+          this.blendLegTowardSeated(p.legBR, -1.24, 1.18, -1.55, sitPitch, 0.28, null, sb);
+        }
+      }
+      const pupHeadPitch = -p.bodyGroup.rotation.x + Math.sin(t * 1.4) * 0.04 * motionMult;
+      const pupHeadYaw = Math.sin(t * 0.9 + 1.1) * 0.14 * motionMult;
+      p.headGroup.rotation.set(pupHeadPitch, pupHeadYaw, Math.sin(t * 1.1) * 0.06 * motionMult);
+      p.tailPivot.rotation.set(0.06, 0.6 * sb, Math.sin(t * (this.puppyHopTimer > 0 ? 8.5 : 4.2)) * 0.34);
+      p.tailTipPivot.rotation.set(0, 0, Math.sin(t * 4.2 - 0.7) * 0.24);
+      p.tongue.rotation.x = 0.2 + Math.sin(t * 5.2) * 0.06 * motionMult;
+
+      // Puppy natural blinks
+      let pBlink = 0;
+      if (dt > 0) {
+        if (t >= this.puppyNextBlinkAt && this.puppyBlinkTimer <= 0) {
+          this.puppyBlinkTimer = 0.15;
+          this.puppyNextBlinkAt = t + 2.6 + (Math.cos(t * 6.4) * 0.5 + 0.5) * 2.5;
+        }
+        if (this.puppyBlinkTimer > 0) {
+          pBlink = Math.sin((1 - this.puppyBlinkTimer / 0.15) * Math.PI);
+          this.puppyBlinkTimer = Math.max(0, this.puppyBlinkTimer - dt);
+        }
+      }
+      const pLid = THREE.MathUtils.lerp(this.puppyHopTimer > 0 ? -0.35 : -1.18, 0.56, pBlink);
+      p.eyelidL.rotation.x = pLid;
+      p.eyelidR.rotation.x = pLid;
+    }
+
+    // 2. Valley Fox: swishing bushy tail, perked ears & curious glances toward Maxie
+    if (this.valleyFox) {
+      if (this.foxReactTimer > 0 && dt > 0) this.foxReactTimer = Math.max(0, this.foxReactTimer - dt);
+      const foxHop = this.foxReactTimer > 0 ? Math.abs(Math.sin((1 - this.foxReactTimer / 1.4) * Math.PI * 2)) * 0.18 : 0;
+      this.valleyFox.group.position.set(this.foxBasePos.x, this.foxBasePos.y + foxHop, this.foxBasePos.z);
+      this.valleyFox.body.position.y = 0.23 + Math.sin(t * 1.9 + 0.4) * 0.008 * motionMult;
+      const toMaxieYaw = this.shortestAngleDelta(
+        Math.atan2(this.maxie.root.position.x - this.foxBasePos.x, this.maxie.root.position.z - this.foxBasePos.z),
+        this.valleyFox.group.rotation.y,
+      );
+      this.valleyFox.head.rotation.y = THREE.MathUtils.clamp(toMaxieYaw * 0.35, -0.45, 0.45) + Math.sin(t * 0.8) * 0.12 * motionMult;
+      this.valleyFox.head.rotation.z = Math.sin(t * 1.1 + 0.7) * 0.08 * motionMult;
+      this.valleyFox.earL.rotation.z = 0.18 + Math.sin(t * 2.8) * 0.06 * motionMult;
+      this.valleyFox.earR.rotation.z = -0.18 - Math.cos(t * 2.4) * 0.06 * motionMult;
+      this.valleyFox.tailPivot.rotation.y = 0.55 + Math.sin(t * (this.foxReactTimer > 0 ? 5.6 : 2.1)) * 0.28 * motionMult;
+    }
+
+    // 3. Sleepy Campfire Cat curled warmly on the log bench
+    if (this.campCat) {
+      if (this.catReactTimer > 0 && dt > 0) this.catReactTimer = Math.max(0, this.catReactTimer - dt);
+      const stretch = this.catReactTimer > 0 ? Math.sin((1 - this.catReactTimer / 1.6) * Math.PI) : 0;
+      this.campCat.body.scale.set(1 + stretch * 0.06, 1 - stretch * 0.05 + Math.sin(t * 1.4) * 0.025 * motionMult, 1 + stretch * 0.08);
+      this.campCat.head.rotation.x = -stretch * 0.16 + Math.sin(t * 0.7) * 0.04;
+      this.campCat.head.rotation.y = stretch * 0.32 + Math.sin(t * 0.5) * 0.08;
+      const slowBlink = ((t * 0.32) % 4.5) < 0.45 ? 0.55 : stretch > 0.1 ? -0.9 : -0.22;
+      this.campCat.eyelidL.rotation.x = slowBlink;
+      this.campCat.eyelidR.rotation.x = slowBlink;
+      this.campCat.tailPivot.rotation.y = Math.sin(t * (stretch > 0.1 ? 3.8 : 1.35)) * 0.24 * motionMult;
+    }
+
+    // 4. Grazing Alpine Doe & Spotted Fawn across Mirror Lake
+    if (this.alpineDoe && this.alpineFawn) {
+      if (this.deerReactTimer > 0 && dt > 0) this.deerReactTimer = Math.max(0, this.deerReactTimer - dt);
+      const alert = this.deerReactTimer > 0 ? Math.sin((1 - this.deerReactTimer / 2.1) * Math.PI) : 0;
+
+      const doeCyc = Math.sin(t * 0.42);
+      const doeGraze = alert > 0.1 ? 0 : Math.max(0, doeCyc) * 0.92;
+      this.alpineDoe.neckPivot.rotation.x = doeGraze * motionMult;
+      this.alpineDoe.head.rotation.x = doeGraze * 0.45 * motionMult - alert * 0.16;
+      this.alpineDoe.head.rotation.y = alert * 0.36 + Math.sin(t * 1.2) * 0.14 * motionMult;
+      this.alpineDoe.earL.rotation.z = 0.42 + Math.sin(t * 3.1) * 0.08 * motionMult;
+      this.alpineDoe.earR.rotation.z = -0.42 - Math.cos(t * 2.7) * 0.08 * motionMult;
+      this.alpineDoe.tail.rotation.y = Math.sin(t * 4.5) * (0.1 + alert * 0.25);
+
+      const fawnHop = this.deerReactTimer > 0 ? Math.abs(Math.sin((1 - this.deerReactTimer / 2.1) * Math.PI * 3)) * 0.16 : 0;
+      const fawnGraze = alert > 0.1 ? 0 : Math.max(0, Math.sin(t * 0.48 + 1.4)) * 0.86;
+      this.alpineFawn.group.position.y =
+        groundHeightAt(this.alpineFawn.group.position.x, this.alpineFawn.group.position.z) + fawnHop;
+      this.alpineFawn.neckPivot.rotation.x = fawnGraze * motionMult;
+      this.alpineFawn.head.rotation.y = alert * 0.42 + Math.sin(t * 1.5 + 0.8) * 0.18 * motionMult;
+      this.alpineFawn.tail.rotation.y = Math.sin(t * 5.2) * (0.12 + alert * 0.3);
+    }
+
+    // 5. Ducklings trailing the Mirror Lake ducks + ducksHitProxy sync
+    if (this.ducklings.length > 0 && this.lakeDucks.length > 0) {
+      if (this.ducksReactTimer > 0 && dt > 0) this.ducksReactTimer = Math.max(0, this.ducksReactTimer - dt);
+      const reactBob = this.ducksReactTimer > 0 ? Math.abs(Math.sin((1 - this.ducksReactTimer / 1.5) * Math.PI * 4)) * 0.045 : 0;
+      const lead = this.lakeDucks[this.lakeDucks.length > 1 ? 1 : 0];
+      if (this.ducksHitProxy) {
+        this.ducksHitProxy.position.copy(this.lakeDucks[0].rig.group.position);
+      }
+      for (let i = 0; i < this.ducklings.length; i++) {
+        const dl = this.ducklings[i];
+        const ang = t * lead.speed * motionMult + lead.phase + dl.phaseOffset;
+        const dx = lead.cx + Math.cos(ang) * lead.rx;
+        const dz = lead.cz + Math.sin(ang) * lead.rz;
+        const vx = -Math.sin(ang) * lead.rx;
+        const vz = Math.cos(ang) * lead.rz;
+        dl.rig.group.position.set(dx, WATER_LEVEL + 0.008 + Math.sin(t * 3.2 + i) * 0.008 + reactBob, dz);
+        dl.rig.group.rotation.set(0, Math.atan2(vx, vz), Math.sin(t * 4.5 + i) * 0.08);
+        dl.rig.head.rotation.x = Math.sin(t * 2.8 + i) * 0.18 * motionMult;
+        dl.rig.tail.rotation.y = Math.sin(t * 6.0 + i) * 0.24 * motionMult;
+      }
+    }
+
+    // 6. Cheeky Squirrel + Camp Mugs steam + Camp Fairy Lights + Distant Cabin smoke
+    if (this.campSquirrel) {
+      this.campSquirrel.head.rotation.y = Math.sin(t * 2.6) * 0.38 * motionMult;
+      this.campSquirrel.head.rotation.x = Math.sin(t * 4.2) * 0.12 * motionMult;
+      this.campSquirrel.tailPivot.rotation.x = Math.sin(t * 5.2) * 0.16 * motionMult;
+    }
+
+    if (this.campMugs) {
+      for (let i = 0; i < this.campMugs.steamPuffs.length; i++) {
+        const p = this.campMugs.steamPuffs[i];
+        const sideIdx = i < 2 ? -0.085 : 0.085;
+        const u = (t * 0.36 + i * 0.27) % 1;
+        p.position.set(sideIdx + Math.sin(u * Math.PI * 2 + t) * 0.02, 0.11 + u * 0.26, (i < 2 ? 0.02 : -0.03));
+        p.scale.setScalar(0.55 + u * 0.9);
+        this.campMugs.steamMats[i].opacity = Math.sin(u * Math.PI) * 0.26;
+      }
+    }
+
+    if (this.campFairyLights) {
+      const isNight = this.config.dayPhase === 'night';
+      const isCozy = isNight || this.config.dayPhase === 'sunset';
+      const baseIntensity = isNight ? 1.85 : this.config.savingsMet ? 1.45 : isCozy ? 1.05 : 0.35;
+      for (let i = 0; i < this.campFairyLights.bulbMats.length; i++) {
+        this.campFairyLights.bulbMats[i].emissiveIntensity =
+          baseIntensity * (0.85 + 0.15 * Math.sin(t * 2.4 + i * 0.9));
+      }
+      if (this.campFairyLights.glowLight) {
+        this.campFairyLights.glowLight.intensity = (isNight ? 1.6 : 0.85) * (0.94 + 0.06 * Math.sin(t * 2.1));
+      }
+    }
+
+    if (this.distantCabin) {
+      for (let i = 0; i < this.distantCabin.smokePuffs.length; i++) {
+        const p = this.distantCabin.smokePuffs[i];
+        const u = (t * 0.16 * motionMult + i * 0.25) % 1;
+        p.position.set(0.45 + u * 0.45 + Math.sin(u * 4 + t) * 0.08, 2.18 + u * 2.1, -0.18 + u * 0.25);
+        p.scale.setScalar(0.65 + u * 1.4);
+        this.distantCabin.smokeMats[i].opacity = Math.sin(u * Math.PI) * 0.22;
+      }
+    }
+  }
+
   private stepFrame = () => {
     if (this.disposed || this.paused) return;
 
@@ -3260,12 +4292,19 @@ export class CycleStoryScene {
     this.sunLight.target.position.x = THREE.MathUtils.damp(this.sunLight.target.position.x, chCam.target.x, dampSpeed, dt);
     this.sunLight.target.position.y = THREE.MathUtils.damp(this.sunLight.target.position.y, chCam.target.y, dampSpeed, dt);
     this.sunLight.target.position.z = THREE.MathUtils.damp(this.sunLight.target.position.z, chCam.target.z, dampSpeed, dt);
+    // Soft passing alpine cloud shadows modulating sunlit warmth gently in dry daytime
+    const cloudMod =
+      this.config.dayPhase !== 'night' && this.config.weather !== 'rain' && this.config.weather !== 'storm'
+        ? 0.96 + 0.04 * Math.sin(t * 0.24) * Math.cos(t * 0.17)
+        : 1.0;
+    this.sunLight.intensity = this.baseSunIntensity * cloudMod;
     if (day.starOpacity > 0.05) {
-      this.starMat.opacity = day.starOpacity * (0.86 + 0.14 * Math.sin(t * 1.15));
+      this.starMat.opacity = day.starOpacity * (0.82 + 0.18 * Math.sin(t * 1.35));
     }
 
-    // 2. Articulated Maxie animation & natural cross-valley travel (updated before camera escort for zero-lag tracking)
+    // 2. Articulated Maxie & valley companions animation (updated before camera escort for zero-lag tracking)
     this.animateMaxie(t, dt);
+    this.animateCompanions(t, dt);
 
     // 2b. Smooth cinematic camera glide that gently escorts Maxie while she runs between landmarks
     if (this.cameraAutoGlide) {
@@ -3301,13 +4340,14 @@ export class CycleStoryScene {
         this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, goalTgtZ, escortDamp, dt);
       } else {
         const camDamp = this.config.reducedMotion ? 9.0 : 2.6;
-        const swayX = this.config.reducedMotion ? 0 : Math.sin(t * 0.2) * 0.12;
-        const swayY = this.config.reducedMotion ? 0 : Math.cos(t * 0.16) * 0.05;
+        const swayX = this.config.reducedMotion ? 0 : Math.sin(t * 0.2) * 0.12 + Math.cos(t * 0.72) * 0.018;
+        const swayY = this.config.reducedMotion ? 0 : Math.cos(t * 0.16) * 0.05 + Math.sin(t * 0.95) * 0.022;
+        const targetSwayY = this.config.reducedMotion ? 0 : Math.sin(t * 0.95 + 0.6) * 0.012;
         this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.desiredCamPos.x + swayX, camDamp, dt);
         this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.desiredCamPos.y + swayY, camDamp, dt);
         this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.desiredCamPos.z, camDamp, dt);
         this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, this.desiredTarget.x, camDamp, dt);
-        this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, this.desiredTarget.y, camDamp, dt);
+        this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, this.desiredTarget.y + targetSwayY, camDamp, dt);
         this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, this.desiredTarget.z, camDamp, dt);
       }
     }
@@ -3335,23 +4375,28 @@ export class CycleStoryScene {
     const savingsBoost = this.config.savingsMet ? 0.55 : 0;
 
     const targetFire = (day.fireBase + chCam.fireBoost + rainLightBoost + stokeBoost + savingsBoost) * flicker;
-    const targetLantern = (day.lanternBase + chCam.lanternBoost + rainLightBoost) * (0.96 + Math.sin(t * 2.2) * 0.04);
+    if (this.lanternTapTimer > 0) {
+      this.lanternTapTimer = Math.max(0, this.lanternTapTimer - dt);
+    }
+    const lanternTapBoost = this.lanternTapTimer > 0 ? Math.sin((1 - this.lanternTapTimer / 1.8) * Math.PI) * 2.2 : 0;
+    const targetLantern = (day.lanternBase + chCam.lanternBoost + rainLightBoost + lanternTapBoost) * (0.96 + Math.sin(t * 2.2) * 0.04);
     this.fireLight.intensity = THREE.MathUtils.damp(this.fireLight.intensity, targetFire, 5, dt);
     this.lanternLight.intensity = THREE.MathUtils.damp(this.lanternLight.intensity, targetLantern, 4, dt);
 
     this.emberMat.emissiveIntensity = (isNight ? 1.85 : 1.25) + flicker * 0.4 + stokeBoost * 0.45 + savingsBoost * 0.35;
     this.tentInteriorMat.emissiveIntensity = isNight ? 1.35 + Math.sin(t * 3.2) * 0.06 : isCozyGlow || this.chapter === 2 ? 0.95 + Math.sin(t * 3.8) * 0.05 : 0.42;
-    this.lanternGlowMat.emissiveIntensity = isNight ? 2.1 : isCozyGlow || this.chapter === 1 ? 1.5 : 0.65;
+    this.lanternGlowMat.emissiveIntensity = (isNight ? 2.1 : isCozyGlow || this.chapter === 1 ? 1.5 : 0.65) + lanternTapBoost * 0.5;
 
     for (let i = 0; i < this.trailLanternLights.length; i++) {
       const sway = 0.96 + Math.sin(t * 2.1 + i * 1.7) * 0.04;
-      this.trailLanternLights[i].intensity = (day.trailLanternBase + rainLightBoost) * sway;
-      this.trailLanternMats[i].emissiveIntensity = isNight ? 1.85 : isCozyGlow ? 1.15 : 0.18;
+      this.trailLanternLights[i].intensity = (day.trailLanternBase + rainLightBoost + lanternTapBoost * 0.5) * sway;
+      this.trailLanternMats[i].emissiveIntensity = (isNight ? 1.85 : isCozyGlow ? 1.15 : 0.18) + lanternTapBoost * 0.45;
     }
 
+    const tapSwing = this.lanternTapTimer > 0 ? Math.sin(t * 9.5) * (this.lanternTapTimer / 1.8) * 0.28 : 0;
     for (let i = 0; i < this.lanternPivots.length; i++) {
       const p = this.lanternPivots[i];
-      p.rotation.z = Math.sin(t * 1.25 + i * 1.4) * 0.042 * breeze * motionMult;
+      p.rotation.z = Math.sin(t * 1.25 + i * 1.4) * 0.042 * breeze * motionMult + tapSwing;
       p.rotation.x = Math.cos(t * 0.95 + i * 1.1) * 0.028 * breeze * motionMult;
     }
 
@@ -3441,9 +4486,30 @@ export class CycleStoryScene {
       }
     }
 
+    if (this.plantRustleTimer > 0) {
+      this.plantRustleTimer = Math.max(0, this.plantRustleTimer - dt);
+    }
+    const rustle = this.plantRustleTimer > 0 ? Math.sin(t * 14) * (this.plantRustleTimer / 1.5) * 0.11 : 0;
     if (!this.config.reducedMotion) {
-      this.meadowPlant.rotation.z = Math.sin(t * 1.05) * 0.022 * breeze;
-      this.meadowPlant.rotation.x = Math.cos(t * 0.85) * 0.015 * breeze;
+      this.meadowPlant.rotation.z = Math.sin(t * 1.05) * 0.022 * breeze + rustle;
+      this.meadowPlant.rotation.x = Math.cos(t * 0.85) * 0.015 * breeze + rustle * 0.5;
+    }
+
+    // Drifting valley dandelion seeds / petals / flurries
+    if (this.breezeMesh) {
+      for (let i = 0; i < this.breezeSpecs.length; i++) {
+        const bs = this.breezeSpecs[i];
+        const driftT = (t * bs.speed * motionMult + bs.phase) % 10;
+        const bx = bs.x + (driftT - 5) * 0.45 * breeze + Math.sin(t * 1.1 + bs.phase) * 0.35;
+        const bz = bs.z + Math.cos(t * 0.8 + bs.phase) * 0.45;
+        const by = bs.y + Math.sin(t * 1.6 + bs.phase) * 0.35;
+        this.tmpObj.position.set(bx, by, bz);
+        this.tmpObj.rotation.set(t * 1.2 + bs.phase, t * 0.9, bs.phase);
+        this.tmpObj.scale.setScalar(bs.scale * (0.75 + 0.25 * Math.sin(t * 2 + bs.phase)));
+        this.tmpObj.updateMatrix();
+        this.breezeMesh.setMatrixAt(i, this.tmpObj.matrix);
+      }
+      this.breezeMesh.instanceMatrix.needsUpdate = true;
     }
 
     // 3b. Living Weather: drifting clouds, live rain/snow, campfire smoke, shooting star, wildlife
@@ -3554,13 +4620,26 @@ export class CycleStoryScene {
       b.rig.wingR.rotation.z = -flap;
     }
 
-    // Fluttering warm butterflies over wildflowers (day/sunset)
+    // Fluttering warm butterflies over wildflowers (butterfly 0 occasionally visits Maxie's snout in Meadow!)
     for (let i = 0; i < this.butterflies.length; i++) {
       const bf = this.butterflies[i];
       const a = t * bf.speed * motionMult + bf.phase;
-      const bx = bf.cx + Math.cos(a) * bf.radius + Math.sin(a * 2.1) * 0.25;
-      const bz = bf.cz + Math.sin(a * 0.85) * bf.radius;
-      const by = bf.baseY + Math.sin(t * 2.3 + bf.phase) * 0.22;
+      let bx = bf.cx + Math.cos(a) * bf.radius + Math.sin(a * 2.1) * 0.25;
+      let bz = bf.cz + Math.sin(a * 0.85) * bf.radius;
+      let by = bf.baseY + Math.sin(t * 2.3 + bf.phase) * 0.22;
+      if (i === 0 && this.chapter === 3 && !this.config.reducedMotion) {
+        const visitWave = Math.max(0, Math.sin(t * 0.38));
+        const visitBlend = visitWave * visitWave;
+        if (visitBlend > 0.02) {
+          this.maxie.snoutAnchor.getWorldPosition(this.tmpVec);
+          const orbitX = this.tmpVec.x + Math.cos(t * 2.6) * 0.26;
+          const orbitY = this.tmpVec.y + 0.22 + Math.sin(t * 3.4) * 0.08;
+          const orbitZ = this.tmpVec.z + Math.sin(t * 2.6) * 0.26;
+          bx = THREE.MathUtils.lerp(bx, orbitX, visitBlend);
+          by = THREE.MathUtils.lerp(by, orbitY, visitBlend);
+          bz = THREE.MathUtils.lerp(bz, orbitZ, visitBlend);
+        }
+      }
       const vx = -Math.sin(a) * bf.radius;
       const vz = Math.cos(a * 0.85) * bf.radius;
       bf.rig.group.position.set(bx, by, bz);
@@ -3680,11 +4759,15 @@ export class CycleStoryScene {
       o.rig.wingR.rotation.z = -flap;
     }
 
-    // Gently bobbing moored wooden rowboat on Mirror Lake ripples
+    // Gently bobbing moored wooden rowboat on Mirror Lake ripples (rocks more when tapped)
     if (this.mooredBoat) {
+      if (this.boatRockTimer > 0) {
+        this.boatRockTimer = Math.max(0, this.boatRockTimer - dt);
+      }
+      const tapRock = this.boatRockTimer > 0 ? Math.sin(t * 7.5) * (this.boatRockTimer / 2.1) * 0.14 : 0;
       this.mooredBoat.position.y = WATER_LEVEL + 0.02 + Math.sin(t * 1.15) * 0.018 * motionMult;
-      this.mooredBoat.rotation.z = Math.sin(t * 0.92 + 0.4) * 0.036 * motionMult;
-      this.mooredBoat.rotation.x = Math.cos(t * 0.78) * 0.024 * motionMult;
+      this.mooredBoat.rotation.z = Math.sin(t * 0.92 + 0.4) * 0.036 * motionMult + tapRock;
+      this.mooredBoat.rotation.x = Math.cos(t * 0.78) * 0.024 * motionMult + tapRock * 0.4;
     }
 
     // Peaceful Mirror Lake ducks gliding in gentle curves
@@ -3706,14 +4789,18 @@ export class CycleStoryScene {
       d.rig.tail.rotation.y = Math.sin(t * 4.2 + d.phase) * 0.16 * motionMult;
     }
 
-    // Woodland rabbits gently nibbling grass, twitching ears & doing occasional cute hops
+    // Woodland rabbits roaming & hopping along a cozy grassy oval clearing
     for (let i = 0; i < this.rabbits.length; i++) {
       const rb = this.rabbits[i];
       const cyc = (t * motionMult + rb.phase) % 6.2;
+      const loopA = t * 0.34 * motionMult + rb.phase;
+      const roamX = rb.baseX + Math.cos(loopA) * 0.52;
+      const roamZ = rb.baseZ + Math.sin(loopA) * 0.36;
+      const roamYaw = Math.atan2(-Math.sin(loopA) * 0.52, Math.cos(loopA) * 0.36);
       const hopEnv = cyc < 0.48 ? Math.sin((cyc / 0.48) * Math.PI) : 0;
       const nibble = cyc > 1.8 && cyc < 4.4 ? Math.sin((cyc - 1.8) * 5.2) * 0.16 + 0.24 : 0;
-      rb.rig.group.position.set(rb.baseX, rb.baseY + hopEnv * 0.16, rb.baseZ);
-      rb.rig.group.rotation.y = rb.baseYaw + Math.sin(t * 0.45 + rb.phase) * 0.22 * motionMult;
+      rb.rig.group.position.set(roamX, groundHeightAt(roamX, roamZ) + hopEnv * 0.16, roamZ);
+      rb.rig.group.rotation.y = nibble > 0 ? rb.baseYaw + Math.sin(t * 0.45 + rb.phase) * 0.22 * motionMult : roamYaw;
       rb.rig.body.rotation.x = -hopEnv * 0.28 + nibble * 0.35;
       rb.rig.head.rotation.x = nibble * 0.42;
       rb.rig.head.rotation.y = Math.sin(t * 1.35 + rb.phase) * 0.18 * motionMult;
@@ -3856,6 +4943,9 @@ export class CycleStoryScene {
     this.controls.dispose();
     this.textures.dispose();
     this.mistTex?.dispose();
+    this.starSpriteTex?.dispose();
+    this.sunCoronaTex?.dispose();
+    this.dustSpriteTex?.dispose();
     this.envRT.dispose();
 
     this.scene.traverse(obj => {
