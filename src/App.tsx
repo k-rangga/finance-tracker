@@ -61,7 +61,7 @@ export default function App() {
     const t = storage.getRaw(KEYS.tab) as Tab | null;
     return t && TABS.some(x => x.key === t) ? t : 'summary';
   });
-  const { recat: fixed, links, shares, removed, installments, rules, ruleSubs, subs: picked, setOverride, setLink, setShare, setRemoved, saveError, dismissError, txRows, gmail, email, refreshImports, subscriptions, notes, journal, updates, prices, bootDestination, clearBootDestination } = useData();
+  const { recat: fixed, links, shares, removed, installments, rules, ruleSubs, subs: picked, setOverride, setLink, setShare, setRemoved, saveError, dismissError, txRows, gmail, email, refreshImports, subscriptions, notes, journal, updates, prices, snaps, saveSnapshot, bootDestination, clearBootDestination } = useData();
   const isBooting = useIsBooting();
   // Transactions remembers your last dates, category and search on this device.
   const [txFilter, setTxFilterState] = useState<ActivityFilter>(() => storage.get<ActivityFilter>(KEYS.txFilter, { range: 'week', cat: '', q: '' }));
@@ -344,11 +344,24 @@ export default function App() {
   }, [cycle, budget, settings, plans]);
 
   /** Unified Rich Dad + Jakarta behavioral snapshot (runway, freedom ratio, assets vs liabilities, impulse leaks). */
-  const portfolioValueDisplay = useMemo(() => {
+  const portfolioTotals = useMemo(() => {
     const eff = journal.map(t => effectiveTrade(t, updates));
-    const idrTot = computePortfolio(eff, prices, settings.fxRate, today.getFullYear()).tot;
-    return settings.currency === 'USD' ? idrTot / settings.fxRate : idrTot;
-  }, [journal, updates, prices, settings.fxRate, settings.currency, today]);
+    return computePortfolio(eff, prices, settings.fxRate, today.getFullYear());
+  }, [journal, updates, prices, settings.fxRate, today]);
+
+  const portfolioValueDisplay = settings.currency === 'USD' ? portfolioTotals.tot / settings.fxRate : portfolioTotals.tot;
+
+  // Record today's open portfolio snapshot once per day on load so day-to-day history grows automatically.
+  useEffect(() => {
+    if (isBooting || !(portfolioTotals.tot > 0)) return;
+    const todayISO = toISO(today);
+    if (snaps.some(x => x.d === todayISO)) return;
+    saveSnapshot({
+      d: todayISO,
+      v: portfolioTotals.tot,
+      c: portfolioTotals.cost > 0 ? portfolioTotals.cost : portfolioTotals.tot,
+    });
+  }, [isBooting, portfolioTotals.tot, portfolioTotals.cost, today, snaps, saveSnapshot]);
 
   const { installmentLiabilities, monthlyInstallments } = useMemo(() => {
     let rem = 0;

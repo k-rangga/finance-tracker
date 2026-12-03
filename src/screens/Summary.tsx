@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import s from '../styles/ui.module.css';
 import { IC, Icon } from '../components/Icon';
 import { Logo, type MaxieMood } from '../components/Logo';
-import { usePlans } from '../components/Plans';
 import { MaxieNote } from './categoryCards';
 import { storage } from '../lib/storage';
 import { Celebrate, useCountUp } from '../components/Delight';
@@ -73,7 +72,7 @@ type SummaryProps = {
 
 /**
  * The cycle at a glance, charts first: one unified Maxie companion bar (vignette, greeting, and Cycle Story),
- * gentle alerts, what's left, three warm interactive tiles, wealth runway pulse, spending by day, where the money went (treemap),
+ * what's left, three warm interactive tiles, wealth runway pulse, spending by day, where the money went (treemap),
  * upcoming bills, and recent activity.
  */
 export function Summary({
@@ -139,13 +138,6 @@ export function Summary({
         onAskMaxie={onAskMaxie}
       />
       {cycle.daysLeft <= 4 && <PlanNextNudge cycle={cycle} planned={hasPlan(settings.cyclePlans?.[cycleKey(nextCycleOf(cycle))])} onOpen={onPlanNext} />}
-      <NeedsAttention
-        budget={b}
-        onOpenCategory={onOpenCategory}
-        onOpenCategories={onOpenCategories}
-        onSortBuffer={() => onShowTransactions({ range: 'cycle', cat: 'Buffer' })}
-        onAskMaxie={onAskMaxie}
-      />
       <CycleLine cycle={cycle} budget={b} />
       <Tiles
         budget={b}
@@ -469,97 +461,6 @@ function MaxieGreeting({
           </div>
         )}
       </div>
-    </section>
-  );
-}
-
-// ---- worth a gentle look: over/near limit categories & inbox items ----
-
-function NeedsAttention({
-  budget: b,
-  onOpenCategory,
-  onOpenCategories,
-  onSortBuffer,
-  onAskMaxie,
-}: {
-  budget: Budget;
-  onOpenCategory: (name: string) => void;
-  onOpenCategories: () => void;
-  onSortBuffer: () => void;
-  onAskMaxie: (ask?: string) => void;
-}) {
-  const { short, settings } = useSettings();
-  const { found } = usePlans();
-  const isId = settings.maxieLanguage === 'id';
-  const alerts = b.cats
-    .filter(c => c.status.key !== 'ok')
-    .sort((a, z) => a.status.rank - z.status.rank || z.used - a.used);
-  const bufferCount = b.txs.filter(t => t.cat === 'Buffer' && !t.isIncome && !t.isTransfer).length;
-  const shown = alerts.slice(0, 4);
-  if (alerts.length === 0 && bufferCount === 0 && found.length === 0) return null;
-  const topAlert = alerts[0];
-
-  return (
-    <section className={s.sxAttnCard} data-wide aria-label="Worth a gentle look">
-      <div className={s.sxAttnHead}>
-        <span className={s.sxAttnTitle}>
-          <Icon d={IC.alert} size={15} color={alerts.some(c => c.status.key === 'over') ? C.redInk : C.amberInk} />
-          Worth a gentle look
-        </span>
-        <div className={s.sxAttnActions}>
-          {topAlert && (
-            <button
-              type="button"
-              className={s.sxAttnPill}
-              onClick={() =>
-                onAskMaxie(
-                  isId
-                    ? `Gimana cara ngerem ${topAlert.name} supaya siklus ini tetap aman?`
-                    : `How do I get back on track with ${topAlert.name}?`,
-                )
-              }
-            >
-              <Icon d={IC.sparkle} size={12} /> {isId ? 'Tanya Maxie' : 'Ask Maxie'}
-            </button>
-          )}
-          {bufferCount > 0 && (
-            <button type="button" className={s.sxAttnPill} onClick={onSortBuffer}>
-              Sort {bufferCount} in Buffer <Icon d={IC.arrowRight} size={12} />
-            </button>
-          )}
-          {found.length > 0 && (
-            <button type="button" className={s.sxAttnPill} onClick={onOpenCategories}>
-              Confirm {found.length} {found.length === 1 ? 'installment' : 'installments'} <Icon d={IC.arrowRight} size={12} />
-            </button>
-          )}
-        </div>
-      </div>
-      {shown.length > 0 && (
-        <div className={s.sxAttnGrid}>
-          {shown.map(c => {
-            const over = c.spent > c.limit;
-            return (
-              <button key={c.name} type="button" className={s.sxAttnItem} onClick={() => onOpenCategory(c.name)}>
-                <span className={s.sxAttnTop}>
-                  <span className={s.sxLegendDot} style={{ background: c.color }} />
-                  <span className={s.sxAttnName}>{c.name}</span>
-                  <span className={s.sxAttnMeta} style={{ color: c.status.ink }}>
-                    {over ? `${short(c.spent - c.limit)} over` : `${Math.round(c.used)}%`}
-                  </span>
-                </span>
-                <span className={s.sxAttnBar}>
-                  <span style={{ width: Math.min(100, c.used) + '%', background: c.status.bar }} />
-                </span>
-              </button>
-            );
-          })}
-          {alerts.length > shown.length && (
-            <button type="button" className={s.sxAttnMore} onClick={onOpenCategories}>
-              +{alerts.length - shown.length} more categories
-            </button>
-          )}
-        </div>
-      )}
     </section>
   );
 }

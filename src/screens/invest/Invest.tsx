@@ -9,6 +9,8 @@ import type { Budget } from '../../lib/budget';
 import type { ImpulseSummary, WealthSnapshot } from '../../lib/wealth';
 import { fetchQuotes } from '../../lib/backend';
 import { computePortfolio, effectiveTrade, type Trade } from './model';
+import { buildDailyHistory } from './history';
+import { CurrentPortfolioCard, DailyHistoryCard } from './CurrentPortfolio';
 import { Portfolio, priceNote } from './Portfolio';
 import { Progress } from './Progress';
 import { HL_COLOR, Journal } from './Journal';
@@ -24,8 +26,8 @@ import { usd } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
 import { storage } from '../../lib/storage';
 
-/** Two accounts that never mix, each with its trades (the journal) and what they say (insights). */
-type View = 'trades' | 'journal' | 'insights';
+/** Portfolio & daily history first, plus trades, editorial journal, and deep insights. */
+type View = 'portfolio' | 'trades' | 'journal' | 'insights';
 type Status = 'all' | 'open' | 'closed';
 type Period = 'all' | 'year' | '30' | '7';
 const WORLD_KEY = 'moneyTracker.investWorld';
@@ -61,13 +63,13 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
     storage.setRaw(WORLD_KEY, w);
     setWorldState(w);
   };
-  const [view, setView] = useState<View>('trades');
+  const [view, setView] = useState<View>('portfolio');
   const [status, setStatus] = useState<Status>('all');
   const [period, setPeriod] = useState<Period>('all');
   const [q, setQ] = useState('');
   /** The quick review's queue, fixed when it opens so reviewed trades don't shift it. */
   const [reviewing, setReviewing] = useState<AnyTrade[] | null>(null);
-  const { dS } = useInvestFmt();
+  const { dF, dS } = useInvestFmt();
   const [jOpen, setJOpen] = useState<string | null>(null);
   const [pxOpen, setPxOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
@@ -116,13 +118,20 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
     if (!prices.quotedAt || Date.now() - new Date(prices.quotedAt).getTime() > QUOTE_MAX_AGE_MS) void refreshPrices(true);
   }, [P.openTks.length, prices.quotedAt, refreshPrices]);
 
-  // Record one value snapshot per day so Progress builds a real history over time.
-  const lastSnap = snaps[snaps.length - 1];
+  // Record one value + true cost-basis snapshot per day so day-to-day history reflects real daily growth.
+  const lastSnap = snaps.find(s => s.d === todayISO) ?? snaps[snaps.length - 1];
+  const liveCost = P.cost > 0 ? P.cost : P.tot;
   useEffect(() => {
     if (!(P.tot > 0)) return;
-    if (lastSnap && lastSnap.d === todayISO && Math.abs(lastSnap.v - P.tot) <= 1) return;
-    saveSnapshot({ d: todayISO, v: P.tot, c: Math.max(P.cost - P.realized, P.cost * 0.5) });
-  }, [P.tot, P.cost, P.realized, todayISO, lastSnap, saveSnapshot]);
+    if (lastSnap && lastSnap.d === todayISO && Math.abs(lastSnap.v - P.tot) <= 1 && Math.abs(lastSnap.c - liveCost) <= 1) return;
+    saveSnapshot({ d: todayISO, v: P.tot, c: liveCost });
+  }, [P.tot, liveCost, todayISO, lastSnap, saveSnapshot]);
+
+  const dailyHistory = useMemo(
+    () => buildDailyHistory({ snaps, trades: journal, updates, liveValue: P.tot, liveCost: P.cost, todayISO }),
+    [snaps, journal, updates, P.tot, P.cost, todayISO],
+  );
+  const latestHistoryRow = dailyHistory[dailyHistory.length - 1];
 
   const goJournal = useCallback((id: string) => {
     setWorldState('manual');
@@ -172,9 +181,9 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* Which account, and which view of it. Journal is shared across all trade types. */}
+      {/* Current portfolio & daily history, account trades, editorial journal, and insights. */}
       <div className={s.invHead}>
-        {view !== 'journal' && (
+        {(view === 'trades' || view === 'insights') && (
           <div className={s.pills} role="group" aria-label="Account">
             {WORLDS.map(([k, label, ink]) => (
               <button
@@ -198,9 +207,9 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
           </div>
         )}
         <div className={s.subTabList} role="tablist" aria-label="View">
-          {(['trades', 'journal', 'insights'] as const).map(k => (
+          {(['portfolio', 'trades', 'journal', 'insights'] as const).map(k => (
             <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? s.subTabActive : s.subTab} onClick={() => setView(k)}>
-              {k === 'trades' ? 'Trades' : k === 'journal' ? 'Journal' : 'Insights'}
+              {k === 'portfolio' ? 'Portfolio' : k === 'trades' ? 'Trades' : k === 'journal' ? 'Journal' : 'Insights'}
             </button>
           ))}
         </div>
@@ -209,14 +218,14 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
             <button
               type="button"
               className={s.iconBtn}
-              onClick={refresh}
-              disabled={refreshing}
-              aria-label={perps ? 'Sync Hyperliquid' : 'Refresh prices'}
-              title={perps ? 'Sync Hyperliquid' : 'Refresh prices'}
+              onClick={view === 'portfolio' ? () => void refreshPrices() : refresh}
+              disabled={view === 'portfolio' ? quoting : refreshing}
+              aria-label={perps && view !== 'portfolio' ? 'Sync Hyperliquid' : 'Refresh prices'}
+              title={perps && view !== 'portfolio' ? 'Sync Hyperliquid' : 'Refresh prices'}
             >
-              <Icon d={IC.refresh} size={15} style={refreshing ? { animation: 'spin 1s linear infinite' } : undefined} />
+              <Icon d={IC.refresh} size={15} style={(view === 'portfolio' ? quoting : refreshing) ? { animation: 'spin 1s linear infinite' } : undefined} />
             </button>
-            {!perps && (
+            {(view === 'portfolio' || !perps) && (
               <button type="button" className={s.btnPrimarySm} onClick={() => setFormOpen(true)} aria-label="New trade">
                 <Icon d={IC.plus} size={14} />
                 <span>
@@ -228,7 +237,26 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
         )}
       </div>
 
-      {view === 'journal' ? (
+      {view === 'portfolio' ? (
+        <>
+          <div className={s.invPortStatus}>
+            <span style={{ color: px.stale ? C.amberInk : undefined }}>{quoteMsg || px.text}</span>
+            <button type="button" className={s.linkBtn} style={{ fontSize: 12.5 }} onClick={() => setPxOpen(true)}>
+              Enter prices
+            </button>
+          </div>
+          <CurrentPortfolioCard
+            P={P}
+            hl={hl}
+            fxRate={settings.fxRate}
+            todayRow={latestHistoryRow}
+            dS={dS}
+            onOpenTrade={id => goJournal(id)}
+            onNewTrade={() => setFormOpen(true)}
+          />
+          <DailyHistoryCard rows={dailyHistory} todayISO={todayISO} dS={dS} dF={dF} />
+        </>
+      ) : view === 'journal' ? (
         <JournalFeed
           account="all"
           items={items}
@@ -236,6 +264,14 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
           wealth={wealth}
           budget={budget}
           impulse={impulse}
+          portfolioBar={{
+            total: allAccounts,
+            upl: P.upl + hlOpen * settings.fxRate,
+            dayDelta: latestHistoryRow?.dayDelta ?? null,
+            dayDeltaPct: latestHistoryRow?.dayDeltaPct ?? null,
+            openCount: P.pos.length,
+            onOpenPortfolio: () => setView('portfolio'),
+          }}
           onReview={toReview.length ? () => setReviewing(toReview) : undefined}
           draftFromTrade={journalDraftTrade}
           onConsumedDraftTrade={() => setJournalDraftTrade(null)}

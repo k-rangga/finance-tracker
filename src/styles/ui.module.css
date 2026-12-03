@@ -2636,6 +2636,233 @@ textarea.input {
     padding: 14px 16px;
     gap: 10px;
   }
+  .invHistHead {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .invHistRow {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .invHistNums {
+    justify-content: space-between;
+  }
+  .invJournalPortBar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* ---------- Current portfolio & day-to-day historical log ---------- */
+.invPortStatus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.invHoldList {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -22px;
+  border-top: 1px solid var(--divider);
+}
+.invHoldRow {
+  composes: rowBtn;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 22px;
+  border-bottom: 1px solid var(--divider);
+  font: inherit;
+}
+.invHoldRow:last-child {
+  border-bottom: none;
+}
+.invHoldMain {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.invHoldTop {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.invHoldTicker {
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.invWeightRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+.invWeightTrack {
+  width: 72px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--divider);
+  overflow: hidden;
+}
+.invWeightFill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+.invHoldNums {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex: none;
+  white-space: nowrap;
+}
+.invHistHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+}
+.invHistReadout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  font-size: 13.5px;
+  padding: 10px 14px;
+  background: var(--bg);
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.invHistBaseline {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: 13.5px;
+  color: var(--text-soft);
+}
+.invHistListHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding-top: 4px;
+}
+.invHistList {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--divider);
+}
+.invHistRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--divider);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.invHistRow:hover,
+.invHistRow[data-active] {
+  background: var(--hover);
+}
+.invHistDate {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13.5px;
+}
+.invTodayPill {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--clay-soft);
+  color: var(--clay-ink);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.invCarriedTag {
+  margin-left: 7px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.invHistEvents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.invHistNums {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.invHistVal {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.invHistDelta {
+  font-size: 13px;
+  font-weight: 600;
+}
+.invHistPl {
+  font-size: 12.5px;
+}
+.invJournalPortBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 13.5px;
+}
+.invJournalPortStats {
+  display: flex;
+  align-items: center;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.invJournalPortLbl {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+@media (max-width: 759px) {
+  .invHoldList {
+    margin: 0 -16px;
+  }
+  .invHoldRow {
+    padding: 12px 16px;
+  }
 }
 
 /* ---------- Trade review: three compact rows ---------- */

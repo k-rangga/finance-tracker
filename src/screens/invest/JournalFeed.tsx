@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { Logo } from '../../components/Logo';
+import { fmtPct } from '../../lib/format';
 import {
   deleteJournalEntry,
   excerptOf,
@@ -29,6 +30,15 @@ type Props = {
   wealth?: WealthSnapshot;
   budget?: Budget;
   impulse?: ImpulseSummary;
+  /** Optional summary strip for quick access to current portfolio & daily history from inside Journal. */
+  portfolioBar?: {
+    total: number;
+    upl: number;
+    dayDelta: number | null;
+    dayDeltaPct: number | null;
+    openCount: number;
+    onOpenPortfolio: () => void;
+  };
   /** Opens the quick review, when trades are waiting. */
   onReview?: () => void;
   /** Optional trade to immediately start a new journal entry from. */
@@ -50,7 +60,7 @@ const monthOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padS
  * - Click any entry for the Reader view (with inline images, embedded trade cards, and bottom Reflections/Comments)
  * - Distraction-free Editor with autosave, paste/drop image upload, live trade embeds, and Maxie drafting
  */
-export function JournalFeed({ account, items, dS, wealth, budget, impulse, onReview, draftFromTrade, onConsumedDraftTrade }: Props) {
+export function JournalFeed({ account, items, dS, wealth, budget, impulse, portfolioBar, onReview, draftFromTrade, onConsumedDraftTrade }: Props) {
   const { short } = useSettings();
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -379,6 +389,30 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, onRev
           </button>
         </div>
       </header>
+
+      {/* Current portfolio quick summary inside Journal */}
+      {portfolioBar && (portfolioBar.total > 0 || portfolioBar.openCount > 0) && (
+        <div className={s.invJournalPortBar}>
+          <div className={s.invJournalPortStats}>
+            <span>
+              <span className={s.invJournalPortLbl}>Portfolio </span>
+              <strong>{dS(portfolioBar.total)}</strong>
+              <span className={s.invJournalPortLbl}> ({portfolioBar.openCount} open)</span>
+            </span>
+            {portfolioBar.dayDelta != null && (
+              <span style={{ color: plInk(portfolioBar.dayDelta), fontWeight: 600 }}>
+                Today {dS(portfolioBar.dayDelta, true)} ({fmtPct(portfolioBar.dayDeltaPct ?? 0)})
+              </span>
+            )}
+            <span style={{ color: plInk(portfolioBar.upl), fontWeight: 600 }}>
+              Open P/L {dS(portfolioBar.upl, true)}
+            </span>
+          </div>
+          <button type="button" className={s.btnOutlineSm} onClick={portfolioBar.onOpenPortfolio}>
+            Portfolio &amp; history <Icon d={IC.arrowRight} size={13} />
+          </button>
+        </div>
+      )}
 
       {/* Compact Monthly Trade Recap Strip */}
       {monthStats.count > 0 && (
