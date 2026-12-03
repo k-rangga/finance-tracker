@@ -1,16 +1,16 @@
-import { StrictMode, type ReactNode } from 'react';
+import { StrictMode, useCallback, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/global.css';
 import s from './styles/ui.module.css';
 import App from './App';
 import { SettingsProvider } from './lib/settings';
-import { DataProvider } from './lib/data';
+import { DataProvider, type DataBootState } from './lib/data';
 import { backend } from './lib/backend';
 import { Logo } from './components/Logo';
 import { LoadingScreen } from './components/LoadingScreen';
 import { applyTheme, getTheme } from './lib/theme';
 import { onVercel } from './lib/supabase';
-import { AuthGate } from './components/SignIn';
+import { AuthGate, type AuthGateStatus } from './components/SignIn';
 import { preloadCycleStory } from './screens/story3d/preload';
 
 // Before the first paint, so the page never flashes the other theme.
@@ -30,39 +30,62 @@ function Centered({ children }: { children: ReactNode }) {
   );
 }
 
+/** Keeps one persistent LoadingScreen mounted seamlessly across auth check, data load, sync, and enter. */
+function BootShell() {
+  const [authStatus, setAuthStatus] = useState<AuthGateStatus>(onVercel ? 'checking' : 'signed-in');
+  const [dataBoot, setDataBoot] = useState<DataBootState | null>(null);
+
+  const handleAuthStatus = useCallback((status: AuthGateStatus) => {
+    setAuthStatus(status);
+    if (status !== 'signed-in') setDataBoot(null);
+  }, []);
+
+  const providerNode = (
+    <DataProvider
+      backend={backend}
+      minLoadMs={MIN_LOAD_MS}
+      bootAt={BOOT_AT}
+      preload={preloadCycleStory}
+      onBootState={setDataBoot}
+      failed={(msg, retry) => (
+        <Centered>
+          <h1 style={{ fontSize: 22 }}>Couldn&apos;t load your data</h1>
+          <span style={{ fontSize: 14, color: 'var(--text-muted)' }}>{msg}</span>
+          <button type="button" className={s.btnPrimary} onClick={retry}>
+            Try again
+          </button>
+        </Centered>
+      )}
+    >
+      <SettingsProvider>
+        <App />
+      </SettingsProvider>
+    </DataProvider>
+  );
+
+  const showOverlay = authStatus === 'checking' || (authStatus === 'signed-in' && (dataBoot?.visible ?? true));
+
+  return (
+    <>
+      {onVercel ? <AuthGate onStatus={handleAuthStatus}>{providerNode}</AuthGate> : providerNode}
+      {showOverlay && (
+        <LoadingScreen
+          bootAt={BOOT_AT}
+          ready={dataBoot?.ready ?? false}
+          preloadDone={dataBoot?.preloadDone ?? false}
+          bootSync={dataBoot?.bootSync ?? { phase: 'idle' }}
+          onEntering={dataBoot?.beginEnter}
+          onEnter={dataBoot?.enterNow}
+          onSkipSync={dataBoot?.skipSync}
+        />
+      )}
+    </>
+  );
+}
+
 // Apps Script: Google signs you in before it serves the page. Vercel: sign in by email link first.
-const app = (
-  <DataProvider
-    backend={backend}
-    minLoadMs={MIN_LOAD_MS}
-    bootAt={BOOT_AT}
-    preload={preloadCycleStory}
-    loading={({ ready, preloadDone, bootSync, beginEnter, enterNow, skipSync }) => (
-      <LoadingScreen
-        bootAt={BOOT_AT}
-        ready={ready}
-        preloadDone={preloadDone}
-        bootSync={bootSync}
-        onEntering={beginEnter}
-        onEnter={enterNow}
-        onSkipSync={skipSync}
-      />
-    )}
-    failed={(msg, retry) => (
-      <Centered>
-        <h1 style={{ fontSize: 22 }}>Couldn&apos;t load your data</h1>
-        <span style={{ fontSize: 14, color: 'var(--text-muted)' }}>{msg}</span>
-        <button type="button" className={s.btnPrimary} onClick={retry}>
-          Try again
-        </button>
-      </Centered>
-    )}
-  >
-    <SettingsProvider>
-      <App />
-    </SettingsProvider>
-  </DataProvider>
-);
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>{onVercel ? <AuthGate loading={<LoadingScreen bootAt={BOOT_AT} />}>{app}</AuthGate> : app}</StrictMode>,
+  <StrictMode>
+    <BootShell />
+  </StrictMode>,
 );

@@ -51,8 +51,18 @@ function formatClockTime(ms: number): string {
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
 }
 
+export type AuthGateStatus = 'checking' | 'signed-out' | 'pin-reset' | 'signed-in';
+
 /** The Vercel version: the app once signed in (routing Forgot-PIN arrivals straight to Change PIN first). */
-export function AuthGate({ children, loading }: { children: ReactNode; loading: ReactNode }) {
+export function AuthGate({
+  children,
+  loading,
+  onStatus,
+}: {
+  children: ReactNode;
+  loading?: ReactNode;
+  onStatus?: (status: AuthGateStatus) => void;
+}) {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [needsPinReset, setNeedsPinReset] = useState(() => {
     try {
@@ -78,7 +88,14 @@ export function AuthGate({ children, loading }: { children: ReactNode; loading: 
     return () => data.subscription.unsubscribe();
   }, []);
 
-  if (session === undefined) return <>{loading}</>;
+  const status: AuthGateStatus =
+    session === undefined ? 'checking' : !session ? 'signed-out' : needsPinReset ? 'pin-reset' : 'signed-in';
+
+  useEffect(() => {
+    onStatus?.(status);
+  }, [status, onStatus]);
+
+  if (session === undefined) return loading ? <>{loading}</> : null;
   if (!session) return <SignIn />;
   if (needsPinReset) {
     const clearResetFlag = () => {

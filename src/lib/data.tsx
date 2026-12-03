@@ -6,6 +6,7 @@ import { merchantKey, type InstallmentPlan } from '../data/transactions';
 import type { Subscription } from './subscriptions';
 import { startOfToday } from './format';
 import { syncNow } from './gmail';
+import { useIsPhone } from './media';
 
 /** Load transactions from the start of the previous pay cycle (needed for last-cycle comparisons). */
 /**
@@ -25,6 +26,16 @@ export type BootSyncState = {
 };
 
 export type BootDestination = 'summary' | 'chat' | 'buffer';
+
+export type DataBootState = {
+  visible: boolean;
+  ready: boolean;
+  preloadDone: boolean;
+  bootSync: BootSyncState;
+  beginEnter: () => void;
+  enterNow: (dest?: BootDestination) => void;
+  skipSync: (dest?: BootDestination) => void;
+};
 
 type Ctx = UserData & {
   /** Re-read imported transactions and Gmail status. */
@@ -78,6 +89,7 @@ export function DataProvider({
   backend,
   children,
   loading,
+  onBootState,
   failed,
   minLoadMs = 0,
   bootAt,
@@ -87,7 +99,7 @@ export function DataProvider({
 }: {
   backend: Backend;
   children: ReactNode;
-  loading:
+  loading?:
     | ReactNode
     | ((state: {
         ready: boolean;
@@ -97,6 +109,7 @@ export function DataProvider({
         enterNow: (dest?: BootDestination) => void;
         skipSync: (dest?: BootDestination) => void;
       }) => ReactNode);
+  onBootState?: (state: DataBootState) => void;
   failed: (msg: string, retry: () => void) => ReactNode;
   /** Optional minimum display time (ms) from `bootAt` so the initial loading quote stays readable. */
   minLoadMs?: number;
@@ -407,57 +420,68 @@ export function DataProvider({
     };
   }, [data, backend, nextAutoSyncAt, bootDestination, clearBootDestination, saveError, write]);
 
-  if (loadError) return <>{failed(loadError, () => setAttempt(a => a + 1))}</>;
-  const finishEnter = (dest?: BootDestination) => {
+  const phone = useIsPhone();
+  const booting = !entered;
+  const ready = Boolean(value);
+  const beginEnter = useCallback(() => setEntering(true), []);
+  const finishEnter = useCallback((dest?: BootDestination) => {
     if (dest && dest !== 'summary') setBootDestination(dest);
     setEntered(true);
-  };
-  const renderLoading = (ready: boolean) =>
+  }, []);
+
+  useEffect(() => {
+    onBootState?.({
+      visible: booting && !loadError,
+      ready,
+      preloadDone,
+      bootSync,
+      beginEnter,
+      enterNow: finishEnter,
+      skipSync: finishEnter,
+    });
+  }, [onBootState, booting, loadError, ready, preloadDone, bootSync, beginEnter, finishEnter]);
+
+  if (loadError) return <>{failed(loadError, () => setAttempt(a => a + 1))}</>;
+  const renderLoading = (isReady: boolean) =>
     typeof loading === 'function'
       ? loading({
-          ready,
+          ready: isReady,
           preloadDone,
           bootSync,
-          beginEnter: () => setEntering(true),
+          beginEnter,
           enterNow: finishEnter,
           skipSync: finishEnter,
         })
       : loading;
 
-  if (!value) {
-    return <>{renderLoading(false)}</>;
-  }
-
-  const booting = !entered;
-  return (
-    <BootCtx.Provider value={booting}>
-      <DataCtx.Provider value={value}>
-        <div
-          aria-hidden={booting || undefined}
-          style={
-            booting
-              ? entering
-                ? {
-                    pointerEvents: 'none',
-                    userSelect: 'none',
-                    transform: 'scale(1)',
-                    filter: 'blur(0px)',
-                    transition: 'transform 760ms cubic-bezier(0.22, 1, 0.36, 1), filter 680ms ease-out',
-                  }
-                : {
-                    pointerEvents: 'none',
-                    userSelect: 'none',
-                    transform: 'scale(1.045)',
-                    filter: 'blur(3px)',
-                  }
-              : undefined
+  const appWrapStyle = booting
+    ? entering
+      ? phone
+        ? { pointerEvents: 'none' as const, userSelect: 'none' as const }
+        : {
+            pointerEvents: 'none' as const,
+            userSelect: 'none' as const,
+            transform: 'scale(1)',
+            transition: 'transform 680ms cubic-bezier(0.22, 1, 0.36, 1)',
           }
-        >
-          {children}
-        </div>
-        {booting && renderLoading(true)}
-      </DataCtx.Provider>
-    </BootCtx.Provider>
+      : phone
+        ? { visibility: 'hidden' as const, pointerEvents: 'none' as const, userSelect: 'none' as const }
+        : { pointerEvents: 'none' as const, userSelect: 'none' as const, transform: 'scale(1.03)' }
+    : undefined;
+
+  return (
+    <>
+      {value && (
+        <BootCtx.Provider value={booting}>
+          <DataCtx.Provider value={value}>
+            <div aria-hidden={booting || undefined} style={appWrapStyle}>
+              {children}
+            </div>
+          </DataCtx.Provider>
+        </BootCtx.Provider>
+      )}
+      {!onBootState && booting && renderLoading(ready)}
+    </>
   );
 }
 

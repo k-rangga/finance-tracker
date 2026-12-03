@@ -113,7 +113,8 @@ export function LoadingScreen({
   const enterTimers = useRef<number[]>([]);
   const ringArcRef = useRef<SVGCircleElement>(null);
   const ringDotRef = useRef<SVGGElement>(null);
-  const initialPct = computeBootProgress(bootAt, ready, false, bootSync.phase === 'syncing');
+  const [initialPct] = useState(() => computeBootProgress(bootAt, ready, false, bootSync.phase === 'syncing'));
+  const [initialRingOffset] = useState(() => RING_CIRC * (1 - initialPct / 100));
   const progressRef = useRef(initialPct);
 
   useEffect(() => {
@@ -231,7 +232,8 @@ export function LoadingScreen({
     [],
   );
 
-  const hr = new Date().getHours();
+  const mountedAt = useMemo(() => new Date(), []);
+  const hr = mountedAt.getHours();
   const timePhase = hr >= 5 && hr < 11 ? 'morning' : hr >= 11 && hr < 16 ? 'afternoon' : hr >= 16 && hr < 20 ? 'dusk' : 'night';
   const isLateNight = hr >= 22 || hr < 5;
   const isMorningCup = hr >= 6 && hr < 11 && !hint?.quiet;
@@ -241,8 +243,8 @@ export function LoadingScreen({
     if (isPayday) return 'happy';
     if (isLateNight) return 'cozy';
     const pool: MaxieMood[] = ['calm', 'curious', 'wink'];
-    return pool[(new Date().getMinutes() + new Date().getDate()) % pool.length];
-  }, [isPayday, isLateNight]);
+    return pool[(mountedAt.getMinutes() + mountedAt.getDate()) % pool.length];
+  }, [isPayday, isLateNight, mountedAt]);
 
   const activeMood: MaxieMood =
     petCount > 0
@@ -435,13 +437,16 @@ export function LoadingScreen({
     }
   };
 
-  const dateEyebrow = new Date().toLocaleDateString(id ? 'id-ID' : 'en-GB', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  });
+  const dateEyebrow = useMemo(
+    () =>
+      mountedAt.toLocaleDateString(id ? 'id-ID' : 'en-GB', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+      }),
+    [mountedAt, id],
+  );
 
-  const ringOffset = RING_CIRC * (1 - initialPct / 100);
   const bufferCount = hint?.bufferCount ?? 0;
 
   return (
@@ -594,7 +599,7 @@ export function LoadingScreen({
               data-ready={allReady || undefined}
               stroke={`url(#${ringGradId})`}
               strokeDasharray={RING_CIRC}
-              strokeDashoffset={ringOffset}
+              strokeDashoffset={initialRingOffset}
               transform="rotate(-90 62 62)"
             />
             <g ref={ringDotRef} className={s.bootRingDotWrap} style={{ transformOrigin: '62px 62px', opacity: 1 }}>
