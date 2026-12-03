@@ -7,6 +7,11 @@ import {
   computeTreatChonkProfile,
   evaluateHurdleJump,
   findPairwiseCollisions,
+  FOX_COLLIDER_RADIUS,
+  FOX_DEN_POS,
+  FOX_ROAM_CENTER,
+  FOX_ROAM_RX,
+  FOX_ROAM_RZ,
   FRONT_LEG,
   generatePinePlacements,
   generateShrubPlacements,
@@ -19,6 +24,7 @@ import {
   neutralStandPose,
   OVERFED_FLOAT_TREATS,
   PIER_SPOT_2D,
+  RABBIT_SPOTS,
   resolveObstacleAvoidance,
   resolveWildlifeSchedule,
   RIDGE_LOOP_RX,
@@ -391,4 +397,66 @@ test('wildlife schedule adapts charming small animals to each time of day', () =
   assert.equal(rainyNight.perchedOwls, true);
   assert.equal(rainyNight.glidingOwl, false);
   assert.equal(rainyNight.woodlandRabbits, false);
+});
+
+test('resident fox den roaming clearing and rabbit loops maintain strict zero-collision clearance', () => {
+  const pines = generatePinePlacements(STATIC_WORLD_OBSTACLES, TRAIL_JUMP_HURDLES);
+  const flowers = generateWildflowerPlacements(STATIC_WORLD_OBSTACLES, TRAIL_JUMP_HURDLES, pines);
+  const shrubs = generateShrubPlacements(STATIC_WORLD_OBSTACLES, pines, flowers);
+
+  const solidAndFoliage: CircleObstacle[] = [
+    ...STATIC_WORLD_OBSTACLES,
+    ...pines.map(p => ({ id: p.id, x: p.x, z: p.z, radius: p.trunkRadius, kind: 'tree' as const })),
+    ...shrubs.map(s => ({ id: s.id, x: s.x, z: s.z, radius: s.radius, kind: 'shrub' as const })),
+  ];
+
+  // Confirm Fox Den exists in STATIC_WORLD_OBSTACLES and clears roads/water
+  assert.ok(STATIC_WORLD_OBSTACLES.some(o => o.id === 'fox-den'));
+  assert.ok(distanceToTrail(FOX_DEN_POS.x, FOX_DEN_POS.z) >= 1.35);
+
+  // Check 48 samples around the Fox roaming ellipse
+  for (let i = 0; i < 48; i++) {
+    const a = (i / 48) * Math.PI * 2;
+    const fx = FOX_ROAM_CENTER.x + Math.cos(a) * FOX_ROAM_RX;
+    const fz = FOX_ROAM_CENTER.z + Math.sin(a) * FOX_ROAM_RZ;
+    assert.ok(lakeDistance(fx, fz) >= 1.15, `Fox roam entered lake at (${fx.toFixed(2)}, ${fz.toFixed(2)})`);
+    assert.ok(distanceToTrail(fx, fz) >= 1.15, `Fox roam encroached road at (${fx.toFixed(2)}, ${fz.toFixed(2)})`);
+    for (const obs of solidAndFoliage) {
+      const dist = Math.hypot(fx - obs.x, fz - obs.z);
+      assert.ok(
+        dist >= FOX_COLLIDER_RADIUS + obs.radius,
+        `Fox roam collided with ${obs.id} at (${fx.toFixed(2)}, ${fz.toFixed(2)}): ${dist.toFixed(2)} < ${(FOX_COLLIDER_RADIUS + obs.radius).toFixed(2)}`,
+      );
+    }
+    // Verify Pine Ridge Maxie loop stays cleanly clear of Fox roaming ellipse too
+    for (let m = 0; m < 24; m++) {
+      const ma = (m / 24) * Math.PI * 2;
+      const mx = -11.4 + Math.cos(ma) * RIDGE_LOOP_RX;
+      const mz = 6.05 + Math.sin(ma) * RIDGE_LOOP_RZ;
+      const dMaxie = Math.hypot(fx - mx, fz - mz);
+      assert.ok(
+        dMaxie >= MAXIE_COLLIDER_RADIUS + FOX_COLLIDER_RADIUS,
+        `Fox clearing overlaps Maxie stroll loop (${dMaxie.toFixed(2)}m)`,
+      );
+    }
+  }
+
+  // Check every Rabbit roaming loop against solid obstacles, trees, shrubs & water
+  for (let rIdx = 0; rIdx < RABBIT_SPOTS.length; rIdx++) {
+    const rb = RABBIT_SPOTS[rIdx];
+    for (let i = 0; i < 32; i++) {
+      const a = (i / 32) * Math.PI * 2;
+      const rx = rb.x + Math.cos(a) * rb.rx;
+      const rz = rb.z + Math.sin(a) * rb.rz;
+      assert.ok(lakeDistance(rx, rz) >= 1.15, `Rabbit ${rIdx} entered water`);
+      assert.ok(distanceToTrail(rx, rz) >= 1.05, `Rabbit ${rIdx} encroached road`);
+      for (const obs of solidAndFoliage) {
+        const dist = Math.hypot(rx - obs.x, rz - obs.z);
+        assert.ok(
+          dist >= 0.22 + obs.radius,
+          `Rabbit ${rIdx} collided with ${obs.id} at (${rx.toFixed(2)}, ${rz.toFixed(2)}): ${dist.toFixed(2)} < ${(0.22 + obs.radius).toFixed(2)}`,
+        );
+      }
+    }
+  }
 });

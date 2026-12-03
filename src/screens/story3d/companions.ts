@@ -9,6 +9,10 @@ export interface ValleyFoxRig {
   earL: THREE.Group;
   earR: THREE.Group;
   tailPivot: THREE.Group;
+  legFL: THREE.Group;
+  legFR: THREE.Group;
+  legBL: THREE.Group;
+  legBR: THREE.Group;
   hitProxy: THREE.Mesh;
 }
 
@@ -129,11 +133,11 @@ export function createSunCoronaTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
-/** Friendly russet-orange alpine valley fox with cream cheeks/belly, dark ear tips, and bushy white-tipped tail. */
+/** Friendly 4-legged russet-orange alpine valley fox with cream cheeks/chest, dark stockings, and bushy white-tipped tail. */
 export function createValleyFox(textures: StoryTextureSet): ValleyFoxRig {
   const group = new THREE.Group();
   group.name = 'ValleyFox';
-  group.add(createContactShadow(0.48, textures.contactShadow, 0.36));
+  group.add(createContactShadow(0.52, textures.contactShadow, 0.36));
 
   const foxFurMat = new THREE.MeshStandardMaterial({ color: '#ca6834', roughness: 0.84, metalness: 0.0 });
   const creamMat = new THREE.MeshStandardMaterial({ color: '#f3eadb', roughness: 0.86, metalness: 0.0 });
@@ -141,96 +145,115 @@ export function createValleyFox(textures: StoryTextureSet): ValleyFoxRig {
   const eyeMat = new THREE.MeshStandardMaterial({ color: '#1b1512', roughness: 0.14, metalness: 0.08 });
   const glintMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
 
+  // Standing body pivot (paws rest flush at y = 0 when body.position.y === 0.28)
   const body = new THREE.Group();
-  body.position.set(0, 0.23, 0);
+  body.position.set(0, 0.28, 0);
   group.add(body);
 
-  // Seated fox chest/haunches
-  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.165, 16, 14), foxFurMat);
-  torso.scale.set(0.86, 1.15, 1.05);
-  torso.position.set(0, 0.04, 0);
-  torso.rotation.x = 0.28;
+  // Agile slender horizontal fox torso
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.32, 8, 14), foxFurMat);
+  torso.rotation.x = Math.PI / 2;
+  torso.scale.set(0.84, 1.0, 0.94);
   torso.castShadow = true;
+  torso.receiveShadow = true;
   body.add(torso);
 
-  const chestBib = new THREE.Mesh(new THREE.SphereGeometry(0.125, 12, 10), creamMat);
-  chestBib.scale.set(0.82, 1.08, 0.75);
-  chestBib.position.set(0, 0.05, 0.095);
+  const chestBib = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), creamMat);
+  chestBib.scale.set(0.84, 1.05, 0.88);
+  chestBib.position.set(0, -0.01, 0.185);
   body.add(chestBib);
 
-  for (const side of [-1, 1]) {
-    const haunch = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), foxFurMat);
-    haunch.scale.set(0.85, 1.0, 1.15);
-    haunch.position.set(side * 0.09, -0.1, -0.05);
-    haunch.castShadow = true;
-    body.add(haunch);
+  const makeFoxLeg = (lx: number, lz: number, isFront: boolean): THREE.Group => {
+    const hip = new THREE.Group();
+    hip.position.set(lx, -0.02, lz);
 
-    const frontLeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.16, 4, 8), darkMat);
-    frontLeg.position.set(side * 0.068, -0.12, 0.105);
-    frontLeg.castShadow = true;
-    body.add(frontLeg);
+    if (!isFront) {
+      const thigh = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), foxFurMat);
+      thigh.scale.set(0.78, 1.18, 1.05);
+      thigh.position.set(0, -0.04, -0.01);
+      thigh.castShadow = true;
+      hip.add(thigh);
+    }
 
-    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), darkMat);
-    paw.scale.set(0.9, 0.65, 1.25);
-    paw.position.set(side * 0.068, -0.21, 0.12);
-    body.add(paw);
-  }
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.024, 0.12, 8), foxFurMat);
+    upper.position.set(0, -0.07, 0);
+    upper.castShadow = true;
+    hip.add(upper);
 
-  // Head + pointed fox muzzle + cheek ruffs + ears
+    const stocking = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.019, 0.13, 8), darkMat);
+    stocking.position.set(0, -0.185, 0);
+    stocking.castShadow = true;
+    hip.add(stocking);
+
+    const paw = new THREE.Mesh(new THREE.SphereGeometry(0.027, 8, 6), darkMat);
+    paw.scale.set(0.9, 0.58, 1.28);
+    paw.position.set(0, -0.244, 0.014);
+    hip.add(paw);
+
+    return hip;
+  };
+
+  const legFL = makeFoxLeg(-0.068, 0.165, true);
+  const legFR = makeFoxLeg(0.068, 0.165, true);
+  const legBL = makeFoxLeg(-0.072, -0.165, false);
+  const legBR = makeFoxLeg(0.072, -0.165, false);
+  body.add(legFL, legFR, legBL, legBR);
+
+  // Articulated neck-to-head + pointed fox muzzle + cheek ruffs + ears
   const head = new THREE.Group();
-  head.position.set(0, 0.24, 0.11);
+  head.position.set(0, 0.145, 0.255);
   body.add(head);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.118, 16, 14), foxFurMat);
-  cranium.scale.set(1.06, 0.92, 1.05);
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.108, 16, 14), foxFurMat);
+  cranium.scale.set(1.04, 0.9, 1.05);
   cranium.castShadow = true;
   head.add(cranium);
 
   for (const side of [-1, 1]) {
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), creamMat);
-    cheek.scale.set(1.05, 0.72, 0.82);
-    cheek.position.set(side * 0.068, -0.028, 0.035);
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), creamMat);
+    cheek.scale.set(1.04, 0.72, 0.82);
+    cheek.position.set(side * 0.062, -0.025, 0.03);
     head.add(cheek);
 
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.017, 10, 8), eyeMat);
-    eye.position.set(side * 0.048, 0.018, 0.096);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.016, 10, 8), eyeMat);
+    eye.position.set(side * 0.045, 0.016, 0.088);
     head.add(eye);
 
-    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.005, 6, 6), glintMat);
-    glint.position.set(side * 0.051, 0.024, 0.109);
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.0048, 6, 6), glintMat);
+    glint.position.set(side * 0.048, 0.022, 0.1);
     head.add(glint);
   }
 
-  const muzzle = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.15, 12), creamMat);
+  const muzzle = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.14, 12), creamMat);
   muzzle.rotation.x = Math.PI / 2;
-  muzzle.position.set(0, -0.025, 0.13);
+  muzzle.position.set(0, -0.024, 0.12);
   head.add(muzzle);
 
-  const muzzleTop = new THREE.Mesh(new THREE.ConeGeometry(0.044, 0.13, 10), foxFurMat);
+  const muzzleTop = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.125, 10), foxFurMat);
   muzzleTop.rotation.x = Math.PI / 2;
-  muzzleTop.position.set(0, -0.012, 0.125);
+  muzzleTop.position.set(0, -0.011, 0.115);
   head.add(muzzleTop);
 
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.017, 8, 8), darkMat);
-  nose.position.set(0, -0.022, 0.202);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 8), darkMat);
+  nose.position.set(0, -0.02, 0.188);
   head.add(nose);
 
   const makeEar = (side: number) => {
     const pivot = new THREE.Group();
-    pivot.position.set(side * 0.062, 0.082, -0.01);
+    pivot.position.set(side * 0.058, 0.076, -0.01);
     pivot.rotation.z = -side * 0.18;
-    const outer = new THREE.Mesh(new THREE.ConeGeometry(0.046, 0.13, 10), foxFurMat);
-    outer.position.y = 0.06;
+    const outer = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.122, 10), foxFurMat);
+    outer.position.y = 0.056;
     outer.scale.set(1, 1, 0.55);
     pivot.add(outer);
 
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.055, 8), darkMat);
-    tip.position.y = 0.105;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.023, 0.05, 8), darkMat);
+    tip.position.y = 0.098;
     tip.scale.set(1, 1, 0.55);
     pivot.add(tip);
 
-    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.08, 8), creamMat);
-    inner.position.set(0, 0.048, 0.012);
+    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.075, 8), creamMat);
+    inner.position.set(0, 0.045, 0.01);
     inner.scale.set(1, 1, 0.35);
     pivot.add(inner);
     return pivot;
@@ -239,32 +262,110 @@ export function createValleyFox(textures: StoryTextureSet): ValleyFoxRig {
   const earR = makeEar(1);
   head.add(earL, earR);
 
-  // Plush bushy fox tail with crisp white tip
+  // Plush bushy horizontal-streaming fox tail with crisp white tip
   const tailPivot = new THREE.Group();
-  tailPivot.position.set(0, -0.14, -0.11);
+  tailPivot.position.set(0, 0.01, -0.24);
   body.add(tailPivot);
 
-  const tailBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.24, 6, 12), foxFurMat);
-  tailBody.rotation.x = Math.PI / 2 - 0.32;
-  tailBody.position.set(0, 0.05, -0.16);
+  const tailBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.24, 6, 12), foxFurMat);
+  tailBody.rotation.x = Math.PI / 2 - 0.16;
+  tailBody.position.set(0, 0.015, -0.16);
   tailBody.castShadow = true;
   tailPivot.add(tailBody);
 
-  const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.074, 12, 10), creamMat);
+  const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 10), creamMat);
   tailTip.scale.set(0.95, 0.95, 1.32);
-  tailTip.position.set(0, 0.11, -0.31);
+  tailTip.position.set(0, 0.04, -0.32);
   tailPivot.add(tailTip);
 
   const hitProxy = new THREE.Mesh(
     new THREE.SphereGeometry(0.55, 10, 8),
     new THREE.MeshBasicMaterial({ visible: false }),
   );
-  hitProxy.position.set(0, 0.34, 0);
+  hitProxy.position.set(0, 0.32, 0.02);
   hitProxy.layers.set(1);
   hitProxy.name = 'FoxHitProxy';
   group.add(hitProxy);
 
-  return { group, body, head, earL, earR, tailPivot, hitProxy };
+  return { group, body, head, earL, earR, tailPivot, legFL, legFR, legBL, legBR, hitProxy };
+}
+
+/** Cozy mossy earth burrow & weathered stone arch serving as the Valley Fox's permanent home den. */
+export function createFoxDen(textures: StoryTextureSet): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'FoxDen';
+  group.add(createContactShadow(0.84, textures.contactShadow, 0.38));
+
+  const moundMat = new THREE.MeshStandardMaterial({ color: '#586944', roughness: 0.94, metalness: 0.0 });
+  const earthMat = new THREE.MeshStandardMaterial({ color: '#4d3a2c', roughness: 0.96, metalness: 0.0 });
+  const stoneMat = new THREE.MeshStandardMaterial({ color: '#6e6a62', roughness: 0.9, metalness: 0.04 });
+  const mossMat = new THREE.MeshStandardMaterial({ color: '#688248', roughness: 0.9, metalness: 0.0 });
+  const cavityMat = new THREE.MeshStandardMaterial({ color: '#1b1512', roughness: 0.98, metalness: 0.0 });
+  const rootMat = new THREE.MeshStandardMaterial({
+    map: textures.woodColor,
+    color: '#5f4531',
+    roughness: 0.9,
+  });
+
+  // Natural grassy/earthen knoll dome
+  const mound = new THREE.Mesh(
+    new THREE.SphereGeometry(0.76, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
+    moundMat,
+  );
+  mound.scale.set(1.06, 0.72, 0.98);
+  mound.position.set(0, -0.02, -0.08);
+  mound.castShadow = true;
+  mound.receiveShadow = true;
+  group.add(mound);
+
+  // Recessed burrow entrance frame + dark shadow interior facing +Z
+  const archStone = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.09, 8, 12, Math.PI), stoneMat);
+  archStone.position.set(0, 0.06, 0.44);
+  archStone.castShadow = true;
+  group.add(archStone);
+
+  const cavity = new THREE.Mesh(new THREE.CircleGeometry(0.21, 14, 0, Math.PI), cavityMat);
+  cavity.position.set(0, 0.02, 0.45);
+  group.add(cavity);
+
+  const doormat = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.04, 12), earthMat);
+  doormat.scale.set(1.15, 1.0, 0.78);
+  doormat.position.set(0, 0.015, 0.48);
+  doormat.receiveShadow = true;
+  group.add(doormat);
+
+  // Framing granite rocks & mossy tufts
+  const rockSpecs: [number, number, number, number][] = [
+    [-0.44, 0.14, 0.32, 0.18],
+    [0.46, 0.12, 0.28, 0.16],
+    [-0.28, 0.34, 0.26, 0.14],
+    [0.32, 0.36, 0.22, 0.13],
+  ];
+  for (let i = 0; i < rockSpecs.length; i++) {
+    const [rx, ry, rz, rSize] = rockSpecs[i];
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rSize, 0), stoneMat);
+    rock.position.set(rx, ry, rz);
+    rock.scale.set(1.2, 0.85, 1.0);
+    rock.rotation.set(i * 0.4, i * 0.9, i * 0.2);
+    rock.castShadow = true;
+    group.add(rock);
+  }
+
+  for (const side of [-1, 1]) {
+    const root = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.055, 0.56, 7), rootMat);
+    root.position.set(side * 0.34, 0.22, 0.38);
+    root.rotation.z = side * 0.65;
+    root.rotation.x = 0.28;
+    root.castShadow = true;
+    group.add(root);
+
+    const fern = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11, 0), mossMat);
+    fern.scale.set(1.3, 0.65, 1.1);
+    fern.position.set(side * 0.52, 0.06, 0.36);
+    group.add(fern);
+  }
+
+  return group;
 }
 
 /** Cozy curled ginger-tabby cat resting warmly on the cedar camp log bench. */

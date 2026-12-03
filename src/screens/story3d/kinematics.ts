@@ -521,6 +521,31 @@ export const MEADOW_LANTERN_POS: Point2D = { x: 3.5, z: 7.55 };
 /** Cozy split-log bench & firewood stack neatly spaced around Campfire Knoll. */
 export const CAMP_BENCH_POS: Point2D = { x: 11.95, z: -3.25 };
 export const CAMP_FIREWOOD_POS: Point2D = { x: 14.05, z: -5.45 };
+/** Resident Fox Den & clearing on Pine Ridge hillside (never teleports between chapters). */
+export const FOX_DEN_POS: Point2D = { x: -11.05, z: 1.05 };
+export const FOX_ROAM_CENTER: Point2D = { x: -11.0, z: 2.55 };
+export const FOX_ROAM_RX = 0.58;
+export const FOX_ROAM_RZ = 0.36;
+export const FOX_COLLIDER_RADIUS = 0.30;
+/** Steaming mugs stump table, fairy-light stakes, grazing deer & distant cabin. */
+export const CAMP_MUGS_POS: Point2D = { x: 12.75, z: -2.55 };
+export const CAMP_FAIRY_POLE_A: Point2D = { x: 10.35, z: -6.95 };
+export const CAMP_FAIRY_POLE_B: Point2D = { x: 13.75, z: -7.15 };
+export const DEER_DOE_POS: Point2D = { x: 9.2, z: 1.95 };
+export const DEER_FAWN_POS: Point2D = { x: 8.35, z: 2.85 };
+export const DISTANT_CABIN_POS: Point2D = { x: -19.2, z: -15.8 };
+export const RABBIT_SPOTS: readonly {
+  x: number;
+  z: number;
+  yaw: number;
+  coat: string;
+  phase: number;
+  rx: number;
+  rz: number;
+}[] = [
+  { x: -12.65, z: 9.55, yaw: 1.15, coat: '#9e846b', phase: 0.6, rx: 0.38, rz: 0.28 },
+  { x: 4.25, z: 10.55, yaw: -2.1, coat: '#b59c82', phase: 3.2, rx: 0.40, rz: 0.30 },
+];
 
 /** Rustic cedar split-rail trailside fence vignettes placed strictly off the dirt road to frame the valley. */
 export const VALLEY_FENCE_PLACEMENTS: readonly { id: string; x: number; z: number; yaw: number; length: number }[] = [
@@ -585,6 +610,14 @@ export const STATIC_WORLD_OBSTACLES: readonly CircleObstacle[] = [
   { id: 'camp-bench', x: CAMP_BENCH_POS.x, z: CAMP_BENCH_POS.z, radius: 0.68, kind: 'landmark' },
   { id: 'camp-signpost', x: 13.4, z: -3.7, radius: 0.34, kind: 'landmark' },
   { id: 'camp-firewood', x: CAMP_FIREWOOD_POS.x, z: CAMP_FIREWOOD_POS.z, radius: 0.42, kind: 'prop' },
+  { id: 'camp-mugs', x: CAMP_MUGS_POS.x, z: CAMP_MUGS_POS.z, radius: 0.28, kind: 'prop' },
+  { id: 'camp-fairy-pole-a', x: CAMP_FAIRY_POLE_A.x, z: CAMP_FAIRY_POLE_A.z, radius: 0.16, kind: 'prop' },
+  { id: 'camp-fairy-pole-b', x: CAMP_FAIRY_POLE_B.x, z: CAMP_FAIRY_POLE_B.z, radius: 0.16, kind: 'prop' },
+  // Resident Pine Ridge Fox Den, lakeside Doe & Fawn, and distant Alpine Cabin
+  { id: 'fox-den', x: FOX_DEN_POS.x, z: FOX_DEN_POS.z, radius: 0.78, kind: 'landmark' },
+  { id: 'alpine-doe', x: DEER_DOE_POS.x, z: DEER_DOE_POS.z, radius: 0.64, kind: 'prop' },
+  { id: 'alpine-fawn', x: DEER_FAWN_POS.x, z: DEER_FAWN_POS.z, radius: 0.44, kind: 'prop' },
+  { id: 'distant-cabin', x: DISTANT_CABIN_POS.x, z: DISTANT_CABIN_POS.z, radius: 1.85, kind: 'landmark' },
   // Golden Meadow landmarks
   { id: 'meadow-plant', x: 3.85, z: 8.95, radius: 0.48, kind: 'landmark' },
   { id: 'meadow-cairn', x: 4.95, z: 8.2, radius: 0.28, kind: 'cairn' },
@@ -1230,6 +1263,16 @@ export function generatePinePlacements(
     }
     if (blocked) continue;
 
+    // Keep pines clear of Fox & Rabbit roaming clearings
+    if (Math.hypot(x - FOX_ROAM_CENTER.x, z - FOX_ROAM_CENTER.z) < 1.85) continue;
+    for (const rb of RABBIT_SPOTS) {
+      if (Math.hypot(x - rb.x, z - rb.z) < 1.55) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
     for (const h of hurdles) {
       if (Math.hypot(x - h.x, z - h.z) < 2.45) {
         blocked = true;
@@ -1297,8 +1340,10 @@ export function generateWildflowerPlacements(
     const ez = (z - 6.05) / 1.42;
     if (ex * ex + ez * ez < 1.0) continue;
 
-    // Keep flowers clear of Meadow sitting spot
+    // Keep flowers clear of Meadow sitting spot & animal roaming clearings
     if (Math.hypot(x - MEADOW_SPOT_2D.x, z - MEADOW_SPOT_2D.z) < 0.95) continue;
+    if (Math.hypot(x - FOX_ROAM_CENTER.x, z - FOX_ROAM_CENTER.z) < 1.25) continue;
+    if (RABBIT_SPOTS.some(rb => Math.hypot(x - rb.x, z - rb.z) < 0.85)) continue;
 
     let blocked = false;
     for (const obs of staticObstacles) {
@@ -1394,8 +1439,16 @@ export function generateShrubPlacements(
     if (Math.hypot(x - PIER_ENTRY_2D.x, z - PIER_ENTRY_2D.z) < 2.2) continue;
     if (Math.hypot(x - CAMP_SPOT_2D.x, z - CAMP_SPOT_2D.z) < 2.2) continue;
     if (Math.hypot(x - MEADOW_SPOT_2D.x, z - MEADOW_SPOT_2D.z) < 1.8) continue;
+    if (Math.hypot(x - FOX_ROAM_CENTER.x, z - FOX_ROAM_CENTER.z) < 1.35) continue;
 
     let blocked = false;
+    for (const rb of RABBIT_SPOTS) {
+      if (Math.hypot(x - rb.x, z - rb.z) < 0.95) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
     for (const obs of staticObstacles) {
       if (Math.hypot(x - obs.x, z - obs.z) < obs.radius + 0.72) {
         blocked = true;

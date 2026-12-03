@@ -21,6 +21,7 @@ import {
   createCampSquirrel,
   createDistantCabin,
   createDuckling,
+  createFoxDen,
   createSoftCircleTexture,
   createSunCoronaTexture,
   createValleyFox,
@@ -74,11 +75,22 @@ import {
   buildChapterTravelWaypoints,
   buildSmoothTravelPath,
   CAMP_BENCH_POS,
+  CAMP_FAIRY_POLE_A,
+  CAMP_FAIRY_POLE_B,
   CAMP_FIREWOOD_POS,
+  CAMP_MUGS_POS,
   CANINE_RUN_STRIDE_LENGTH,
   CANINE_STRIDE_LENGTH,
   computeTreatChonkProfile,
+  DEER_DOE_POS,
+  DEER_FAWN_POS,
+  DISTANT_CABIN_POS,
   evaluateHurdleJump,
+  FOX_COLLIDER_RADIUS,
+  FOX_DEN_POS,
+  FOX_ROAM_CENTER,
+  FOX_ROAM_RX,
+  FOX_ROAM_RZ,
   FRONT_LEG,
   generatePinePlacements,
   generateShrubPlacements,
@@ -91,6 +103,7 @@ import {
   OVERFED_FLOAT_TREATS,
   PINE_RIDGE_CAIRN_COORDS,
   projectOntoPier,
+  RABBIT_SPOTS,
   resolveObstacleAvoidance,
   resolveWildlifeSchedule,
   RIDGE_ARRIVAL_THETA,
@@ -446,6 +459,8 @@ interface RabbitAnim {
   baseZ: number;
   baseYaw: number;
   phase: number;
+  rx: number;
+  rz: number;
 }
 
 /** Detect software WebGL renderers (SwiftShader / llvmpipe / Mesa) via WebGL renderer string, never UA. */
@@ -634,7 +649,10 @@ export class CycleStoryScene {
 
   // Companions & lived-in valley props
   private valleyFox!: ValleyFoxRig;
-  private foxBasePos = new THREE.Vector3();
+  private foxPos = new THREE.Vector3();
+  private foxYaw = 0;
+  private foxWalkPhase = 0;
+  private foxSitBlend = 0;
   private foxReactTimer = 0;
   private campCat!: CampCatRig;
   private catReactTimer = 0;
@@ -823,9 +841,8 @@ export class CycleStoryScene {
     this.scene.add(this.maxie.root);
     this.snapMaxieToChapter(this.chapter);
 
-    // 8b. Build Valley Companions (Fox, Camp Cat, Deer & Fawn, Ducklings, Squirrel) & Lived-in Props
+    // 8b. Build Valley Companions (Fox Den + Roaming Fox, Camp Cat, Doe & Fawn, Ducklings, Squirrel) & Lived-in Props
     this.buildCompanionsAndLivedInProps(config.dayPhase === 'night');
-    this.snapFoxToChapter(this.chapter);
 
     // 9. Build Calm Atmospheric Motes / Fireflies & Joy Spark Burst
     this.moteMesh = this.buildAtmosphericMotes(day.moteColor);
@@ -1623,6 +1640,15 @@ export class CycleStoryScene {
       if (Math.hypot(x, z) > 22.5) continue;
       if (distanceToTrail(x, z) < 1.56) continue;
       if (lakeDistance(x, z) < 1.18) continue;
+      let blockedObs = false;
+      for (let o = 0; o < this.worldObstacles.length; o++) {
+        const obs = this.worldObstacles[o];
+        if (Math.hypot(x - obs.x, z - obs.z) < obs.radius + 0.24) {
+          blockedObs = true;
+          break;
+        }
+      }
+      if (blockedObs) continue;
       const y = groundHeightAt(x, z);
       if (y < WATER_LEVEL + 0.08) continue;
 
@@ -1670,6 +1696,15 @@ export class CycleStoryScene {
       const nearRoad = dRoad > 1.18 && dRoad < 1.66 && ld > 1.16;
       const nearShore = ld > 1.03 && ld < 1.32 && dRoad > 1.25;
       if (!nearRoad && !nearShore) continue;
+      let blockedObs = false;
+      for (let o = 0; o < this.worldObstacles.length; o++) {
+        const obs = this.worldObstacles[o];
+        if (Math.hypot(x - obs.x, z - obs.z) < obs.radius + 0.18) {
+          blockedObs = true;
+          break;
+        }
+      }
+      if (blockedObs) continue;
       const y = groundHeightAt(x, z);
       if (y < WATER_LEVEL + 0.02) continue;
 
@@ -2229,11 +2264,7 @@ export class CycleStoryScene {
 
     // 9. Charming alpine woodland rabbits nibbling & hopping gently on grassy clearings off the road
     if (schedule.woodlandRabbits) {
-      const rabbitSpecs = [
-        { x: -13.9, z: 7.45, yaw: 1.15, coat: '#9e846b', phase: 0.6 }, // Pine Ridge meadow grass
-        { x: 5.45, z: 9.85, yaw: -2.1, coat: '#b59c82', phase: 3.2 }, // Golden Meadow clearing
-      ];
-      for (const rs of rabbitSpecs) {
+      for (const rs of RABBIT_SPOTS) {
         const rig = createWoodlandRabbit(rs.coat);
         const by = groundHeightAt(rs.x, rs.z);
         rig.group.position.set(rs.x, by, rs.z);
@@ -2246,6 +2277,8 @@ export class CycleStoryScene {
           baseZ: rs.z,
           baseYaw: rs.yaw,
           phase: rs.phase,
+          rx: rs.rx,
+          rz: rs.rz,
         });
       }
     }
@@ -2339,7 +2372,6 @@ export class CycleStoryScene {
       this.travelYaw = -0.62;
       this.maxie.root.rotation.y = this.travelYaw;
     }
-    this.snapFoxToChapter(ch);
   }
 
   public setChapter(idx: number) {
@@ -2348,7 +2380,6 @@ export class CycleStoryScene {
     const prevChapter = this.chapter;
     this.chapter = clamped;
     this.cameraAutoGlide = true;
-    this.snapFoxToChapter(clamped);
 
     // If Maxie is already blissfully overfed and low-floating, she CANNOT MOVE to the next landmark!
     // Instead she stays hovering in place and paddles her little paws helplessly in mid-air.
@@ -2773,22 +2804,34 @@ export class CycleStoryScene {
     }
   }
 
-  /** Build all Valley companions (Fox, Camp Cat, Doe & Fawn, Ducklings, Squirrel) & cozy lived-in props. */
+  /** Build all Valley companions (Fox Den + Roaming Fox, Camp Cat, Doe & Fawn, Ducklings, Squirrel) & cozy lived-in props. */
   private buildCompanionsAndLivedInProps(isNight: boolean) {
-    // 1. Friendly russet Valley Fox peeking/curling across chapters
+    // 1. Cozy permanent Fox Den & resident 4-legged Valley Fox living in the Pine Ridge hillside clearing
+    const foxDen = createFoxDen(this.textures);
+    const denYaw = Math.atan2(FOX_ROAM_CENTER.x - FOX_DEN_POS.x, FOX_ROAM_CENTER.z - FOX_DEN_POS.z);
+    foxDen.position.set(FOX_DEN_POS.x, groundHeightAt(FOX_DEN_POS.x, FOX_DEN_POS.z) - 0.02, FOX_DEN_POS.z);
+    foxDen.rotation.y = denYaw;
+    this.scene.add(foxDen);
+
     this.valleyFox = createValleyFox(this.textures);
+    const initFx = isNight ? FOX_DEN_POS.x + Math.sin(denYaw) * 0.92 : FOX_ROAM_CENTER.x + FOX_ROAM_RX;
+    const initFz = isNight ? FOX_DEN_POS.z + Math.cos(denYaw) * 0.92 : FOX_ROAM_CENTER.z;
+    this.foxPos.set(initFx, groundHeightAt(initFx, initFz), initFz);
+    this.foxYaw = isNight ? denYaw : 0;
+    this.valleyFox.group.position.copy(this.foxPos);
+    this.valleyFox.group.rotation.y = this.foxYaw;
     this.scene.add(this.valleyFox.group);
 
-    // 3. Sleepy ginger Camp Cat curled warmly on the left half of the cedar log bench
+    // 2. Sleepy ginger Camp Cat curled warmly on the left half of the cedar log bench
     this.campCat = createCampCat();
     this.campCat.group.position.set(-0.28, 0.382, 0.02);
     this.campCat.group.rotation.y = 0.28;
     this.benchGroup.add(this.campCat.group);
 
-    // 4. Two steaming enamel camp mugs resting beside the bench on a small flat cedar log slice
+    // 3. Two steaming enamel camp mugs resting beside the bench on a small flat cedar log slice
     this.campMugs = createCampMugs();
-    const mugTableX = 11.22;
-    const mugTableZ = -3.45;
+    const mugTableX = CAMP_MUGS_POS.x;
+    const mugTableZ = CAMP_MUGS_POS.z;
     const mugTableY = groundHeightAt(mugTableX, mugTableZ);
     const coaster = new THREE.Mesh(
       new THREE.CylinderGeometry(0.24, 0.27, 0.22, 12),
@@ -2802,16 +2845,18 @@ export class CycleStoryScene {
     this.campMugs.group.rotation.y = 0.55;
     this.scene.add(this.campMugs.group);
 
-    // 5. Cheeky woodland red squirrel perched atop the firewood stack blanket
+    // 4. Cheeky woodland red squirrel perched atop the firewood stack blanket
     this.campSquirrel = createCampSquirrel();
     this.campSquirrel.group.position.set(0.04, 0.452, -0.02);
     this.campSquirrel.group.rotation.y = -0.75;
     this.firewoodGroup.add(this.campSquirrel.group);
 
-    // 6. Camp fairy string lights draped gracefully behind the camp tent between two rustic timber stakes
+    // 5. Camp fairy string lights draped gracefully behind the camp tent between two rustic timber stakes
     const stakeMat = new THREE.MeshStandardMaterial({ color: '#5b4230', roughness: 0.9 });
-    const p1x = 10.25, p1z = -6.75;
-    const p2x = 13.75, p2z = -5.65;
+    const p1x = CAMP_FAIRY_POLE_A.x;
+    const p1z = CAMP_FAIRY_POLE_A.z;
+    const p2x = CAMP_FAIRY_POLE_B.x;
+    const p2z = CAMP_FAIRY_POLE_B.z;
     const p1y = groundHeightAt(p1x, p1z) + 1.88;
     const p2y = groundHeightAt(p2x, p2z) + 1.88;
     for (const [sx, sz, sy] of [
@@ -2831,22 +2876,22 @@ export class CycleStoryScene {
     );
     this.scene.add(this.campFairyLights.group);
 
-    // 7. Graceful Alpine Doe & Spotted Fawn grazing peacefully on the sunlit hill across Mirror Lake
+    // 6. Graceful Alpine Doe & Spotted Fawn grazing peacefully on the sunlit hill across Mirror Lake
     this.alpineDoe = createAlpineDeer(this.textures, false);
-    const doeX = 8.15;
-    const doeZ = 2.95;
+    const doeX = DEER_DOE_POS.x;
+    const doeZ = DEER_DOE_POS.z;
     this.alpineDoe.group.position.set(doeX, groundHeightAt(doeX, doeZ), doeZ);
     this.alpineDoe.group.rotation.y = -2.25;
     this.scene.add(this.alpineDoe.group);
 
     this.alpineFawn = createAlpineDeer(this.textures, true);
-    const fawnX = 7.15;
-    const fawnZ = 3.55;
+    const fawnX = DEER_FAWN_POS.x;
+    const fawnZ = DEER_FAWN_POS.z;
     this.alpineFawn.group.position.set(fawnX, groundHeightAt(fawnX, fawnZ), fawnZ);
     this.alpineFawn.group.rotation.y = -2.05;
     this.scene.add(this.alpineFawn.group);
 
-    // 8. 3 fluffy ducklings trailing behind the Mirror Lake hen + shared duck family hit proxy
+    // 7. 3 fluffy ducklings trailing behind the Mirror Lake hen + shared duck family hit proxy
     if (this.lakeDucks.length > 0) {
       const offsets = [-0.46, -0.62, -0.78];
       for (const phaseOffset of offsets) {
@@ -2863,29 +2908,13 @@ export class CycleStoryScene {
       this.scene.add(this.ducksHitProxy);
     }
 
-    // 9. Distant cozy alpine cabin with lit warm window & thin smoke on the far north-west ridge
+    // 8. Distant cozy alpine cabin with lit warm window & thin smoke on the far north-west ridge
     this.distantCabin = createDistantCabin(isNight);
-    const cabX = -19.2;
-    const cabZ = -15.8;
+    const cabX = DISTANT_CABIN_POS.x;
+    const cabZ = DISTANT_CABIN_POS.z;
     this.distantCabin.group.position.set(cabX, groundHeightAt(cabX, cabZ) - 0.08, cabZ);
     this.distantCabin.group.rotation.y = 0.72;
     this.scene.add(this.distantCabin.group);
-  }
-
-  private getFoxSpotForChapter(ch: number): { x: number; z: number; yaw: number } {
-    if (ch === 0) return { x: -9.55, z: 7.75, yaw: -2.45 };
-    if (ch === 1) return { x: -4.15, z: -4.25, yaw: 1.15 };
-    if (ch === 2) return { x: 11.75, z: -2.95, yaw: -2.05 };
-    return { x: 4.75, z: 10.55, yaw: -2.15 };
-  }
-
-  private snapFoxToChapter(ch: number) {
-    if (!this.valleyFox) return;
-    const sp = this.getFoxSpotForChapter(ch);
-    const y = groundHeightAt(sp.x, sp.z);
-    this.foxBasePos.set(sp.x, y, sp.z);
-    this.valleyFox.group.position.copy(this.foxBasePos);
-    this.valleyFox.group.rotation.y = sp.yaw;
   }
 
   private spawnJoyBurstAt(x: number, y: number, z: number, colorHex: string) {
@@ -3926,21 +3955,130 @@ export class CycleStoryScene {
   private animateCompanions(t: number, dt: number) {
     const motionMult = this.config.reducedMotion ? 0.2 : 1.0;
 
-    // 1. Valley Fox: swishing bushy tail, perked ears & curious glances toward Maxie
+    // 1. Resident Pine Ridge Valley Fox: trots naturally around its den clearing, sniffs, sits & watches Maxie (curls by den at night)
     if (this.valleyFox) {
+      const fox = this.valleyFox;
       if (this.foxReactTimer > 0 && dt > 0) this.foxReactTimer = Math.max(0, this.foxReactTimer - dt);
-      const foxHop = this.foxReactTimer > 0 ? Math.abs(Math.sin((1 - this.foxReactTimer / 1.4) * Math.PI * 2)) * 0.18 : 0;
-      this.valleyFox.group.position.set(this.foxBasePos.x, this.foxBasePos.y + foxHop, this.foxBasePos.z);
-      this.valleyFox.body.position.y = 0.23 + Math.sin(t * 1.9 + 0.4) * 0.008 * motionMult;
-      const toMaxieYaw = this.shortestAngleDelta(
-        Math.atan2(this.maxie.root.position.x - this.foxBasePos.x, this.maxie.root.position.z - this.foxBasePos.z),
-        this.valleyFox.group.rotation.y,
+      const foxHop = this.foxReactTimer > 0 ? Math.abs(Math.sin((1 - this.foxReactTimer / 1.4) * Math.PI * 2)) * 0.16 : 0;
+      const isNight = this.config.dayPhase === 'night';
+      const cyc = (t * motionMult) % 16.0;
+      const isTrotting = !isNight && cyc < 7.2 && this.foxReactTimer <= 0;
+      const isSitting = !isNight && cyc >= 11.2;
+      const isSniffing = !isNight && !isTrotting && !isSitting;
+
+      const denYaw = Math.atan2(FOX_ROAM_CENTER.x - FOX_DEN_POS.x, FOX_ROAM_CENTER.z - FOX_DEN_POS.z);
+      let desiredX = this.foxPos.x;
+      let desiredZ = this.foxPos.z;
+      let desiredYaw = this.foxYaw;
+
+      if (isNight) {
+        desiredX = FOX_DEN_POS.x + Math.sin(denYaw) * 0.94;
+        desiredZ = FOX_DEN_POS.z + Math.cos(denYaw) * 0.94;
+        desiredYaw = denYaw + 0.45;
+      } else {
+        const activeLoopT = isTrotting ? cyc : cyc >= 7.2 ? 7.2 : 0;
+        const ang = (activeLoopT / 7.2) * Math.PI * 2;
+        desiredX = FOX_ROAM_CENTER.x + Math.cos(ang) * FOX_ROAM_RX;
+        desiredZ = FOX_ROAM_CENTER.z + Math.sin(ang) * FOX_ROAM_RZ;
+        const vx = -Math.sin(ang) * FOX_ROAM_RX;
+        const vz = Math.cos(ang) * FOX_ROAM_RZ;
+        desiredYaw = isTrotting
+          ? Math.atan2(vx, vz)
+          : Math.atan2(this.maxie.root.position.x - desiredX, this.maxie.root.position.z - desiredZ);
+      }
+
+      // Physical collision avoidance against all valley obstacles & live Maxie body
+      let safe = resolveObstacleAvoidance(desiredX, desiredZ, this.worldObstacles, FOX_COLLIDER_RADIUS, 0.12);
+      const mdx = safe.x - this.maxie.root.position.x;
+      const mdz = safe.z - this.maxie.root.position.z;
+      const mDist = Math.hypot(mdx, mdz);
+      const minSep = MAXIE_COLLIDER_RADIUS + FOX_COLLIDER_RADIUS + 0.18;
+      if (mDist < minSep) {
+        const sDist = Math.max(mDist, 1e-4);
+        safe = resolveObstacleAvoidance(
+          this.maxie.root.position.x + (mdx / sDist) * minSep,
+          this.maxie.root.position.z + (mdz / sDist) * minSep,
+          this.worldObstacles,
+          FOX_COLLIDER_RADIUS,
+          0.12,
+        );
+      }
+
+      const prevFx = this.foxPos.x;
+      const prevFz = this.foxPos.z;
+      const fx = dt > 0 ? THREE.MathUtils.damp(prevFx, safe.x, 4.5, dt) : safe.x;
+      const fz = dt > 0 ? THREE.MathUtils.damp(prevFz, safe.z, 4.5, dt) : safe.z;
+      const stepDist = Math.hypot(fx - prevFx, fz - prevFz);
+      this.foxPos.set(fx, groundHeightAt(fx, fz), fz);
+
+      if (dt > 0) {
+        this.foxYaw += this.shortestAngleDelta(desiredYaw, this.foxYaw) * (1 - Math.exp(-5.0 * dt));
+      } else {
+        this.foxYaw = desiredYaw;
+      }
+
+      // Slope alignment so fox paws rest flush on hillside grass
+      const fxDir = Math.sin(this.foxYaw);
+      const fzDir = Math.cos(this.foxYaw);
+      const hF = groundHeightAt(fx + fxDir * 0.2, fz + fzDir * 0.2);
+      const hB = groundHeightAt(fx - fxDir * 0.2, fz - fzDir * 0.2);
+      const hL = groundHeightAt(fx + fzDir * 0.15, fz - fxDir * 0.15);
+      const hR = groundHeightAt(fx - fzDir * 0.15, fz + fxDir * 0.15);
+
+      fox.group.position.set(fx, this.foxPos.y + foxHop, fz);
+      fox.group.rotation.order = 'YXZ';
+      fox.group.rotation.set(
+        THREE.MathUtils.clamp(-Math.atan2(hF - hB, 0.4), -0.25, 0.25),
+        this.foxYaw,
+        THREE.MathUtils.clamp(Math.atan2(hL - hR, 0.3), -0.22, 0.22),
       );
-      this.valleyFox.head.rotation.y = THREE.MathUtils.clamp(toMaxieYaw * 0.35, -0.45, 0.45) + Math.sin(t * 0.8) * 0.12 * motionMult;
-      this.valleyFox.head.rotation.z = Math.sin(t * 1.1 + 0.7) * 0.08 * motionMult;
-      this.valleyFox.earL.rotation.z = 0.18 + Math.sin(t * 2.8) * 0.06 * motionMult;
-      this.valleyFox.earR.rotation.z = -0.18 - Math.cos(t * 2.4) * 0.06 * motionMult;
-      this.valleyFox.tailPivot.rotation.y = 0.55 + Math.sin(t * (this.foxReactTimer > 0 ? 5.6 : 2.1)) * 0.28 * motionMult;
+
+      this.foxSitBlend = dt > 0
+        ? THREE.MathUtils.damp(this.foxSitBlend, isNight ? 1 : isSitting ? 0.85 : 0, 4.2, dt)
+        : (isNight ? 1 : isSitting ? 0.85 : 0);
+      const sb = this.foxSitBlend;
+
+      const moveSpeed = dt > 1e-4 ? stepDist / dt : 0;
+      const trotBlend = THREE.MathUtils.clamp(moveSpeed / 0.25, 0, 1);
+      this.foxWalkPhase += stepDist / 0.36;
+
+      if (trotBlend > 0.04) {
+        const pA = Math.sin(this.foxWalkPhase * Math.PI * 2) * 0.52 * trotBlend;
+        const pB = Math.sin(this.foxWalkPhase * Math.PI * 2 + Math.PI) * 0.52 * trotBlend;
+        fox.legFL.rotation.x = pA;
+        fox.legBR.rotation.x = pA;
+        fox.legFR.rotation.x = pB;
+        fox.legBL.rotation.x = pB;
+        fox.body.position.y = 0.28 + Math.abs(Math.sin(this.foxWalkPhase * Math.PI * 2)) * 0.022 * trotBlend;
+        fox.body.rotation.x = Math.sin(this.foxWalkPhase * Math.PI * 2) * 0.04 * trotBlend;
+      } else {
+        const bodyHeight = THREE.MathUtils.lerp(0.28, isNight ? 0.145 : 0.21, sb);
+        const bodyPitch = THREE.MathUtils.lerp(0, isNight ? 0.04 : -0.34, sb);
+        fox.body.position.y = bodyHeight + Math.sin(t * 1.9 + 0.4) * 0.007 * motionMult;
+        fox.body.rotation.x = bodyPitch;
+        const frontLegX = isNight ? -1.12 * sb : -bodyPitch;
+        const hindLegX = isNight ? -1.18 * sb : -1.12 * sb;
+        fox.legFL.rotation.x = frontLegX;
+        fox.legFR.rotation.x = frontLegX;
+        fox.legBL.rotation.x = hindLegX;
+        fox.legBR.rotation.x = hindLegX;
+      }
+
+      const sniffPitch = isSniffing ? 0.42 + Math.sin(t * 4.5) * 0.08 * motionMult : 0;
+      const sitHeadComp = -fox.body.rotation.x * 0.85;
+      const toMaxieYaw = this.shortestAngleDelta(
+        Math.atan2(this.maxie.root.position.x - fx, this.maxie.root.position.z - fz),
+        this.foxYaw,
+      );
+      fox.head.rotation.x = sitHeadComp + sniffPitch + (isNight ? 0.16 : 0);
+      fox.head.rotation.y = isTrotting
+        ? Math.sin(t * 1.1) * 0.08 * motionMult
+        : THREE.MathUtils.clamp(toMaxieYaw * 0.45, -0.52, 0.52) + Math.sin(t * 0.8) * 0.1 * motionMult;
+      fox.head.rotation.z = Math.sin(t * 1.1 + 0.7) * 0.07 * motionMult;
+      fox.earL.rotation.z = 0.18 + Math.sin(t * 2.8) * 0.06 * motionMult;
+      fox.earR.rotation.z = -0.18 - Math.cos(t * 2.4) * 0.06 * motionMult;
+      fox.tailPivot.rotation.y =
+        (isNight ? 1.15 : 0.35 * sb) + Math.sin(t * (this.foxReactTimer > 0 ? 5.8 : trotBlend > 0.2 ? 3.2 : 1.9)) * (isNight ? 0.08 : 0.25) * motionMult;
     }
 
     // 3. Sleepy Campfire Cat curled warmly on the log bench
@@ -4570,17 +4708,31 @@ export class CycleStoryScene {
       d.rig.tail.rotation.y = Math.sin(t * 4.2 + d.phase) * 0.16 * motionMult;
     }
 
-    // Woodland rabbits roaming & hopping along a cozy grassy oval clearing
+    // Woodland rabbits roaming & hopping along a cozy grassy oval clearing with strict obstacle & Maxie separation
     for (let i = 0; i < this.rabbits.length; i++) {
       const rb = this.rabbits[i];
       const cyc = (t * motionMult + rb.phase) % 6.2;
       const loopA = t * 0.34 * motionMult + rb.phase;
-      const roamX = rb.baseX + Math.cos(loopA) * 0.52;
-      const roamZ = rb.baseZ + Math.sin(loopA) * 0.36;
-      const roamYaw = Math.atan2(-Math.sin(loopA) * 0.52, Math.cos(loopA) * 0.36);
+      const rawX = rb.baseX + Math.cos(loopA) * rb.rx;
+      const rawZ = rb.baseZ + Math.sin(loopA) * rb.rz;
+      let safe = resolveObstacleAvoidance(rawX, rawZ, this.worldObstacles, 0.22, 0.14);
+      const rdx = safe.x - this.maxie.root.position.x;
+      const rdz = safe.z - this.maxie.root.position.z;
+      const rDist = Math.hypot(rdx, rdz);
+      if (rDist < MAXIE_COLLIDER_RADIUS + 0.26) {
+        const sDist = Math.max(rDist, 1e-4);
+        safe = resolveObstacleAvoidance(
+          this.maxie.root.position.x + (rdx / sDist) * (MAXIE_COLLIDER_RADIUS + 0.26),
+          this.maxie.root.position.z + (rdz / sDist) * (MAXIE_COLLIDER_RADIUS + 0.26),
+          this.worldObstacles,
+          0.22,
+          0.14,
+        );
+      }
+      const roamYaw = Math.atan2(-Math.sin(loopA) * rb.rx, Math.cos(loopA) * rb.rz);
       const hopEnv = cyc < 0.48 ? Math.sin((cyc / 0.48) * Math.PI) : 0;
       const nibble = cyc > 1.8 && cyc < 4.4 ? Math.sin((cyc - 1.8) * 5.2) * 0.16 + 0.24 : 0;
-      rb.rig.group.position.set(roamX, groundHeightAt(roamX, roamZ) + hopEnv * 0.16, roamZ);
+      rb.rig.group.position.set(safe.x, groundHeightAt(safe.x, safe.z) + hopEnv * 0.16, safe.z);
       rb.rig.group.rotation.y = nibble > 0 ? rb.baseYaw + Math.sin(t * 0.45 + rb.phase) * 0.22 * motionMult : roamYaw;
       rb.rig.body.rotation.x = -hopEnv * 0.28 + nibble * 0.35;
       rb.rig.head.rotation.x = nibble * 0.42;
