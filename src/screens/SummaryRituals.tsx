@@ -568,7 +568,7 @@ export function CycleStoryModal({
   const handleWorldTap = useCallback(
     (kind: StoryWorldTapKind) => {
       dismissExploreHint();
-      if (kind === 'bellyRub' || kind === 'puppy' || kind === 'cat') {
+      if (kind === 'bellyRub' || kind === 'cat') {
         haptic('success', settings.quietMode);
       } else {
         haptic('tap', settings.quietMode);
@@ -588,11 +588,6 @@ export function CycleStoryModal({
           icon: IC.heart,
           en: 'Maxie’s round belly bounces gently! Too cozy and full to budge.',
           id: 'Perut buncit Maxie membal gemas! Terlalu kenyang untuk melangkah.',
-        },
-        puppy: {
-          icon: IC.heart,
-          en: 'The little husky puppy bounds with joy, eager to follow Maxie everywhere.',
-          id: 'Anak husky kecil melompat riang, setia mengikuti langkah Maxie ke mana saja.',
         },
         fox: {
           icon: IC.sparkle,

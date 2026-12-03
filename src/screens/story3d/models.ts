@@ -103,20 +103,15 @@ export function createContactShadow(radius: number, shadowTex: THREE.CanvasTextu
  * - Sculpted wedge-shaped Husky head with crisp widow's peak, twin snow-white trefoil brow arches, center blaze, refined tapered muzzle, almond glacier-blue eyes, tall close-set upright ears, and cheerful smiling pink tongue.
  * - Sturdy, well-boned 4-joint forelimbs and muscular black-haunched hindlimbs with plush double-coat feathering and oval snowshoe paws.
  */
-export function createMaxieHusky(
-  textures: StoryTextureSet,
-  isChristmas: boolean,
-  opts?: { bandanaColor?: string; coatTint?: 'silver' | 'copper'; isPuppy?: boolean },
-): MaxieRig {
-  const isPuppy = opts?.isPuppy === true;
+export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean): MaxieRig {
   const root = new THREE.Group();
-  root.name = isPuppy ? 'HuskyPuppy' : 'MaxieHusky';
+  root.name = 'MaxieHusky';
 
-  // High-contrast warm Siberian Husky coat stops (rich charcoal-ebony for Maxie; soft wolf-silver/copper tones if puppy variant):
-  const isCopper = opts?.coatTint === 'copper';
-  const cBlack = new THREE.Color(isCopper ? '#5a4337' : isPuppy ? '#4c525f' : '#1c1e24');
-  const cCharcoal = new THREE.Color(isCopper ? '#7d5f4e' : isPuppy ? '#6d7484' : '#34373e');
-  const cSilver = new THREE.Color(isCopper ? '#baa392' : '#9c9992');
+  // High-contrast warm Siberian Husky coat stops (rich charcoal-ebony so fur texture & lighting read cleanly in daylight and night):
+  // deep charcoal-ebony -> soft wolf charcoal -> feathered silver-taupe -> crisp snow-white
+  const cBlack = new THREE.Color('#1c1e24');
+  const cCharcoal = new THREE.Color('#34373e');
+  const cSilver = new THREE.Color('#9c9992');
   const cWhite = new THREE.Color('#f8f5ef');
   const cWarmWhite = new THREE.Color('#efe9dd');
 
@@ -175,13 +170,9 @@ export function createMaxieHusky(
   });
   const matPupil = new THREE.MeshStandardMaterial({ color: '#0d1015', roughness: 0.05, metalness: 0.1 });
   const matCatchlight = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-  const matBandana = new THREE.MeshStandardMaterial({
-    color: opts?.bandanaColor ?? '#b85f3e',
-    roughness: 0.74,
-    metalness: 0.04,
-  });
+  const matBandana = new THREE.MeshStandardMaterial({ color: '#b85f3e', roughness: 0.74, metalness: 0.04 });
   const matEyelid = new THREE.MeshStandardMaterial({
-    color: isCopper ? '#5e463a' : isPuppy ? '#4a505c' : '#23262e',
+    color: '#23262e',
     roughness: 0.78,
     metalness: 0.0,
     side: THREE.DoubleSide,
@@ -341,9 +332,6 @@ export function createMaxieHusky(
   // 3. Harmoniously Proportioned Wedge-Shaped Siberian Husky Head & Face (matches authentic Husky skull-to-muzzle ratio)
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 0.336, 0.436);
-  if (isPuppy) {
-    headGroup.scale.setScalar(1.12);
-  }
   bodyGroup.add(headGroup);
 
   const craniumGeo = new THREE.SphereGeometry(0.184, 34, 26);
@@ -560,9 +548,6 @@ export function createMaxieHusky(
     eyeSocket.position.set(side * 0.065, 0.024, 0.16);
     eyeSocket.rotation.y = side * 0.22;
     eyeSocket.rotation.z = side * 0.15;
-    if (isPuppy) {
-      eyeSocket.scale.setScalar(1.14);
-    }
 
     // Fine, translucent charcoal eyelid rim nestled cleanly without protruding bulk
     const liner = new THREE.Mesh(new THREE.TorusGeometry(0.0265, 0.0033, 12, 28), matEyeliner);
@@ -635,10 +620,6 @@ export function createMaxieHusky(
   };
   const earL = makeEar(-1);
   const earR = makeEar(1);
-  if (isPuppy) {
-    earL.scale.setScalar(1.15);
-    earR.scale.setScalar(1.15);
-  }
   headGroup.add(earL, earR);
 
   // Optional festive Christmas Santa hat (Dec 11–25)
@@ -982,7 +963,7 @@ export function createMaxieHusky(
   );
   hitProxy.position.set(0, 0.62, 0.1);
   hitProxy.layers.set(1);
-  hitProxy.name = isPuppy ? 'PuppyHitProxy' : 'MaxieHitProxy';
+  hitProxy.name = 'MaxieHitProxy';
   root.add(hitProxy);
 
   return {

@@ -119,7 +119,6 @@ export type StoryWorldTapKind =
   | 'campfire'
   | 'lake'
   | 'bellyRub'
-  | 'puppy'
   | 'fox'
   | 'cat'
   | 'deer'
@@ -634,15 +633,6 @@ export class CycleStoryScene {
   private breezeSpecs: { x: number; y: number; z: number; phase: number; speed: number; scale: number }[] = [];
 
   // Companions & lived-in valley props
-  private puppy!: MaxieRig;
-  private puppyTrailHistory: { x: number; z: number }[] = [];
-  private puppyWalkPhase = 0;
-  private puppyYaw = 0.7;
-  private puppySitBlend = 0;
-  private puppyHopTimer = 0;
-  private puppyNextBlinkAt = 1.8;
-  private puppyBlinkTimer = 0;
-
   private valleyFox!: ValleyFoxRig;
   private foxBasePos = new THREE.Vector3();
   private foxReactTimer = 0;
@@ -833,9 +823,8 @@ export class CycleStoryScene {
     this.scene.add(this.maxie.root);
     this.snapMaxieToChapter(this.chapter);
 
-    // 8b. Build Valley Companions (Husky Puppy sidekick, Fox, Camp Cat, Deer & Fawn, Ducklings, Squirrel) & Lived-in Props
+    // 8b. Build Valley Companions (Fox, Camp Cat, Deer & Fawn, Ducklings, Squirrel) & Lived-in Props
     this.buildCompanionsAndLivedInProps(config.dayPhase === 'night');
-    this.snapPuppyToMaxie(this.chapter);
     this.snapFoxToChapter(this.chapter);
 
     // 9. Build Calm Atmospheric Motes / Fireflies & Joy Spark Burst
@@ -877,10 +866,6 @@ export class CycleStoryScene {
         this.campfireStokeTimer = 2.6;
         this.spawnCampfireStokeSparks();
         this.config.onWorldTap?.('campfire');
-      } else if (hit.kind === 'puppy') {
-        this.puppyHopTimer = 1.15;
-        this.spawnJoyBurstAt(this.puppy.root.position.x, this.puppy.root.position.y + 0.45, this.puppy.root.position.z, '#ffe4a6');
-        this.config.onWorldTap?.('puppy');
       } else if (hit.kind === 'fox') {
         this.foxReactTimer = 1.4;
         this.spawnJoyBurstAt(this.valleyFox.group.position.x, this.valleyFox.group.position.y + 0.45, this.valleyFox.group.position.z, '#f7b987');
@@ -2354,7 +2339,6 @@ export class CycleStoryScene {
       this.travelYaw = -0.62;
       this.maxie.root.rotation.y = this.travelYaw;
     }
-    this.snapPuppyToMaxie(ch);
     this.snapFoxToChapter(ch);
   }
 
@@ -2456,7 +2440,6 @@ export class CycleStoryScene {
     this.treatMesh.position.copy(this.treatStart);
     this.treatMesh.scale.setScalar(0.62);
     this.treatMesh.visible = true;
-    this.puppyHopTimer = Math.max(this.puppyHopTimer, 0.85);
     this.foxReactTimer = Math.max(this.foxReactTimer, 0.75);
   }
 
@@ -2640,7 +2623,6 @@ export class CycleStoryScene {
     this.reactionDuration = reaction === 'headTilt' || reaction === 'pawShake' ? 1.7 : 1.45;
     this.reactionTimer = this.reactionDuration;
     this.reactionTiltSign = Math.random() < 0.5 ? 1 : -1;
-    this.puppyHopTimer = Math.max(this.puppyHopTimer, 0.85);
     this.foxReactTimer = Math.max(this.foxReactTimer, 0.75);
 
     this.sparkLife = 1.0;
@@ -2791,19 +2773,9 @@ export class CycleStoryScene {
     }
   }
 
-  /** Build all Valley companions (Husky Puppy, Fox, Camp Cat, Doe & Fawn, Ducklings, Squirrel) & cozy lived-in props. */
+  /** Build all Valley companions (Fox, Camp Cat, Doe & Fawn, Ducklings, Squirrel) & cozy lived-in props. */
   private buildCompanionsAndLivedInProps(isNight: boolean) {
-    // 1. Playful Husky Puppy sidekick sharing full 4-joint canine kinematics at 0.56x scale
-    this.puppy = createMaxieHusky(this.textures, this.config.isChristmas, {
-      isPuppy: true,
-      coatTint: 'silver',
-      bandanaColor: '#e5a352',
-    });
-    this.puppy.root.scale.setScalar(0.56);
-    this.puppy.root.rotation.order = 'YXZ';
-    this.scene.add(this.puppy.root);
-
-    // 2. Friendly russet Valley Fox peeking/curling across chapters
+    // 1. Friendly russet Valley Fox peeking/curling across chapters
     this.valleyFox = createValleyFox(this.textures);
     this.scene.add(this.valleyFox.group);
 
@@ -2914,51 +2886,6 @@ export class CycleStoryScene {
     this.foxBasePos.set(sp.x, y, sp.z);
     this.valleyFox.group.position.copy(this.foxBasePos);
     this.valleyFox.group.rotation.y = sp.yaw;
-  }
-
-  private snapPuppyToMaxie(ch: number) {
-    if (!this.puppy) return;
-    this.puppyTrailHistory.length = 0;
-    this.puppySitBlend = ch === 2 || ch === 3 ? 1 : 0;
-
-    let px: number;
-    let pz: number;
-    let py: number;
-    let pyaw: number;
-
-    if (ch === 1) {
-      // Directly behind Maxie on the Mirror Lake wooden pier planks
-      const fwdX = Math.sin(this.pierMaxieYaw - 0.35);
-      const fwdZ = Math.cos(this.pierMaxieYaw - 0.35);
-      px = this.pierMaxiePos.x - fwdX * 0.92 + fwdZ * 0.22;
-      pz = this.pierMaxiePos.z - fwdZ * 0.92 - fwdX * 0.22;
-      py = WATER_LEVEL + 0.538;
-      pyaw = this.pierMaxieYaw - 0.15;
-    } else if (ch === 2 || ch === 3) {
-      const m = this.maxie.root.position;
-      const sideX = Math.cos(this.travelYaw);
-      const sideZ = -Math.sin(this.travelYaw);
-      const rawX = m.x + sideX * 0.95 - Math.sin(this.travelYaw) * 0.35;
-      const rawZ = m.z + sideZ * 0.95 - Math.cos(this.travelYaw) * 0.35;
-      const safe = resolveObstacleAvoidance(rawX, rawZ, this.worldObstacles, 0.34, 0.1);
-      px = safe.x;
-      pz = safe.z;
-      py = groundHeightAt(px, pz);
-      pyaw = this.travelYaw;
-    } else {
-      const thetaBack = this.walkTheta - 0.42;
-      const rawX = -11.4 + Math.cos(thetaBack) * RIDGE_LOOP_RX;
-      const rawZ = 6.05 + Math.sin(thetaBack) * RIDGE_LOOP_RZ;
-      const safe = resolveObstacleAvoidance(rawX, rawZ, this.worldObstacles, 0.34, 0.1);
-      px = safe.x;
-      pz = safe.z;
-      py = groundHeightAt(px, pz);
-      pyaw = Math.atan2(-Math.sin(thetaBack) * RIDGE_LOOP_RX, Math.cos(thetaBack) * RIDGE_LOOP_RZ);
-    }
-
-    this.puppyYaw = pyaw;
-    this.puppy.root.position.set(px, py, pz);
-    this.puppy.root.rotation.set(0, pyaw, 0);
   }
 
   private spawnJoyBurstAt(x: number, y: number, z: number, colorHex: string) {
@@ -3078,7 +3005,6 @@ export class CycleStoryScene {
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const targets: THREE.Object3D[] = [
       this.maxie.hitProxy,
-      this.puppy.hitProxy,
       this.valleyFox.hitProxy,
       this.campCat.hitProxy,
       this.alpineDoe.hitProxy,
@@ -3095,7 +3021,6 @@ export class CycleStoryScene {
     if (hits.length === 0) return null;
     const first = hits[0];
     if (first.object === this.maxie.hitProxy) return { kind: 'maxie', point: first.point };
-    if (first.object === this.puppy.hitProxy) return { kind: 'puppy', point: first.point };
     if (first.object === this.valleyFox.hitProxy) return { kind: 'fox', point: first.point };
     if (first.object === this.campCat.hitProxy) return { kind: 'cat', point: first.point };
     if (first.object === this.alpineDoe.hitProxy || first.object === this.alpineFawn.hitProxy) {
@@ -3997,155 +3922,11 @@ export class CycleStoryScene {
     }
   }
 
-  /** Animate Husky Puppy sidekick, Fox, Camp Cat, Doe & Fawn, Ducklings, Red Squirrel, Mugs steam, Fairy lights & Cabin smoke. */
+  /** Animate Valley Fox, Camp Cat, Doe & Fawn, Ducklings, Red Squirrel, Mugs steam, Fairy lights & Cabin smoke. */
   private animateCompanions(t: number, dt: number) {
     const motionMult = this.config.reducedMotion ? 0.2 : 1.0;
 
-    // 1. Husky Puppy sidekick (follows smoothly along trail, sits warmly next to Maxie in calm scenes)
-    if (this.puppy) {
-      const p = this.puppy;
-      if (this.puppyHopTimer > 0 && dt > 0) this.puppyHopTimer = Math.max(0, this.puppyHopTimer - dt);
-      const pupHopEnv =
-        this.puppyHopTimer > 0 ? Math.abs(Math.sin((1 - this.puppyHopTimer / 1.15) * Math.PI * 3)) * 0.18 : 0;
-
-      // Desired anchor relative to Maxie
-      const mx = this.maxie.root.position.x;
-      const mz = this.maxie.root.position.z;
-      const mYaw = this.maxie.root.rotation.y;
-      let goalX = mx;
-      let goalZ = mz;
-      let goalYaw = mYaw;
-      let wantsSit = this.chapter === 2 || this.chapter === 3;
-
-      if (this.travelPath) {
-        wantsSit = false;
-        this.puppyTrailHistory.push({ x: mx, z: mz });
-        if (this.puppyTrailHistory.length > 26) this.puppyTrailHistory.shift();
-        const trailPt = this.puppyTrailHistory[0] ?? { x: mx, z: mz };
-        const backX = -Math.sin(mYaw) * 0.92 + Math.cos(mYaw) * 0.34;
-        const backZ = -Math.cos(mYaw) * 0.92 - Math.sin(mYaw) * 0.34;
-        goalX = trailPt.x + backX * 0.35;
-        goalZ = trailPt.z + backZ * 0.35;
-      } else if (this.chapter === 1) {
-        wantsSit = false;
-        const fwdX = Math.sin(this.pierMaxieYaw - 0.35);
-        const fwdZ = Math.cos(this.pierMaxieYaw - 0.35);
-        goalX = this.pierMaxiePos.x - fwdX * 0.92 + fwdZ * 0.22;
-        goalZ = this.pierMaxiePos.z - fwdZ * 0.92 - fwdX * 0.22;
-        goalYaw = this.pierMaxieYaw - 0.15;
-      } else if (this.chapter === 0) {
-        wantsSit = false;
-        const thetaBack = this.walkTheta - 0.42;
-        goalX = -11.4 + Math.cos(thetaBack) * RIDGE_LOOP_RX;
-        goalZ = 6.05 + Math.sin(thetaBack) * RIDGE_LOOP_RZ;
-        goalYaw = Math.atan2(-Math.sin(thetaBack) * RIDGE_LOOP_RX, Math.cos(thetaBack) * RIDGE_LOOP_RZ);
-      } else {
-        const sideX = Math.cos(this.travelYaw);
-        const sideZ = -Math.sin(this.travelYaw);
-        goalX = mx + sideX * 0.95 - Math.sin(this.travelYaw) * 0.35;
-        goalZ = mz + sideZ * 0.95 - Math.cos(this.travelYaw) * 0.35;
-        goalYaw = this.travelYaw;
-      }
-
-      const { pierBlend: pupGoalPier } = this.sampleMaxieSurface(goalX, goalZ);
-      const safeGoal =
-        pupGoalPier > 0.15
-          ? { x: goalX, z: goalZ }
-          : resolveObstacleAvoidance(goalX, goalZ, this.worldObstacles, 0.34, 0.1);
-      const curX = p.root.position.x;
-      const curZ = p.root.position.z;
-      const dx = safeGoal.x - curX;
-      const dz = safeGoal.z - curZ;
-      const dist = Math.hypot(dx, dz);
-
-      const moveBlend = dist > 0.06 && dt > 0 ? THREE.MathUtils.clamp((dist - 0.05) / 0.35, 0, 1) : 0;
-      const stepFactor = dt > 0 ? 1 - Math.exp(-4.6 * dt) : 1;
-      const nextX = curX + dx * stepFactor;
-      const nextZ = curZ + dz * stepFactor;
-      const surf = this.sampleMaxieSurface(nextX, nextZ);
-      p.root.position.set(nextX, surf.y, nextZ);
-
-      if (dist > 0.16) {
-        const moveYaw = Math.atan2(dx, dz);
-        this.puppyYaw += this.shortestAngleDelta(moveYaw, this.puppyYaw) * (dt > 0 ? 1 - Math.exp(-8.0 * dt) : 1);
-      } else {
-        this.puppyYaw += this.shortestAngleDelta(goalYaw, this.puppyYaw) * (dt > 0 ? 1 - Math.exp(-6.0 * dt) : 1);
-      }
-      p.root.rotation.set(0, this.puppyYaw, 0);
-
-      this.puppySitBlend = dt > 0 ? THREE.MathUtils.damp(this.puppySitBlend, wantsSit && moveBlend < 0.25 ? 1 : 0, 6.0, dt) : (wantsSit ? 1 : 0);
-      const sb = this.puppySitBlend;
-
-      const stepDist = dist * stepFactor;
-      this.puppyWalkPhase += stepDist / 0.24;
-      const gp = this.puppyWalkPhase;
-      const fStand = neutralStandPose(true);
-      const bStand = neutralStandPose(false);
-      const standBodyY = Math.max(-FRONT_LEG.hipY + fStand.reach, -HIND_LEG.hipY + bStand.reach);
-
-      if (moveBlend > 0.04) {
-        const rb = THREE.MathUtils.clamp((dist - 0.85) / 1.2, 0, 1);
-        const resBL = this.applyGaitLeg(p.legBL, gp + 0.0, false, moveBlend, rb);
-        const resFL = this.applyGaitLeg(p.legFL, gp + 0.35, true, moveBlend, rb);
-        const resBR = this.applyGaitLeg(p.legBR, gp + 0.5, false, moveBlend, rb);
-        const resFR = this.applyGaitLeg(p.legFR, gp + 0.85, true, moveBlend, rb);
-        const stanceYs = [resBL, resFL, resBR, resFR].filter(r => r.inStance).map(r => r.bodyY);
-        const baseY = stanceYs.length > 0 ? Math.max(...stanceYs) : standBodyY;
-        p.bodyGroup.position.set(0, baseY + pupHopEnv, 0);
-        p.bodyGroup.rotation.set(Math.sin(gp * Math.PI * 2) * 0.05 * rb, 0, 0);
-      } else {
-        const sitPitch = -0.8;
-        const bodyPitch = THREE.MathUtils.lerp(0, sitPitch, sb);
-        p.bodyGroup.position.set(0, THREE.MathUtils.lerp(standBodyY, 0.376, sb) + Math.sin(t * 2.1 + 0.5) * 0.008 * motionMult + pupHopEnv, 0);
-        p.bodyGroup.rotation.set(bodyPitch, 0, 0);
-        p.legFL.hip.rotation.set(fStand.hipX, -0.03, 0);
-        p.legFL.knee.rotation.set(fStand.kneeX, 0, 0);
-        p.legFL.ankle.rotation.set(fStand.ankleX, 0, 0);
-        p.legFL.paw.rotation.set(fStand.pawX, 0, 0);
-        p.legFR.hip.rotation.set(fStand.hipX, 0.03, 0);
-        p.legFR.knee.rotation.set(fStand.kneeX, 0, 0);
-        p.legFR.ankle.rotation.set(fStand.ankleX, 0, 0);
-        p.legFR.paw.rotation.set(fStand.pawX, 0, 0);
-        p.legBL.hip.rotation.set(bStand.hipX, -0.03, 0);
-        p.legBL.knee.rotation.set(bStand.kneeX, 0, 0);
-        p.legBL.ankle.rotation.set(bStand.ankleX, 0, 0);
-        p.legBL.paw.rotation.set(bStand.pawX, 0, 0);
-        p.legBR.hip.rotation.set(bStand.hipX, 0.03, 0);
-        p.legBR.knee.rotation.set(bStand.kneeX, 0, 0);
-        p.legBR.ankle.rotation.set(bStand.ankleX, 0, 0);
-        p.legBR.paw.rotation.set(bStand.pawX, 0, 0);
-        if (sb > 0.01) {
-          this.blendLegTowardSeated(p.legFL, 0.14, -0.03, -0.14, sitPitch, -0.03, null, sb);
-          this.blendLegTowardSeated(p.legFR, 0.14, -0.03, -0.14, sitPitch, 0.03, null, sb);
-          this.blendLegTowardSeated(p.legBL, -1.24, 1.18, -1.55, sitPitch, -0.28, null, sb);
-          this.blendLegTowardSeated(p.legBR, -1.24, 1.18, -1.55, sitPitch, 0.28, null, sb);
-        }
-      }
-      const pupHeadPitch = -p.bodyGroup.rotation.x + Math.sin(t * 1.4) * 0.04 * motionMult;
-      const pupHeadYaw = Math.sin(t * 0.9 + 1.1) * 0.14 * motionMult;
-      p.headGroup.rotation.set(pupHeadPitch, pupHeadYaw, Math.sin(t * 1.1) * 0.06 * motionMult);
-      p.tailPivot.rotation.set(0.06, 0.6 * sb, Math.sin(t * (this.puppyHopTimer > 0 ? 8.5 : 4.2)) * 0.34);
-      p.tailTipPivot.rotation.set(0, 0, Math.sin(t * 4.2 - 0.7) * 0.24);
-      p.tongue.rotation.x = 0.2 + Math.sin(t * 5.2) * 0.06 * motionMult;
-
-      // Puppy natural blinks
-      let pBlink = 0;
-      if (dt > 0) {
-        if (t >= this.puppyNextBlinkAt && this.puppyBlinkTimer <= 0) {
-          this.puppyBlinkTimer = 0.15;
-          this.puppyNextBlinkAt = t + 2.6 + (Math.cos(t * 6.4) * 0.5 + 0.5) * 2.5;
-        }
-        if (this.puppyBlinkTimer > 0) {
-          pBlink = Math.sin((1 - this.puppyBlinkTimer / 0.15) * Math.PI);
-          this.puppyBlinkTimer = Math.max(0, this.puppyBlinkTimer - dt);
-        }
-      }
-      const pLid = THREE.MathUtils.lerp(this.puppyHopTimer > 0 ? -0.35 : -1.18, 0.56, pBlink);
-      p.eyelidL.rotation.x = pLid;
-      p.eyelidR.rotation.x = pLid;
-    }
-
-    // 2. Valley Fox: swishing bushy tail, perked ears & curious glances toward Maxie
+    // 1. Valley Fox: swishing bushy tail, perked ears & curious glances toward Maxie
     if (this.valleyFox) {
       if (this.foxReactTimer > 0 && dt > 0) this.foxReactTimer = Math.max(0, this.foxReactTimer - dt);
       const foxHop = this.foxReactTimer > 0 ? Math.abs(Math.sin((1 - this.foxReactTimer / 1.4) * Math.PI * 2)) * 0.18 : 0;
