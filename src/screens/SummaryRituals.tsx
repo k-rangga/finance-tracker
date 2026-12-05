@@ -1047,6 +1047,7 @@ export function CycleStoryModal({
           reactionSeq={reactionSeq}
           treatSeq={treatSeq}
           resetCamSeq={resetCamSeq}
+          loadingLabel={isId ? 'Menyiapkan lembah Maxie…' : 'Preparing Maxie’s valley…'}
           onPetMaxie={triggerPetNote}
           onWorldTap={handleWorldTap}
           fallback={

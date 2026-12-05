@@ -19,14 +19,16 @@ type Props = {
   max: string;
   /** Payday that opened the current cycle, for the "This cycle" quick range. */
   cycleStart: string;
+  /** Currently selected named range preset (if not a custom range). */
+  activePreset?: 'today' | 'week' | 'last' | 'cycle';
   /** When true, rendered inside a portaled mobile bottom sheet with its own backdrop handling outside taps. */
   isSheet?: boolean;
-  onChange: (from: string, to: string) => void;
+  onChange: (from: string, to: string, preset?: 'cycle' | 'today' | 'week' | 'last') => void;
   onClose: () => void;
 };
 
 /** Two-month range calendar: click a start day, then an end day. Quick ranges underneath. */
-export function DateRangePicker({ from, to, min, max, cycleStart, isSheet = false, onChange, onClose }: Props) {
+export function DateRangePicker({ from, to, min, max, cycleStart, activePreset, isSheet = false, onChange, onClose }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const today = parseISO(max);
   // The right-hand month; the left one is the month before (hidden on phones).
@@ -51,8 +53,8 @@ export function DateRangePicker({ from, to, min, max, cycleStart, isSheet = fals
     };
   }, [isSheet, onClose]);
 
-  const pick = (a: string, b: string) => {
-    onChange(a < b ? a : b, a < b ? b : a);
+  const pick = (a: string, b: string, preset?: 'cycle' | 'today' | 'week' | 'last') => {
+    onChange(a < b ? a : b, a < b ? b : a, preset);
     onClose();
   };
   const click = (iso: string) => {
@@ -147,12 +149,12 @@ export function DateRangePicker({ from, to, min, max, cycleStart, isSheet = fals
   };
 
   const wk = monday(today);
-  const presets: [string, Date, Date][] = [
-    ['Today', today, today],
+  const presets: [string, Date, Date, ('cycle' | 'today' | 'week' | 'last')?][] = [
+    ['This cycle', parseISO(cycleStart), today, 'cycle'],
+    ['Today', today, today, 'today'],
     ['Yesterday', addDays(today, -1), addDays(today, -1)],
-    ['This week', wk, today],
-    ['Last week', addDays(wk, -7), addDays(wk, -1)],
-    ['This cycle', parseISO(cycleStart), today],
+    ['This week', wk, today, 'week'],
+    ['Last week', addDays(wk, -7), addDays(wk, -1), 'last'],
     ['Last 14D', addDays(today, -13), today],
     ['Last 30D', addDays(today, -29), today],
   ];
@@ -175,12 +177,13 @@ export function DateRangePicker({ from, to, min, max, cycleStart, isSheet = fals
       <div className={s.calFoot}>
         <span>{start ? 'Now pick an end date.' : 'Pick a start date, then an end date.'}</span>
         <div className={s.calPresets}>
-          {presets.map(([label, a, b]) => {
+          {presets.map(([label, a, b, preset]) => {
             // Start no earlier than your oldest transaction, unless the whole range is before it (then clipping
             // would put the start after the end and flip the range).
             const [pa, pb] = [toISO(a < parseISO(min) && b >= parseISO(min) ? parseISO(min) : a), toISO(b)];
+            const active = !start && ((preset && preset === activePreset) || (pa === from && pb === to));
             return (
-              <button key={label} type="button" className={!start && pa === from && pb === to ? s.calPresetOn : s.calPreset} onClick={() => pick(pa, pb)}>
+              <button key={label} type="button" className={active ? s.calPresetOn : s.calPreset} onClick={() => pick(pa, pb, preset)}>
                 {label}
               </button>
             );

@@ -9,10 +9,13 @@ export interface StoryEnvironmentKey {
   isChristmas: boolean;
 }
 
-/** Pure helper: derive the boot-time 3D valley environment from local date & weather mood. */
+/** Pure helper: derive the boot-time 3D valley environment from local date & weather mood, matching SummaryRituals. */
 export function buildPreloadEnvironment(date: Date, weather: WeatherMood): StoryEnvironmentKey {
+  const basePhase = resolveDayPhase(date.getHours());
+  const dayPhase: DayPhase =
+    weather === 'night' ? 'night' : weather === 'sunset' ? 'sunset' : basePhase;
   return {
-    dayPhase: resolveDayPhase(date.getHours()),
+    dayPhase,
     weather,
     isChristmas: detectSeason(date, weather) === 'christmas',
   };
@@ -125,7 +128,7 @@ export function preloadCycleStory(opts?: { weatherTimeoutMs?: number; force?: bo
       const host = getStagingHost();
       registerPageCleanup();
 
-      const scene = new CycleStoryScene(host, {
+      const scene = await CycleStoryScene.createAsync(host, {
         zeroDays: 2,
         plantStage: 1,
         plantWilted: false,
@@ -136,6 +139,7 @@ export function preloadCycleStory(opts?: { weatherTimeoutMs?: number; force?: bo
         reducedMotion,
         paused: true,
       });
+      if (!scene) return false;
 
       pooledScene = scene;
       pooledEnv = env;
@@ -195,6 +199,66 @@ export function acquireCycleStory(
 
   registerPageCleanup();
   const fresh = new CycleStoryScene(container, config);
+  pooledScene = fresh;
+  pooledEnv = requested;
+  preloaded = true;
+  return fresh;
+}
+
+/**
+ * Claim a pre-warmed 3D Cycle Story scene immediately, or build one asynchronously across
+ * idle animation frames so the page & controls remain 100% responsive during cold loads.
+ */
+export async function acquireCycleStoryAsync(
+  container: HTMLElement,
+  config: StorySceneConfig,
+  opts?: { signal?: AbortSignal; onProgress?: (progress: number) => void },
+): Promise<CycleStoryScene | null> {
+  if (preloadPromise) {
+    await preloadPromise.catch(() => false);
+    if (opts?.signal?.aborted) return null;
+  }
+
+  const requested: StoryEnvironmentKey = {
+    dayPhase: config.dayPhase,
+    weather: config.weather,
+    isChristmas: config.isChristmas,
+  };
+
+  if (
+    pooledScene &&
+    shouldReusePooledScene(pooledEnv, requested) &&
+    pooledScene.matchesEnvironment(config.dayPhase, config.weather, config.isChristmas)
+  ) {
+    const scene = pooledScene;
+    scene.attachTo(container, {
+      chapter: config.initialChapter,
+      zeroDays: config.zeroDays,
+      plantStage: config.plantStage,
+      plantWilted: config.plantWilted,
+      savingsMet: config.savingsMet,
+      reducedMotion: config.reducedMotion,
+      onPetMaxie: config.onPetMaxie,
+      onWorldTap: config.onWorldTap,
+      onReady: config.onReady,
+    });
+    opts?.onProgress?.(1);
+    return scene;
+  }
+
+  if (pooledScene) {
+    pooledScene.dispose();
+    pooledScene = null;
+    pooledEnv = null;
+  }
+
+  registerPageCleanup();
+  const fresh = await CycleStoryScene.createAsync(container, config, opts);
+  if (!fresh || opts?.signal?.aborted) {
+    fresh?.dispose();
+    return null;
+  }
+
   pooledScene = fresh;
   pooledEnv = requested;
   preloaded = true;

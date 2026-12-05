@@ -555,8 +555,13 @@ export function Activity({
       min={earliestISO}
       max={todayISO}
       cycleStart={toISO(cycle.start)}
+      activePreset={range !== 'custom' ? range : undefined}
       isSheet={phone}
-      onChange={(a, b) => setFilter({ ...filter, range: 'custom', from: a, to: b })}
+      onChange={(a, b, preset) =>
+        preset
+          ? setFilter({ ...filter, range: preset, from: undefined, to: undefined })
+          : setFilter({ ...filter, range: 'custom', from: a, to: b })
+      }
       onClose={() => setPanel(null)}
     />
   );

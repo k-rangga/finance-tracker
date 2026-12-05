@@ -63,8 +63,17 @@ export default function App() {
   });
   const { recat: fixed, links, shares, removed, installments, rules, ruleSubs, subs: picked, setOverride, setLink, setShare, setRemoved, saveError, dismissError, txRows, gmail, email, refreshImports, subscriptions, notes, journal, updates, prices, snaps, saveSnapshot, bootDestination, clearBootDestination } = useData();
   const isBooting = useIsBooting();
-  // Transactions remembers your last dates, category and search on this device.
-  const [txFilter, setTxFilterState] = useState<ActivityFilter>(() => storage.get<ActivityFilter>(KEYS.txFilter, { range: 'week', cat: '', q: '' }));
+  // Transactions opens on "This cycle" by default while remembering display preferences on this device.
+  const [txFilter, setTxFilterState] = useState<ActivityFilter>(() => {
+    const saved = storage.get<Partial<ActivityFilter> | null>(KEYS.txFilter, null);
+    return {
+      range: 'cycle',
+      cat: '',
+      q: '',
+      ...(saved?.hideTransfers !== undefined ? { hideTransfers: saved.hideTransfers } : {}),
+      ...(saved?.sort ? { sort: saved.sort } : {}),
+    };
+  });
   const setTxFilter = useCallback((f: ActivityFilter) => {
     storage.set(KEYS.txFilter, f);
     setTxFilterState(f);

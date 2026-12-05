@@ -181,6 +181,11 @@ export interface StorySceneConfig {
   onReady?: () => void;
 }
 
+export interface StorySceneCreateOptions {
+  signal?: AbortSignal;
+  onProgress?: (progress: number) => void;
+}
+
 interface ChapterCamera {
   camPos: THREE.Vector3;
   target: THREE.Vector3;
@@ -463,20 +468,44 @@ interface RabbitAnim {
   rz: number;
 }
 
-/** Detect software WebGL renderers (SwiftShader / llvmpipe / Mesa) via WebGL renderer string, never UA. */
-function detectSoftwareWebGL(): boolean {
+/** Detect software WebGL renderers (SwiftShader / llvmpipe / Mesa) on an active context (avoids throwaway contexts). */
+function isSoftwareWebGLContext(gl: WebGLRenderingContext | WebGL2RenderingContext | null): boolean {
+  if (!gl) return true;
   try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2') || probe.getContext('webgl');
-    if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const rendererStr = String(
       ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
     );
     return /swiftshader|llvmpipe|softpipe|mesa offscreen|angle.*swiftshader/i.test(rendererStr);
   } catch {
-    return true;
+    return false;
   }
+}
+
+/** Yield back to the browser paint + event loop so taps, Close button, and animations stay 100% responsive. */
+function yieldToBrowser(): Promise<void> {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const fallback = typeof setTimeout === 'function' ? setTimeout(finish, 40) : null;
+    const clearFallbackAndResolve = () => {
+      if (fallback !== null && typeof clearTimeout === 'function') clearTimeout(fallback);
+      if (typeof setTimeout === 'function') setTimeout(finish, 0);
+      else finish();
+    };
+    if (typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+      requestAnimationFrame(clearFallbackAndResolve);
+    } else if (typeof setTimeout === 'function') {
+      if (fallback !== null && typeof clearTimeout === 'function') clearTimeout(fallback);
+      setTimeout(finish, 0);
+    } else {
+      finish();
+    }
+  });
 }
 
 function createSoftMistTexture(): THREE.CanvasTexture | null {
@@ -504,23 +533,24 @@ export class CycleStoryScene {
   private container: HTMLElement;
   private config: StorySceneConfig;
   private isSoftwareGl: boolean;
+  private isCompactDevice: boolean;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
-  private envRT: THREE.WebGLRenderTarget;
-  private textures: StoryTextureSet;
+  private envRT!: THREE.WebGLRenderTarget;
+  private textures!: StoryTextureSet;
 
   // Lights & Atmosphere
   private sunLight: THREE.DirectionalLight;
   private baseSunIntensity = 2.0;
-  private fireLight: THREE.PointLight;
-  private lanternLight: THREE.PointLight;
+  private fireLight!: THREE.PointLight;
+  private lanternLight!: THREE.PointLight;
   private trailLanternLights: THREE.PointLight[] = [];
   private trailLanternMats: THREE.MeshStandardMaterial[] = [];
   private lanternPivots: THREE.Group[] = [];
   private fog: THREE.FogExp2;
-  private starMat: THREE.PointsMaterial;
+  private starMat!: THREE.PointsMaterial;
   private starSpriteTex: THREE.CanvasTexture | null = null;
   private sunCoronaTex: THREE.CanvasTexture | null = null;
   private dustSpriteTex: THREE.CanvasTexture | null = null;
@@ -536,7 +566,7 @@ export class CycleStoryScene {
   private precipMesh: THREE.InstancedMesh | null = null;
   private precipDrops: PrecipDrop[] = [];
   private precipKind: 'none' | 'rain' | 'snow' = 'none';
-  private smokeMesh: THREE.InstancedMesh;
+  private smokeMesh!: THREE.InstancedMesh;
   private smokePuffs: SmokePuff[] = [];
   private fireOrigin = new THREE.Vector3();
   private lilyPads: LilyPadAnim[] = [];
@@ -558,26 +588,26 @@ export class CycleStoryScene {
   private meteorDir = new THREE.Vector3();
 
   // Hero animated subjects
-  private maxie: MaxieRig;
-  private flames: THREE.Mesh[];
-  private emberMat: THREE.MeshStandardMaterial;
-  private tentInteriorMat: THREE.MeshStandardMaterial;
-  private lanternGlowMat: THREE.MeshStandardMaterial;
-  private meadowPlant: THREE.Group;
-  private cairnGroup: THREE.Group;
+  private maxie!: MaxieRig;
+  private flames!: THREE.Mesh[];
+  private emberMat!: THREE.MeshStandardMaterial;
+  private tentInteriorMat!: THREE.MeshStandardMaterial;
+  private lanternGlowMat!: THREE.MeshStandardMaterial;
+  private meadowPlant!: THREE.Group;
+  private cairnGroup!: THREE.Group;
   private worldObstacles: CircleObstacle[] = [];
 
   // Instanced motes & celebration burst sparks
-  private moteMesh: THREE.InstancedMesh;
+  private moteMesh!: THREE.InstancedMesh;
   private motes: MoteParticle[] = [];
-  private sparkMesh: THREE.InstancedMesh;
-  private sparkMat: THREE.MeshBasicMaterial;
+  private sparkMesh!: THREE.InstancedMesh;
+  private sparkMat!: THREE.MeshBasicMaterial;
   private sparkOrigins: THREE.Vector3[] = [];
   private sparkVels: THREE.Vector3[] = [];
   private sparkLife = 0;
 
   // Interactive tossed dog treat biscuit, natural catch-chew-swallow & body fattening / low-float state
-  private treatMesh: THREE.Group;
+  private treatMesh!: THREE.Group;
   private treatState: 'idle' | 'flight' | 'chew' | 'swallow' = 'idle';
   private treatTimer = 0;
   private readonly treatFlightDuration = 0.72;
@@ -680,9 +710,10 @@ export class CycleStoryScene {
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private downPos = { x: 0, y: 0 };
-  private onPointerDownBound: (e: PointerEvent) => void;
-  private onPointerUpBound: (e: PointerEvent) => void;
-  private onPointerMoveBound: (e: PointerEvent) => void;
+  private onPointerDownBound?: (e: PointerEvent) => void;
+  private onPointerUpBound?: (e: PointerEvent) => void;
+  private onPointerMoveBound?: (e: PointerEvent) => void;
+  private pointerListenersAttached = false;
 
   // Pre-allocated scratch math objects (zero GC in loop)
   private tmpObj = new THREE.Object3D();
@@ -697,26 +728,28 @@ export class CycleStoryScene {
   private campPos = new THREE.Vector3();
   private meadowPos = new THREE.Vector3();
 
-  constructor(container: HTMLElement, config: StorySceneConfig) {
+  constructor(container: HTMLElement, config: StorySceneConfig, deferInit = false) {
     this.container = container;
     this.config = config;
     this.chapter = Math.max(0, Math.min(CHAPTER_CAMERAS.length - 1, config.initialChapter));
-    this.isSoftwareGl = detectSoftwareWebGL();
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
     this.isPortrait = width / height < 0.85;
+    this.isCompactDevice = width < 760 || (typeof window !== 'undefined' && window.innerWidth < 760);
 
     const day = DAY_LIGHTING[config.dayPhase];
     const chCam = CHAPTER_CAMERAS[this.chapter];
 
-    // 1. Renderer setup with warm ACES tone mapping + software WebGL guard
+    // 1. Renderer setup with warm ACES tone mapping + single-context software WebGL guard
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
     });
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, 1.75));
+    this.isSoftwareGl = isSoftwareWebGLContext(this.renderer.getContext());
+    const maxDpr = this.isCompactDevice ? 1.5 : 1.75;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(width, height, false);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -730,21 +763,13 @@ export class CycleStoryScene {
     }
     container.appendChild(this.renderer.domElement);
 
-    // 2. Scene, Fog & Studio RoomEnvironment IBL scaled to actual time of day
+    // 2. Scene & Fog scaled to actual time of day
     this.computeChapterSky(day, chCam, this.desiredSky);
 
     this.scene = new THREE.Scene();
     this.scene.background = this.desiredSky.clone();
     this.fog = new THREE.FogExp2(this.desiredSky.getHex(), day.fogDensity);
     this.scene.fog = this.fog;
-
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRT = pmrem.fromScene(roomEnv, 0.04);
-    this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = day.envIntensity;
-    roomEnv.dispose();
-    pmrem.dispose();
 
     // 3. Camera & OrbitControls (responsive portrait mobile framing)
     this.camera = new THREE.PerspectiveCamera(this.isPortrait ? 50 : 44, width / height, 0.15, 140);
@@ -765,17 +790,15 @@ export class CycleStoryScene {
     });
     this.controls.update();
 
-    // 4. Cached fast procedural textures
-    this.textures = createStoryTextures(this.renderer);
-
-    // 5. Warm daytime-matched lights (1024px fast soft shadows with tight frustum)
+    // 4. Warm daytime-matched lights (512px on compact screens, 1024px on desktop)
     this.baseSunIntensity = day.sunIntensity;
     this.sunLight = new THREE.DirectionalLight(day.sunColor, day.sunIntensity);
     this.sunLight.position.copy(day.sunPos);
     this.sunLight.target.position.copy(chCam.target);
     this.sunLight.castShadow = !this.isSoftwareGl;
     if (!this.isSoftwareGl) {
-      this.sunLight.shadow.mapSize.set(1024, 1024);
+      const shadowSize = this.isCompactDevice ? 512 : 1024;
+      this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
       this.sunLight.shadow.camera.near = 2;
       this.sunLight.shadow.camera.far = 52;
       const d = 14;
@@ -791,12 +814,129 @@ export class CycleStoryScene {
     const hemiLight = new THREE.HemisphereLight(day.hemiSky, day.hemiGround, day.hemiIntensity);
     this.scene.add(hemiLight);
 
-    // 6. Build Continuous 3D Valley World & Living Weather/Scenery
+    // 5. Responsive ResizeObserver
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(this.container);
+
+    if (deferInit) {
+      return;
+    }
+
+    this.initEnvironmentAndTextures(day);
+    this.initTerrainAndAtmosphere(day);
+    const { pinePlacements, flowerPlacements } = this.initForestAndFoliage();
+    this.initGroundAndProps(pinePlacements, flowerPlacements);
+    this.initLandmarksAndWildlife(day, chCam);
+    this.initCharactersAndInteraction(day);
+    this.finalizeSync();
+  }
+
+  /** Build the 3D valley progressively across idle/animation frames so the UI stays 100% clickable at all times. */
+  public static async createAsync(
+    container: HTMLElement,
+    config: StorySceneConfig,
+    opts?: StorySceneCreateOptions,
+  ): Promise<CycleStoryScene | null> {
+    if (opts?.signal?.aborted) return null;
+    const scene = new CycleStoryScene(container, config, true);
+    try {
+      const aborted = () => Boolean(opts?.signal?.aborted || scene.disposed);
+      const day = DAY_LIGHTING[config.dayPhase];
+      const chCam = CHAPTER_CAMERAS[scene.chapter];
+
+      opts?.onProgress?.(0.12);
+      await yieldToBrowser();
+      if (aborted()) {
+        scene.dispose();
+        return null;
+      }
+
+      scene.initEnvironmentAndTextures(day);
+      opts?.onProgress?.(0.26);
+      await yieldToBrowser();
+      if (aborted()) {
+        scene.dispose();
+        return null;
+      }
+
+      scene.initTerrainAndAtmosphere(day);
+      opts?.onProgress?.(0.42);
+      await yieldToBrowser();
+      if (aborted()) {
+        scene.dispose();
+        return null;
+      }
+
+      const { pinePlacements, flowerPlacements } = scene.initForestAndFoliage();
+      opts?.onProgress?.(0.56);
+      await yieldToBrowser();
+      if (aborted()) {
+        scene.dispose();
+        return null;
+      }
+
+      scene.initGroundAndProps(pinePlacements, flowerPlacements);
+      opts?.onProgress?.(0.7);
+      await yieldToBrowser();
+      if (aborted()) {
+        scene.dispose();
+        return null;
+      }
+
+      scene.initLandmarksAndWildlife(day, chCam);
+      opts?.onProgress?.(0.82);
+      await yieldToBrowser();
+      if (aborted()) {
+        scene.dispose();
+        return null;
+      }
+
+      scene.initCharactersAndInteraction(day);
+      opts?.onProgress?.(0.92);
+      await yieldToBrowser();
+      if (aborted()) {
+        scene.dispose();
+        return null;
+      }
+
+      await scene.finalizeAsync(opts?.signal);
+      if (aborted()) {
+        scene.dispose();
+        return null;
+      }
+
+      opts?.onProgress?.(1);
+      scene.config.onReady?.();
+      if (!scene.paused) {
+        scene.scheduleNextFrame();
+      }
+      return scene;
+    } catch (err) {
+      scene.dispose();
+      throw err;
+    }
+  }
+
+  private initEnvironmentAndTextures(day: DayLighting) {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    this.envRT = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = day.envIntensity;
+    roomEnv.dispose();
+    pmrem.dispose();
+
+    this.textures = createStoryTextures(this.renderer);
+  }
+
+  private initTerrainAndAtmosphere(day: DayLighting) {
     this.buildTerrainAndLake(day);
     this.starMat = this.buildSkyAndStars(day);
     this.buildDriftingClouds(day);
     this.buildPrecipitation();
+  }
 
+  private initForestAndFoliage(): { pinePlacements: PinePlacement[]; flowerPlacements: WildflowerPlacement[] } {
     const pinePlacements = this.buildInstancedPineForest();
     this.worldObstacles = [
       ...STATIC_WORLD_OBSTACLES,
@@ -809,14 +949,19 @@ export class CycleStoryScene {
       })),
     ];
     const flowerPlacements = this.buildInstancedWildflowers(pinePlacements);
+    return { pinePlacements, flowerPlacements };
+  }
+
+  private initGroundAndProps(pinePlacements: readonly PinePlacement[], flowerPlacements: readonly WildflowerPlacement[]) {
     this.buildInstancedShrubs(pinePlacements, flowerPlacements);
     this.buildInstancedGrassAndPebbles();
     this.buildBreezeSeeds();
     this.buildValleyProps();
     this.buildLakesideReeds();
     this.buildTrailJumpHurdles();
+  }
 
-    // 7. Place Hero Landmarks across the 4 chapters
+  private initLandmarksAndWildlife(day: DayLighting, chCam: ChapterCamera) {
     const landmarks = this.buildLandmarks(day, chCam);
     this.flames = landmarks.flames;
     this.emberMat = landmarks.emberMat;
@@ -834,17 +979,19 @@ export class CycleStoryScene {
     this.smokeMesh = this.buildCampfireSmoke();
     this.buildLivingWildlife();
     this.buildWorldLivelinessAndProxies();
+  }
 
-    // 8. Build Articulated Maxie Husky with blended fur coat & 4-joint canine legs
-    this.maxie = createMaxieHusky(this.textures, config.isChristmas);
+  private initCharactersAndInteraction(day: DayLighting) {
+    // Articulated Maxie Husky with blended fur coat & 4-joint canine legs
+    this.maxie = createMaxieHusky(this.textures, this.config.isChristmas);
     this.maxie.root.rotation.order = 'YXZ';
     this.scene.add(this.maxie.root);
     this.snapMaxieToChapter(this.chapter);
 
-    // 8b. Build Valley Companions (Fox Den + Roaming Fox, Camp Cat, Doe & Fawn, Ducklings, Squirrel) & Lived-in Props
-    this.buildCompanionsAndLivedInProps(config.dayPhase === 'night');
+    // Valley Companions (Fox Den + Roaming Fox, Camp Cat, Doe & Fawn, Ducklings, Squirrel) & Lived-in Props
+    this.buildCompanionsAndLivedInProps(this.config.dayPhase === 'night');
 
-    // 9. Build Calm Atmospheric Motes / Fireflies & Joy Spark Burst
+    // Calm Atmospheric Motes / Fireflies & Joy Spark Burst
     this.moteMesh = this.buildAtmosphericMotes(day.moteColor);
     const sparks = this.buildJoySparks();
     this.sparkMesh = sparks.mesh;
@@ -854,7 +1001,10 @@ export class CycleStoryScene {
     this.treatMesh.visible = false;
     this.scene.add(this.treatMesh);
 
-    // 10. Pointer interaction (Maxie pet/belly-rub + Campfire stoke + Mirror Lake splash)
+    this.attachPointerListeners();
+  }
+
+  private attachPointerListeners() {
     this.raycaster.layers.set(1);
     this.onPointerDownBound = (e: PointerEvent) => {
       this.downPos.x = e.clientX;
@@ -924,13 +1074,11 @@ export class CycleStoryScene {
     dom.addEventListener('pointerdown', this.onPointerDownBound);
     dom.addEventListener('pointermove', this.onPointerMoveBound);
     dom.addEventListener('pointerup', this.onPointerUpBound);
+    this.pointerListenersAttached = true;
+  }
 
-    // 11. Responsive ResizeObserver
-    this.resizeObserver = new ResizeObserver(() => this.handleResize());
-    this.resizeObserver.observe(this.container);
-
-    // Pre-compile all GPU shaders & render warmup frame 0 so opening is instant
-    this.paused = Boolean(config.paused);
+  private finalizeSync() {
+    this.paused = Boolean(this.config.paused);
     this.lastFrameMs = performance.now();
     this.animateMaxie(0, 0);
     this.animateCompanions(0, 0);
@@ -940,6 +1088,22 @@ export class CycleStoryScene {
     if (!this.paused) {
       this.scheduleNextFrame();
     }
+  }
+
+  private async finalizeAsync(signal?: AbortSignal) {
+    this.paused = Boolean(this.config.paused);
+    this.lastFrameMs = performance.now();
+    this.animateMaxie(0, 0);
+    this.animateCompanions(0, 0);
+    if (typeof this.renderer.compileAsync === 'function') {
+      await this.renderer.compileAsync(this.scene, this.camera);
+    } else {
+      this.renderer.compile(this.scene, this.camera);
+    }
+    if (signal?.aborted || this.disposed) return;
+    await yieldToBrowser();
+    if (signal?.aborted || this.disposed) return;
+    this.renderer.render(this.scene, this.camera);
   }
 
   private computeChapterSky(day: DayLighting, ch: ChapterCamera, out: THREE.Color) {
@@ -1034,6 +1198,7 @@ export class CycleStoryScene {
          diffuseColor.rgb += uFoamColor * glint;`,
       );
     };
+    lakeMat.customProgramCacheKey = () => 'story-mirror-lake-v1';
     const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
     lakeMesh.position.set(LAKE_CENTER_X, WATER_LEVEL, LAKE_CENTER_Z);
     lakeMesh.receiveShadow = true;
@@ -1358,13 +1523,19 @@ export class CycleStoryScene {
     this.precipMesh = mesh;
   }
 
-  /** Attach lightweight GPU vertex wind sway to instanced foliage / wildflowers / reeds. */
+  /** Attach lightweight GPU vertex wind sway to instanced foliage / wildflowers / reeds with a shared shader program key. */
   private attachWindSway(mat: THREE.MeshStandardMaterial, minHeight: number, strength: number) {
     const uniforms = this.windUniforms;
+    const minYUniform = { value: minHeight };
+    const strengthUniform = { value: strength };
     mat.onBeforeCompile = shader => {
       shader.uniforms.uTime = uniforms.uTime;
       shader.uniforms.uWind = uniforms.uWind;
-      shader.vertexShader = 'uniform float uTime;\nuniform float uWind;\n' + shader.vertexShader;
+      shader.uniforms.uWindMinY = minYUniform;
+      shader.uniforms.uWindStrength = strengthUniform;
+      shader.vertexShader =
+        'uniform float uTime;\nuniform float uWind;\nuniform float uWindMinY;\nuniform float uWindStrength;\n' +
+        shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -1374,11 +1545,12 @@ export class CycleStoryScene {
            float wPhase = 0.0;
          #endif
          float wWave = sin(uTime * 1.15 + wPhase) * 0.7 + sin(uTime * 2.05 + wPhase * 1.6) * 0.3;
-         float wBend = max(0.0, transformed.y - ${minHeight.toFixed(2)}) * ${strength.toFixed(4)} * uWind;
+         float wBend = max(0.0, transformed.y - uWindMinY) * uWindStrength * uWind;
          transformed.x += wWave * wBend;
          transformed.z += wWave * wBend * 0.45;`,
       );
     };
+    mat.customProgramCacheKey = () => 'story-wind-sway-v1';
   }
 
   private buildInstancedPineForest(): PinePlacement[] {
@@ -1624,7 +1796,7 @@ export class CycleStoryScene {
     });
     this.attachWindSway(grassMat, 0.015, 0.24);
 
-    const grassTarget = this.isSoftwareGl ? 450 : 1450;
+    const grassTarget = this.isSoftwareGl ? 450 : this.isCompactDevice ? 680 : 1450;
     const grassMatrices: THREE.Matrix4[] = [];
     const grassColors: THREE.Color[] = [];
     const dummy = new THREE.Object3D();
@@ -1680,7 +1852,7 @@ export class CycleStoryScene {
     const pebbleGeo = new THREE.DodecahedronGeometry(0.062, 0);
     pebbleGeo.scale(1.15, 0.55, 0.92);
     const pebbleMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0.02 });
-    const pebbleTarget = this.isSoftwareGl ? 60 : 160;
+    const pebbleTarget = this.isSoftwareGl ? 60 : this.isCompactDevice ? 95 : 160;
     const pebbleMats: THREE.Matrix4[] = [];
     const pebbleCols: THREE.Color[] = [];
     const cSlate = new THREE.Color('#7d7c76');
@@ -4866,22 +5038,25 @@ export class CycleStoryScene {
     this.disposed = true;
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     if (this.timeoutId !== null) clearTimeout(this.timeoutId);
-    this.resizeObserver.disconnect();
+    this.resizeObserver?.disconnect();
 
-    const dom = this.renderer.domElement;
-    dom.removeEventListener('pointerdown', this.onPointerDownBound);
-    dom.removeEventListener('pointermove', this.onPointerMoveBound);
-    dom.removeEventListener('pointerup', this.onPointerUpBound);
+    const dom = this.renderer?.domElement;
+    if (dom && this.pointerListenersAttached) {
+      if (this.onPointerDownBound) dom.removeEventListener('pointerdown', this.onPointerDownBound);
+      if (this.onPointerMoveBound) dom.removeEventListener('pointermove', this.onPointerMoveBound);
+      if (this.onPointerUpBound) dom.removeEventListener('pointerup', this.onPointerUpBound);
+      this.pointerListenersAttached = false;
+    }
 
-    this.controls.dispose();
-    this.textures.dispose();
+    this.controls?.dispose();
+    this.textures?.dispose();
     this.mistTex?.dispose();
     this.starSpriteTex?.dispose();
     this.sunCoronaTex?.dispose();
     this.dustSpriteTex?.dispose();
-    this.envRT.dispose();
+    this.envRT?.dispose();
 
-    this.scene.traverse(obj => {
+    this.scene?.traverse(obj => {
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
       const mat = mesh.material;
@@ -4892,8 +5067,8 @@ export class CycleStoryScene {
       }
     });
 
-    this.renderer.dispose();
-    if (dom.parentElement === this.container) {
+    this.renderer?.dispose();
+    if (dom && dom.parentElement === this.container) {
       this.container.removeChild(dom);
     }
   }

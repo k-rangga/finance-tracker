@@ -11,6 +11,12 @@ test('buildPreloadEnvironment derives accurate dayPhase and Christmas flag from 
 
   const xmasSunset = buildPreloadEnvironment(new Date(2026, 11, 20, 17, 45), 'cloudy');
   assert.deepEqual(xmasSunset, { dayPhase: 'sunset', weather: 'cloudy', isChristmas: true });
+
+  const weatherSunset = buildPreloadEnvironment(new Date(2026, 6, 15, 16, 40), 'sunset');
+  assert.deepEqual(weatherSunset, { dayPhase: 'sunset', weather: 'sunset', isChristmas: false });
+
+  const weatherNight = buildPreloadEnvironment(new Date(2026, 6, 15, 18, 45), 'night');
+  assert.deepEqual(weatherNight, { dayPhase: 'night', weather: 'night', isChristmas: false });
 });
 
 test('shouldReusePooledScene matches identical environments and invalidates on dayPhase, weather, or season change', () => {

@@ -9001,6 +9001,65 @@ button.sxTile:active:not(:disabled),
   height: 100%;
   touch-action: none;
 }
+.storyLoadingWrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding-bottom: 112px;
+  pointer-events: none;
+}
+.storyLoadingPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 15px;
+  border-radius: 999px;
+  background: rgba(29, 24, 20, 0.72);
+  border: 1px solid rgba(255, 247, 236, 0.16);
+  color: rgba(251, 246, 238, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+}
+.storyLoadingSpinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid rgba(251, 246, 238, 0.24);
+  border-top-color: rgba(251, 246, 238, 0.94);
+  animation: storySpin 0.85s linear infinite;
+  flex: none;
+}
+@keyframes storySpin {
+  to { transform: rotate(360deg); }
+}
+.storyLoadingMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.storyLoadingText {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+.storyLoadingTrack {
+  width: 148px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: rgba(251, 246, 238, 0.16);
+  overflow: hidden;
+}
+.storyLoadingFill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(235, 186, 134, 0.9), rgba(251, 246, 238, 0.95));
+  transform-origin: left center;
+  transition: transform 140ms ease-out;
+}
 .storyTop {
   position: relative;
   z-index: 2;
