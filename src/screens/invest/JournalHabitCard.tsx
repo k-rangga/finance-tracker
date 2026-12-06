@@ -5,11 +5,11 @@ import { storage } from '../../lib/storage';
 import { C, plInk } from '../../lib/tokens';
 import type { HabitDay, JournalHabitGrid } from './journalHabit';
 
-const HABIT_COLLAPSE_KEY = 'maxie.journalHabitCollapsed';
+const HABIT_EXPANDED_KEY = 'maxie.journalHabitExpanded';
 
 /**
- * Isolated, memoized Daily Journal Habit Card + Today's Unjournaled Nudge.
- * Owns `hoveredDay` locally so hovering across heatmap squares never re-renders the entry list.
+ * Isolated, memoized Daily Journal Habit Strip + Expandable Heatmap + Today's Unjournaled Nudge.
+ * Defaults to a sleek 1-line strip above the Substack feed and expands into a crisp 12px GitHub grid.
  */
 export const JournalHabitCard = memo(function JournalHabitCard({
   habit,
@@ -41,12 +41,12 @@ export const JournalHabitCard = memo(function JournalHabitCard({
   onPreloadEditor?: () => void;
 }) {
   const [hoveredDay, setHoveredDay] = useState<HabitDay | null>(null);
-  const [collapsed, setCollapsed] = useState(() => storage.getRaw(HABIT_COLLAPSE_KEY) === '1');
+  const [expanded, setExpanded] = useState(() => storage.getRaw(HABIT_EXPANDED_KEY) === '1');
 
-  const toggleCollapsed = () => {
-    setCollapsed(prev => {
+  const toggleExpanded = () => {
+    setExpanded(prev => {
       const next = !prev;
-      storage.setRaw(HABIT_COLLAPSE_KEY, next ? '1' : '0');
+      storage.setRaw(HABIT_EXPANDED_KEY, next ? '1' : '0');
       return next;
     });
   };
@@ -58,36 +58,50 @@ export const JournalHabitCard = memo(function JournalHabitCard({
           <button
             type="button"
             className={s.subHabitTitleBtn}
-            aria-expanded={!collapsed}
-            onClick={toggleCollapsed}
+            aria-expanded={expanded}
+            onClick={toggleExpanded}
           >
-            <strong>Daily journal habit</strong>
+            <strong>Daily habit</strong>
             <Icon
               d={IC.chevDown}
               size={13}
               color={C.textMuted}
-              style={{ transform: collapsed ? 'rotate(-90deg)' : 'none', transition: 'transform 140ms ease' }}
+              style={{ transform: expanded ? 'none' : 'rotate(-90deg)', transition: 'transform 140ms ease' }}
             />
           </button>
           <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>
             {habit.currentStreak > 0 ? `${habit.currentStreak}d streak · ` : ''}
-            {habit.totalActiveDays} {habit.totalActiveDays === 1 ? 'day' : 'days'} logged
+            {habit.totalActiveDays} {habit.totalActiveDays === 1 ? 'day' : 'days'}
           </span>
-          {collapsed && habit.last7Days.length > 0 && (
+          {!expanded && habit.last7Days.length > 0 && (
             <span className={s.subHabitMiniDots} aria-label="Last 7 days journal activity">
               {habit.last7Days.map(day => (
-                <span
+                <button
                   key={day.iso}
-                  className={s.subHabitMiniDot}
+                  type="button"
+                  disabled={day.future}
+                  className={s.subHabitMiniDotBtn}
                   data-level={day.level}
                   data-today={day.iso === habit.todayIso || undefined}
-                  title={`${day.label}: ${
+                  data-selected={selectedDate === day.iso || undefined}
+                  aria-label={`${day.label}: ${
                     day.digitalCount > 0
                       ? `${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'}`
                       : day.paper
                         ? 'Logged on paper'
                         : 'No log'
                   }`}
+                  title={`${day.label}: ${
+                    day.digitalCount > 0
+                      ? `${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'} (click to filter)`
+                      : day.paper
+                        ? 'Logged on paper (click to unmark)'
+                        : 'No log (click to mark paper)'
+                  }`}
+                  onClick={() => {
+                    if (day.digitalCount > 0) onSelectDate(selectedDate === day.iso ? null : day.iso);
+                    else onTogglePaper(day.iso);
+                  }}
                 />
               ))}
             </span>
@@ -95,7 +109,7 @@ export const JournalHabitCard = memo(function JournalHabitCard({
         </div>
 
         <div className={s.subHabitControls}>
-          {!collapsed && (
+          {expanded && (
             <div className={s.sxMiniSeg} role="group" aria-label="Habit history range">
               <button type="button" aria-pressed={rangeWeeks === 20} onClick={() => onRangeWeeksChange(20)}>
                 4M
@@ -118,19 +132,19 @@ export const JournalHabitCard = memo(function JournalHabitCard({
         </div>
       </div>
 
-      {!collapsed && (
+      {expanded && (
         <>
           <div className={s.subHabitBody}>
             <div className={s.subHabitWeekdays} aria-hidden="true">
-              <span>M</span>
-              <span>W</span>
-              <span>F</span>
+              <span style={{ gridRow: 1 }}>M</span>
+              <span style={{ gridRow: 3 }}>W</span>
+              <span style={{ gridRow: 5 }}>F</span>
             </div>
             <div className={s.subHabitScroll}>
-              <div className={s.subHabitInner} data-compact={rangeWeeks === 20 ? '1' : undefined}>
+              <div className={s.subHabitInner}>
                 <div
                   className={s.subHabitMonths}
-                  style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(11px, 1fr))` }}
+                  style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, 12px)` }}
                 >
                   {habit.months.map(m => (
                     <span
@@ -144,7 +158,7 @@ export const JournalHabitCard = memo(function JournalHabitCard({
                 </div>
                 <div
                   className={s.subHabitGrid}
-                  style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(11px, 1fr))` }}
+                  style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, 12px)` }}
                   role="grid"
                   aria-label="Journal activity heatmap"
                 >
@@ -211,17 +225,14 @@ export const JournalHabitCard = memo(function JournalHabitCard({
                       : 'No log · click to mark paper'}
               </span>
             ) : (
-              <>
-                <span className={s.subHabitLegend}>
-                  <span>Less</span>
-                  <span className={s.subHabitLegendSq} data-level={0} />
-                  <span className={s.subHabitLegendSq} data-level={1} />
-                  <span className={s.subHabitLegendSq} data-level={2} />
-                  <span className={s.subHabitLegendSq} data-level={3} />
-                  <span>More</span>
-                </span>
-                <span>Click active days to filter · empty days for paper</span>
-              </>
+              <span className={s.subHabitLegend}>
+                <span>Less</span>
+                <span className={s.subHabitLegendSq} data-level={0} />
+                <span className={s.subHabitLegendSq} data-level={1} />
+                <span className={s.subHabitLegendSq} data-level={2} />
+                <span className={s.subHabitLegendSq} data-level={3} />
+                <span>More</span>
+              </span>
             )}
           </div>
         </>

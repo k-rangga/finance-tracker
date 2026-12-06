@@ -77,7 +77,7 @@ export function Progress({ today, snaps }: { today: Date; snaps: Snap[] }) {
           <h2 className={s.h2}>Value vs contributions</h2>
           <span className={s.caption}>Stocks & crypto positions, from your weekly price updates</span>
         </div>
-        <div style={{ display: 'flex', gap: 4, background: C.bg, borderRadius: 999, padding: 4 }} role="group" aria-label="Range">
+        <div className={s.sxMiniSeg} role="group" aria-label="Range">
           {(['3M', '6M', 'YTD', '1Y', 'All'] as Range[]).map(k => (
             <button
               key={k}
@@ -86,17 +86,6 @@ export function Progress({ today, snaps }: { today: Date; snaps: Snap[] }) {
               onClick={() => {
                 setRg(k);
                 setHov(null);
-              }}
-              style={{
-                fontSize: 14,
-                fontWeight: 600,
-                padding: '8px 14px',
-                minHeight: 40,
-                borderRadius: 999,
-                border: 'none',
-                background: rg === k ? C.surface : 'transparent',
-                color: rg === k ? C.clayInk : C.textMuted,
-                boxShadow: rg === k ? '0 1px 3px rgba(23,32,27,.12)' : 'none',
               }}
             >
               {k}

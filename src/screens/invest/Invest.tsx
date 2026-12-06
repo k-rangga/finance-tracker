@@ -33,7 +33,7 @@ import { allTrades, needsReview, type AnyTrade, type Source } from './trades';
 import { buildEntriesByTradeKey, summarizeLinkedTrades } from './tradeJournal';
 import { AttachToJournalModal } from './TradeLinkPicker';
 import { QuickReview } from './QuickReview';
-import { JournalFeed } from './JournalFeed';
+import { JournalFeed, preloadJournalEditor, type JournalHeaderAction } from './JournalFeed';
 import { clearJournalHash, parseJournalHash, pushJournalHash } from './journalRoute';
 import { Select } from '../../components/Select';
 import { usd } from '../../lib/perps';
@@ -44,6 +44,7 @@ import { storage } from '../../lib/storage';
 type View = 'portfolio' | 'trades' | 'journal' | 'insights';
 type Status = 'all' | 'open' | 'closed';
 type Period = 'all' | 'year' | '30' | '7';
+type InsightsScope = 'all' | Source;
 const WORLD_KEY = 'moneyTracker.investWorld';
 const WORLDS: [Source, string, string][] = [
   ['manual', 'Stocks & crypto', 'var(--category-1)'],
@@ -73,6 +74,31 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
   const journal = useMemo(() => stored.map(t => effectiveTrade(t, updates)), [stored, updates]);
   const [editing, setEditing] = useState<Trade | null>(null);
   const [world, setWorldState] = useState<Source>(() => (storage.getRaw(WORLD_KEY) === 'perp' ? 'perp' : 'manual'));
+  const [insightsScope, setInsightsScope] = useState<InsightsScope>('all');
+  const [jTemplatesOpen, setJTemplatesOpen] = useState(false);
+  const jTemplatesRef = useRef<HTMLDivElement>(null);
+  const [journalAction, setJournalAction] = useState<{ kind: JournalHeaderAction; seq: number } | null>(null);
+  const triggerJournalAction = useCallback((kind: JournalHeaderAction) => {
+    setJTemplatesOpen(false);
+    setJournalAction(prev => ({ kind, seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
+  useEffect(() => {
+    if (!jTemplatesOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (jTemplatesRef.current && !jTemplatesRef.current.contains(e.target as Node)) {
+        setJTemplatesOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setJTemplatesOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [jTemplatesOpen]);
   const setWorld = (w: Source) => {
     storage.setRaw(WORLD_KEY, w);
     setWorldState(w);
@@ -325,14 +351,40 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
   const status_ = perps
     ? hl.error || (hl.state?.syncedAt ? `Synced ${new Date(hl.state.syncedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : '')
     : quoteMsg || px.text;
-  const refreshing = perps ? hl.syncing : quoting;
-  const refresh = () => (perps ? void hl.sync() : void refreshPrices());
+  const refreshing = view === 'insights' && insightsScope === 'all' ? quoting || hl.syncing : perps ? hl.syncing : quoting;
+  const refresh = () => {
+    if (view === 'insights' && insightsScope === 'all') {
+      void refreshPrices();
+      void hl.sync();
+    } else if (perps) {
+      void hl.sync();
+    } else {
+      void refreshPrices();
+    }
+  };
+  const insightItems = insightsScope === 'all' ? items : items.filter(t => t.source === insightsScope);
+  const insightMoney = (idr: number, signed = false) =>
+    insightsScope === 'perp' ? usd(idr / settings.fxRate, signed) : dS(idr, signed);
+  const activePerpOnly = view === 'insights' ? insightsScope === 'perp' : perps;
+  const insightRealizedYear = insightItems
+    .filter(t => t.closed && t.closed.getFullYear() === year)
+    .reduce((a, t) => a + t.pnl, 0);
+  const allOpenTotal = P.upl + hlOpen * settings.fxRate;
+  const activeStrip =
+    view === 'insights' && insightsScope === 'all'
+      ? [
+          { label: 'All accounts', value: dS(allAccounts) },
+          { label: 'Open', value: dS(allOpenTotal, true), ink: plInk(allOpenTotal) },
+          { label: `Realised ${year}`, value: dS(insightRealizedYear, true), ink: plInk(insightRealizedYear) },
+        ]
+      : strip;
+  const curMonthLabel = new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 
   return (
     <div className={s.fadeReveal} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Current portfolio & daily history, account trades, editorial journal, and insights. */}
       <div className={s.invHead}>
-        {(view === 'trades' || view === 'insights') && (
+        {view === 'trades' && (
           <div className={s.pills} role="group" aria-label="Account">
             {WORLDS.map(([k, label, ink]) => (
               <button
@@ -355,6 +407,34 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
             ))}
           </div>
         )}
+        {view === 'insights' && (
+          <div className={s.pills} role="group" aria-label="Account scope">
+            <button
+              type="button"
+              aria-pressed={insightsScope === 'all'}
+              className={insightsScope === 'all' ? s.optOn : s.opt}
+              onClick={() => setInsightsScope('all')}
+            >
+              All accounts
+            </button>
+            {WORLDS.map(([k, label, ink]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={insightsScope === k}
+                className={insightsScope === k ? s.optOn : s.opt}
+                onClick={() => setInsightsScope(k)}
+              >
+                <span
+                  className={s.badgeDot}
+                  style={{ background: insightsScope === k ? 'rgba(255, 250, 242, 0.92)' : ink, display: 'inline-block', marginRight: 7, verticalAlign: 'middle' }}
+                  aria-hidden="true"
+                />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className={s.subTabList} role="tablist" aria-label="View">
           {(['portfolio', 'trades', 'journal', 'insights'] as const).map(k => (
             <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? s.subTabActive : s.subTab} onClick={() => setView(k)}>
@@ -362,19 +442,68 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
             </button>
           ))}
         </div>
-        {view !== 'journal' && (
+        {view === 'journal' ? (
+          <span className={s.invHeadActions}>
+            <div ref={jTemplatesRef} className={s.subTemplateWrap}>
+              <button
+                type="button"
+                className={s.btnOutlineSm}
+                aria-expanded={jTemplatesOpen}
+                onMouseEnter={preloadJournalEditor}
+                onFocus={preloadJournalEditor}
+                onClick={() => setJTemplatesOpen(v => !v)}
+              >
+                <span>Templates</span>
+                <Icon d={IC.chevDown} size={13} style={{ transform: jTemplatesOpen ? 'rotate(180deg)' : 'none' }} />
+              </button>
+              {jTemplatesOpen && (
+                <div className={s.subTemplateMenu} role="menu" aria-label="Journal templates">
+                  <button type="button" role="menuitem" className={s.subTemplateItem} onClick={() => triggerJournalAction('pretrade')}>
+                    <span className={s.subTemplateTitle}>Pre-trade plan</span>
+                    <span className={s.subTemplateDesc}>Setup, invalidation &amp; sizing before entry</span>
+                  </button>
+                  <button type="button" role="menuitem" className={s.subTemplateItem} onClick={() => triggerJournalAction('monthly')}>
+                    <span className={s.subTemplateTitle}>{curMonthLabel} review</span>
+                    <span className={s.subTemplateDesc}>Monthly trade recap &amp; reflection</span>
+                  </button>
+                  <button type="button" role="menuitem" className={s.subTemplateItem} onClick={() => triggerJournalAction('loss')}>
+                    <span className={s.subTemplateTitle}>Loss → Lesson</span>
+                    <span className={s.subTemplateDesc}>Turn a losing trade into a repeatable rule</span>
+                  </button>
+                  <button type="button" role="menuitem" className={s.subTemplateItem} onClick={() => triggerJournalAction('cashflow')}>
+                    <span className={s.subTemplateTitle}>Cash-Flow Letter</span>
+                    <span className={s.subTemplateDesc}>Monthly runway, assets &amp; savings check-in</span>
+                  </button>
+                  <button type="button" role="menuitem" className={s.subTemplateItem} onClick={() => triggerJournalAction('scripts')}>
+                    <span className={s.subTemplateTitle}>Money Scripts</span>
+                    <span className={s.subTemplateDesc}>Reflect on inherited habits &amp; beliefs</span>
+                  </button>
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              className={s.btnPrimarySm}
+              onMouseEnter={preloadJournalEditor}
+              onFocus={preloadJournalEditor}
+              onClick={() => triggerJournalAction('new')}
+            >
+              <Icon d={IC.plus} size={14} /> New entry
+            </button>
+          </span>
+        ) : (
           <span className={s.invHeadActions}>
             <button
               type="button"
               className={s.iconBtn}
               onClick={view === 'portfolio' ? () => void refreshPrices() : refresh}
               disabled={view === 'portfolio' ? quoting : refreshing}
-              aria-label={perps && view !== 'portfolio' ? 'Sync Hyperliquid' : 'Refresh prices'}
-              title={perps && view !== 'portfolio' ? 'Sync Hyperliquid' : 'Refresh prices'}
+              aria-label={activePerpOnly && view !== 'portfolio' ? 'Sync Hyperliquid' : 'Refresh prices'}
+              title={activePerpOnly && view !== 'portfolio' ? 'Sync Hyperliquid' : 'Refresh prices'}
             >
               <Icon d={IC.refresh} size={15} style={(view === 'portfolio' ? quoting : refreshing) ? { animation: 'spin 1s linear infinite' } : undefined} />
             </button>
-            {(view === 'portfolio' || !perps) && (
+            {(view === 'portfolio' || !activePerpOnly) && (
               <button type="button" className={s.btnPrimarySm} onClick={() => setFormOpen(true)} aria-label="New trade">
                 <Icon d={IC.plus} size={14} />
                 <span>
@@ -414,6 +543,9 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
           entries={journalEntries}
           loading={journalLoading}
           err={journalErr}
+          hideHeader
+          headerAction={journalAction}
+          onConsumedHeaderAction={() => setJournalAction(null)}
           onEntrySaved={handleJournalSaved}
           onEntryDeleted={handleJournalDeleted}
           onCommentCountChange={handleJournalCommentCount}
@@ -434,13 +566,13 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
           openTarget={openJournalTarget}
           onConsumedOpenTarget={() => setOpenJournalTarget(null)}
         />
-      ) : perps && hl.state && !hl.state.address ? (
+      ) : activePerpOnly && hl.state && !hl.state.address ? (
         <ConnectWallet hl={hl} />
       ) : (
         <>
           {/* What's in the account now, in its own currency. */}
           <div className={s.invStrip}>
-            {strip.map(x => (
+            {activeStrip.map(x => (
               <span key={x.label} className={s.invStat}>
                 <span className={s.invStatLabel}>{x.label}</span>
                 <span className={s.invStatValue} style={{ color: x.ink }}>
@@ -449,10 +581,12 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
               </span>
             ))}
             <span className={s.invStatus}>
-              <span style={{ color: hl.error && perps ? C.redInk : px.stale && !perps ? C.amberInk : undefined }}>{status_}</span>
+              <span style={{ color: hl.error && activePerpOnly ? C.redInk : px.stale && !activePerpOnly ? C.amberInk : undefined }}>
+                {view === 'insights' && insightsScope === 'all' ? px.text : status_}
+              </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <span>All accounts {dS(allAccounts)}</span>
-                {!perps && (
+                {!(view === 'insights' && insightsScope === 'all') && <span>All accounts {dS(allAccounts)}</span>}
+                {!activePerpOnly && (
                   <button type="button" className={s.linkBtn} style={{ fontSize: 12.5 }} onClick={() => setPxOpen(true)}>
                     Enter prices
                   </button>
@@ -614,8 +748,8 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
             </>
           ) : (
             <>
-              <Review today={cycle.today} items={mine} from={from} dS={money} />
-              {!perps && (
+              <Review today={cycle.today} items={insightItems} from={from} dS={insightMoney} entriesByTradeKey={entriesByTradeKey} />
+              {insightsScope !== 'perp' && (
                 <>
                   <Portfolio cycle={cycle} P={P} />
                   <Progress today={cycle.today} snaps={snaps} />

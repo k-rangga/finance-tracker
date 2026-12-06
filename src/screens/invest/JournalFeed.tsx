@@ -35,9 +35,12 @@ import { reviewStats, SOURCE_NAME, type AnyTrade, type Source } from './trades';
 
 const loadEditor = () => import('./JournalEditor');
 const JournalEditor = lazy(() => loadEditor().then(m => ({ default: m.JournalEditor })));
-const preloadEditor = () => {
+export const preloadJournalEditor = () => {
   void loadEditor();
 };
+const preloadEditor = preloadJournalEditor;
+
+export type JournalHeaderAction = 'new' | 'pretrade' | 'monthly' | 'loss' | 'cashflow' | 'scripts';
 
 type Props = {
   account: 'all' | Source;
@@ -73,6 +76,11 @@ type Props = {
   /** Optional target entry ID to open directly from a Trade backlink or attachment action. */
   openTarget?: { id: string; mode: 'read' | 'edit' } | null;
   onConsumedOpenTarget?: () => void;
+  /** Hide internal publication header when parent Invest screen places Templates + New entry in its top bar. */
+  hideHeader?: boolean;
+  /** Optional action triggered from the parent Invest header (Templates or New entry). */
+  headerAction?: { kind: JournalHeaderAction; seq: number } | null;
+  onConsumedHeaderAction?: () => void;
 };
 
 const fmtDate = (iso: string) => {
@@ -106,6 +114,9 @@ export function JournalFeed({
   onConsumedDraftTrades,
   openTarget,
   onConsumedOpenTarget,
+  hideHeader = false,
+  headerAction,
+  onConsumedHeaderAction,
 }: Props) {
   const { settings, update, short } = useSettings();
   const [localEntries, setLocalEntries] = useState<JournalEntry[]>(() =>
@@ -559,7 +570,6 @@ export function JournalFeed({
         linkedTrades: AnyTrade[];
         linkedSummary: ReturnType<typeof summarizeLinkedTrades> | null;
         awaitingTrade: boolean;
-        accent: 'pre' | 'good' | 'bad' | undefined;
         pillPnl: string;
         dateLabel: string;
         searchHay: string;
@@ -574,7 +584,6 @@ export function JournalFeed({
       const linkedTrades = linkedIds.map(id => tradesById.get(id)).filter((t): t is AnyTrade => !!t);
       const linkedSummary = linkedTrades.length > 0 ? summarizeLinkedTrades(linkedTrades) : null;
       const awaitingTrade = isPreTradeEntry(entry) && linkedIds.length === 0;
-      const accent = awaitingTrade ? 'pre' : linkedSummary ? (linkedSummary.netPnl >= 0 ? 'good' : 'bad') : undefined;
       const purePerp = !!linkedSummary && linkedSummary.hasPerp && !linkedSummary.hasManual;
       const pillPnl = linkedSummary
         ? purePerp
@@ -591,7 +600,6 @@ export function JournalFeed({
         linkedTrades,
         linkedSummary,
         awaitingTrade,
-        accent,
         pillPnl,
         dateLabel,
         searchHay,
@@ -618,6 +626,31 @@ export function JournalFeed({
     }
     return list;
   }, [entries, entryMetaById, effectiveStatus, tagFilter, dateFilter, query, sortBy]);
+
+  useEffect(() => {
+    if (!headerAction) return;
+    switch (headerAction.kind) {
+      case 'new':
+        startNewEntry();
+        break;
+      case 'pretrade':
+        startNewEntry(buildPreTradeDraft(account));
+        break;
+      case 'monthly':
+        startMonthlyReview();
+        break;
+      case 'loss':
+        startLossToLesson();
+        break;
+      case 'cashflow':
+        startCashflowLetter();
+        break;
+      case 'scripts':
+        startMoneyScripts();
+        break;
+    }
+    onConsumedHeaderAction?.();
+  }, [headerAction]);
 
   // ---- Reader View ----
   if (mode === 'read' && activeEntry) {
@@ -672,112 +705,114 @@ export function JournalFeed({
 
   return (
     <div className={s.subWrap}>
-      {/* Substack Publication Header */}
-      <header className={s.subPubHead}>
-        <div className={s.subPubInfo}>
-          <h2 className={s.subPubTitle}>Journal</h2>
-          <span className={s.subPubCount}>
-            {entries.length === 0
-              ? 'Private essays, trade notes & hindsight'
-              : [
-                  publishedCount > 0 ? `${publishedCount} published` : '',
-                  draftCount > 0 ? `${draftCount} ${draftCount === 1 ? 'draft' : 'drafts'}` : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-          </span>
-        </div>
-        <div className={s.subPubActions}>
-          <div ref={templatesRef} className={s.subTemplateWrap}>
+      {/* Optional Substack Header (hidden when Invest.tsx mounts Templates + New entry in its aligned top bar) */}
+      {!hideHeader && (
+        <header className={s.subPubHead}>
+          <div className={s.subPubInfo}>
+            <h2 className={s.subPubTitle}>Journal</h2>
+            <span className={s.subPubCount}>
+              {entries.length === 0
+                ? 'Private essays, trade notes & hindsight'
+                : [
+                    publishedCount > 0 ? `${publishedCount} published` : '',
+                    draftCount > 0 ? `${draftCount} ${draftCount === 1 ? 'draft' : 'drafts'}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+            </span>
+          </div>
+          <div className={s.subPubActions}>
+            <div ref={templatesRef} className={s.subTemplateWrap}>
+              <button
+                type="button"
+                className={s.btnOutlineSm}
+                aria-expanded={templatesOpen}
+                onClick={() => setTemplatesOpen(v => !v)}
+              >
+                <span>Templates</span>
+                <Icon d={IC.chevDown} size={13} style={{ transform: templatesOpen ? 'rotate(180deg)' : 'none' }} />
+              </button>
+              {templatesOpen && (
+                <div className={s.subTemplateMenu} role="menu" aria-label="Journal templates">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={s.subTemplateItem}
+                    onClick={() => {
+                      setTemplatesOpen(false);
+                      startNewEntry(buildPreTradeDraft(account));
+                    }}
+                  >
+                    <span className={s.subTemplateTitle}>Pre-trade plan</span>
+                    <span className={s.subTemplateDesc}>Setup, invalidation &amp; sizing before entry</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={s.subTemplateItem}
+                    onClick={() => {
+                      setTemplatesOpen(false);
+                      startMonthlyReview();
+                    }}
+                  >
+                    <span className={s.subTemplateTitle}>{curMonthName} review</span>
+                    <span className={s.subTemplateDesc}>
+                      {monthStats.count > 0
+                        ? `${monthStats.count} closed · ${Math.round(monthStats.winRate ?? 0)}% wins · ${dS(monthStats.pnl, true)}`
+                        : 'Monthly trade recap & reflection'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={s.subTemplateItem}
+                    onClick={() => {
+                      setTemplatesOpen(false);
+                      startLossToLesson();
+                    }}
+                  >
+                    <span className={s.subTemplateTitle}>Loss → Lesson</span>
+                    <span className={s.subTemplateDesc}>Turn a losing trade into a repeatable rule</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={s.subTemplateItem}
+                    onClick={() => {
+                      setTemplatesOpen(false);
+                      startCashflowLetter();
+                    }}
+                  >
+                    <span className={s.subTemplateTitle}>Cash-Flow Letter</span>
+                    <span className={s.subTemplateDesc}>Monthly runway, assets &amp; savings check-in</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={s.subTemplateItem}
+                    onClick={() => {
+                      setTemplatesOpen(false);
+                      startMoneyScripts();
+                    }}
+                  >
+                    <span className={s.subTemplateTitle}>Money Scripts</span>
+                    <span className={s.subTemplateDesc}>Reflect on inherited habits &amp; beliefs</span>
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
-              className={s.btnOutlineSm}
-              aria-expanded={templatesOpen}
-              onClick={() => setTemplatesOpen(v => !v)}
+              className={s.btnPrimarySm}
+              onMouseEnter={preloadEditor}
+              onFocus={preloadEditor}
+              onClick={() => startNewEntry()}
             >
-              <span>Templates</span>
-              <Icon d={IC.chevDown} size={13} style={{ transform: templatesOpen ? 'rotate(180deg)' : 'none' }} />
+              <Icon d={IC.plus} size={14} /> New entry
             </button>
-            {templatesOpen && (
-              <div className={s.subTemplateMenu} role="menu" aria-label="Journal templates">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={s.subTemplateItem}
-                  onClick={() => {
-                    setTemplatesOpen(false);
-                    startNewEntry(buildPreTradeDraft(account));
-                  }}
-                >
-                  <span className={s.subTemplateTitle}>Pre-trade plan</span>
-                  <span className={s.subTemplateDesc}>Setup, invalidation &amp; sizing before entry</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={s.subTemplateItem}
-                  onClick={() => {
-                    setTemplatesOpen(false);
-                    startMonthlyReview();
-                  }}
-                >
-                  <span className={s.subTemplateTitle}>{curMonthName} review</span>
-                  <span className={s.subTemplateDesc}>
-                    {monthStats.count > 0
-                      ? `${monthStats.count} closed · ${Math.round(monthStats.winRate ?? 0)}% wins · ${dS(monthStats.pnl, true)}`
-                      : 'Monthly trade recap & reflection'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={s.subTemplateItem}
-                  onClick={() => {
-                    setTemplatesOpen(false);
-                    startLossToLesson();
-                  }}
-                >
-                  <span className={s.subTemplateTitle}>Loss → Lesson</span>
-                  <span className={s.subTemplateDesc}>Turn a losing trade into a repeatable rule</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={s.subTemplateItem}
-                  onClick={() => {
-                    setTemplatesOpen(false);
-                    startCashflowLetter();
-                  }}
-                >
-                  <span className={s.subTemplateTitle}>Cash-Flow Letter</span>
-                  <span className={s.subTemplateDesc}>Monthly runway, assets &amp; savings check-in</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={s.subTemplateItem}
-                  onClick={() => {
-                    setTemplatesOpen(false);
-                    startMoneyScripts();
-                  }}
-                >
-                  <span className={s.subTemplateTitle}>Money Scripts</span>
-                  <span className={s.subTemplateDesc}>Reflect on inherited habits &amp; beliefs</span>
-                </button>
-              </div>
-            )}
           </div>
-          <button
-            type="button"
-            className={s.btnPrimarySm}
-            onMouseEnter={preloadEditor}
-            onFocus={preloadEditor}
-            onClick={() => startNewEntry()}
-          >
-            <Icon d={IC.plus} size={14} /> New entry
-          </button>
-        </div>
-      </header>
+        </header>
+      )}
 
       <JournalHabitCard
         habit={habit}
@@ -795,58 +830,79 @@ export function JournalFeed({
         onPreloadEditor={preloadEditor}
       />
 
-      {latestDraft && !dateFilter && !query && effectiveStatus !== 'published' && (
-        <div className={s.subResumeBar}>
-          <div className={s.subResumeMeta}>
-            <span className={s.subDraftBadge}>Continue draft</span>
-            <span className={s.subResumeTitle}>{latestDraft.title || 'Untitled draft'}</span>
-            <span className={s.caption}>· Updated {fmtDate(latestDraft.updatedAt || latestDraft.createdAt)}</span>
+      {latestDraft &&
+        !dateFilter &&
+        !query &&
+        effectiveStatus !== 'published' &&
+        !filtered.slice(0, 3).some(e => e.id === latestDraft.id) && (
+          <div className={s.subResumeBar}>
+            <div className={s.subResumeMeta}>
+              <span className={s.subDraftBadge}>Continue draft</span>
+              <span className={s.subResumeTitle}>{latestDraft.title || 'Untitled draft'}</span>
+              <span className={s.caption}>· Updated {fmtDate(latestDraft.updatedAt || latestDraft.createdAt)}</span>
+            </div>
+            <button
+              type="button"
+              className={s.btnOutlineSm}
+              onMouseEnter={preloadEditor}
+              onFocus={preloadEditor}
+              onClick={() => openEditorForEntry(latestDraft)}
+            >
+              Resume
+            </button>
           </div>
-          <button
-            type="button"
-            className={s.btnOutlineSm}
-            onMouseEnter={preloadEditor}
-            onFocus={preloadEditor}
-            onClick={() => openEditorForEntry(latestDraft)}
-          >
-            Resume
-          </button>
-        </div>
-      )}
+        )}
 
-      {/* Search & Filter Bar */}
+      {/* Substack-style Hairline Underline Tabs + Aligned Sort/Search */}
       {entries.length > 0 && (
-        <div className={s.subFilterRow}>
-          <div className={s.sxMiniSeg} role="group" aria-label="Entry status">
-            <button type="button" aria-pressed={effectiveStatus === 'all'} onClick={() => setStatusFilter('all')}>
+        <div className={s.subFeedBar}>
+          <div className={s.subUnderlineTabs} role="group" aria-label="Entry status">
+            <button
+              type="button"
+              className={s.subUnderlineTab}
+              aria-pressed={effectiveStatus === 'all'}
+              onClick={() => setStatusFilter('all')}
+            >
               All ({entries.length})
             </button>
-            <button type="button" aria-pressed={effectiveStatus === 'published'} onClick={() => setStatusFilter('published')}>
-              Published
-            </button>
+            {publishedCount > 0 && (
+              <button
+                type="button"
+                className={s.subUnderlineTab}
+                aria-pressed={effectiveStatus === 'published'}
+                onClick={() => setStatusFilter('published')}
+              >
+                Published ({publishedCount})
+              </button>
+            )}
             {draftCount > 0 && (
-              <button type="button" aria-pressed={effectiveStatus === 'draft'} onClick={() => setStatusFilter('draft')}>
+              <button
+                type="button"
+                className={s.subUnderlineTab}
+                aria-pressed={effectiveStatus === 'draft'}
+                onClick={() => setStatusFilter('draft')}
+              >
                 Drafts ({draftCount})
               </button>
             )}
           </div>
-          <div className={s.subFilterRight}>
-            {entries.length >= 2 && (
-              <div className={s.sxMiniSeg} role="group" aria-label="Sort entries">
-                <button type="button" aria-pressed={sortBy === 'created'} onClick={() => setSortBy('created')}>
-                  Newest
-                </button>
-                <button type="button" aria-pressed={sortBy === 'updated'} onClick={() => setSortBy('updated')}>
-                  Recently edited
-                </button>
-              </div>
+          <div className={s.subFeedBarRight}>
+            {entries.length >= 3 && (
+              <button
+                type="button"
+                className={s.subSortBtn}
+                onClick={() => setSortBy(cur => (cur === 'created' ? 'updated' : 'created'))}
+                title={sortBy === 'created' ? 'Sorted by date created — click for recently edited' : 'Sorted by recently edited — click for newest'}
+              >
+                {sortBy === 'created' ? 'Newest ▾' : 'Edited ▾'}
+              </button>
             )}
-            <label className={s.subPickerSearch} style={{ flex: '0 1 210px' }}>
+            <label className={s.subPickerSearch} style={{ flex: '1 1 168px', maxWidth: 210 }}>
               <Icon d={IC.search} size={13} color={C.textMuted} />
               <input
                 value={query}
                 onChange={e => setQuery(e.target.value)}
-                placeholder="Search entries…"
+                placeholder="Search…"
                 aria-label="Search journal entries"
               />
               {query && (
@@ -955,37 +1011,10 @@ export function JournalFeed({
           {filtered.map(entry => {
             const meta = entryMetaById.get(entry.id);
             if (!meta) return null;
-            const { lead, excerpt, mins, linkedIds, linkedTrades, linkedSummary, awaitingTrade, accent, pillPnl, dateLabel, hasLocalBackup } = meta;
+            const { lead, excerpt, mins, linkedIds, linkedTrades, linkedSummary, awaitingTrade, pillPnl, dateLabel, hasLocalBackup } = meta;
             return (
-              <article key={entry.id} className={s.subFeedCard} data-accent={accent}>
+              <article key={entry.id} className={s.subFeedCard}>
                 <div className={s.subFeedMain}>
-                  <div className={s.subFeedTopMeta}>
-                    {entry.status === 'draft' && <span className={s.subDraftBadge}>Draft</span>}
-                    {hasLocalBackup && <span className={s.subDraftBadge}>Saved locally</span>}
-                    {awaitingTrade && <span className={s.subAwaitingBadge}>Awaiting trade</span>}
-                    {linkedTrades.length > 0 && linkedSummary && (
-                      <span className={s.tradeJournalPill}>
-                        <Icon d={IC.link} size={11} />
-                        <span>
-                          {linkedTrades.length === 1
-                            ? `${linkedTrades[0].name} ${linkedTrades[0].side}`
-                            : `${linkedTrades.length} trades`}
-                          {' · '}
-                          <strong style={{ color: plInk(linkedSummary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
-                            {pillPnl}
-                          </strong>
-                        </span>
-                      </span>
-                    )}
-                    <span>{dateLabel}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{mins} min read</span>
-                    {entry.tags.slice(0, 3).map(t => (
-                      <span key={t} className={s.subTag}>
-                        {t}
-                      </span>
-                    ))}
-                  </div>
                   <h3 className={s.subFeedTitle}>
                     <a
                       href={journalHashOf(entry.id, 'read')}
@@ -1000,31 +1029,63 @@ export function JournalFeed({
                     </a>
                   </h3>
                   {excerpt && <p className={s.subFeedExcerpt}>{excerpt}</p>}
-                  <div className={s.subFeedFoot}>
+                  <div className={s.subFeedMetaLine}>
+                    {entry.status === 'draft' && <span className={s.subDraftTag}>Draft</span>}
+                    {hasLocalBackup && <span className={s.subDraftTag}>Saved locally</span>}
+                    {awaitingTrade && <span className={s.subAwaitingTag}>Awaiting trade</span>}
+                    <span>{dateLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{mins} min read</span>
+                    {linkedTrades.length > 0 && linkedSummary && (
+                      <button
+                        type="button"
+                        className={s.subTradeMetaBtn}
+                        onClick={() => setLinkingEntry(entry)}
+                        title="Manage linked trades"
+                      >
+                        <Icon d={IC.link} size={11} />
+                        <span>
+                          {linkedTrades.length === 1
+                            ? `${linkedTrades[0].name} ${linkedTrades[0].side}`
+                            : `${linkedTrades.length} trades`}
+                          {' · '}
+                          <strong style={{ color: plInk(linkedSummary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
+                            {pillPnl}
+                          </strong>
+                        </span>
+                      </button>
+                    )}
+                    {entry.tags.slice(0, 2).map(t => (
+                      <span key={t} className={s.subMetaTagText}>
+                        {t}
+                      </span>
+                    ))}
                     {(entry.commentCount ?? 0) > 0 && (
                       <span className={s.subFeedStat}>
-                        <Icon d={IC.message} size={13} color={C.textMuted} />
-                        {entry.commentCount} {entry.commentCount === 1 ? 'reflection' : 'reflections'}
+                        <Icon d={IC.message} size={12} color={C.textMuted} />
+                        {entry.commentCount}
                       </span>
                     )}
-                    {items.length > 0 && (
+                    <span className={s.subFeedHoverActions}>
+                      {items.length > 0 && linkedIds.length === 0 && (
+                        <button
+                          type="button"
+                          className={s.textBtnSm}
+                          onClick={() => setLinkingEntry(entry)}
+                        >
+                          Link
+                        </button>
+                      )}
                       <button
                         type="button"
                         className={s.textBtnSm}
-                        onClick={() => setLinkingEntry(entry)}
+                        onMouseEnter={preloadEditor}
+                        onFocus={preloadEditor}
+                        onClick={() => openEditorForEntry(entry)}
                       >
-                        {awaitingTrade || linkedIds.length === 0 ? 'Link trades' : `Linked (${linkedIds.length})`}
+                        Edit
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className={`${s.textBtnSm} ${s.subFeedHoverAction}`}
-                      onMouseEnter={preloadEditor}
-                      onFocus={preloadEditor}
-                      onClick={() => openEditorForEntry(entry)}
-                    >
-                      Edit
-                    </button>
+                    </span>
                   </div>
                 </div>
                 {lead && (

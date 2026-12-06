@@ -39,6 +39,12 @@ import {
   formatTradeWhen,
   summarizeLinkedTrades,
 } from '../screens/invest/tradeJournal';
+import {
+  breakdownByDayOfWeek,
+  breakdownByHoldDuration,
+  breakdownJournaledVsUnjournaled,
+  buildReviewEquityCurve,
+} from '../screens/invest/reviewInsights';
 import type { AnyTrade } from '../screens/invest/trades';
 
 function test(name: string, fn: () => void) {
@@ -668,4 +674,85 @@ test('buildJournalHabitGrid defaults to 20 weeks, emits mid-week Dec label, and 
   assert.equal(grid.last7Days.length, 7);
   assert.equal(grid.last7Days[6].iso, '2026-12-06');
   assert.equal(grid.last7Days[6].paper, true);
+});
+
+test('reviewInsights builds equity curve, max drawdown, cost breakdown, hold duration, weekday, and journaled splits', () => {
+  const mk = (
+    key: string,
+    opened: Date,
+    closed: Date,
+    pnl: number,
+    fees = 0,
+    funding = 0,
+  ): AnyTrade => ({
+    key,
+    source: 'perp',
+    name: 'BTC',
+    side: pnl >= 0 ? 'Long' : 'Short',
+    opened,
+    closed,
+    pnl,
+    ret: null,
+    r: null,
+    fees,
+    funding,
+    liquidated: false,
+    mistakes: [],
+  });
+
+  // Fri Dec 4: +100 (2m scalp), Sat Dec 5: -60 (20m), -20 (3h), Sun Dec 6: +40 (2d hold)
+  const t1 = mk('p:1', new Date(2026, 11, 4, 10, 0), new Date(2026, 11, 4, 10, 2), 100, 10, -2);
+  const t2 = mk('p:2', new Date(2026, 11, 5, 11, 0), new Date(2026, 11, 5, 11, 20), -60, 5, 0);
+  const t3 = mk('p:3', new Date(2026, 11, 5, 12, 0), new Date(2026, 11, 5, 15, 0), -20, 5, 0);
+  const t4 = mk('p:4', new Date(2026, 11, 4, 12, 0), new Date(2026, 11, 6, 12, 0), 40, 5, 2);
+
+  // Pass unsorted to confirm sorting by close time
+  const eq = buildReviewEquityCurve([t4, t2, t1, t3]);
+  assert.deepEqual(eq.points.map(p => p.cumPnl), [100, 40, 20, 60]);
+  assert.equal(eq.maxDrawdown, 80); // Peak 100 -> trough 20
+  assert.equal(eq.totalFees, 25);
+  assert.equal(eq.totalFunding, 0);
+  assert.equal(eq.netPnl, 60);
+  assert.equal(eq.grossPnl, 85); // 60 + 25 - 0
+  assert.equal(eq.expectancy, 15);
+  assert.equal(eq.bestDay?.iso, '2026-12-04');
+  assert.equal(eq.bestDay?.pnl, 100);
+  assert.equal(eq.worstDay?.iso, '2026-12-05');
+  assert.equal(eq.worstDay?.pnl, -80);
+
+  const holds = breakdownByHoldDuration([t1, t2, t3, t4]);
+  assert.deepEqual(
+    holds.map(h => [h.key, h.trades, h.pnl]),
+    [
+      ['< 5m scalp', 1, 100],
+      ['5m – 1h', 1, -60],
+      ['1h – 24h', 1, -20],
+      ['1d+', 1, 40],
+    ],
+  );
+
+  const days = breakdownByDayOfWeek([t1, t2, t3, t4]);
+  assert.deepEqual(
+    days.map(d => [d.key, d.trades, d.pnl]),
+    [
+      ['Fri', 1, 100],
+      ['Sat', 2, -80],
+      ['Sun', 1, 40],
+    ],
+  );
+
+  const emptyJ = breakdownJournaledVsUnjournaled([t1, t2], new Map());
+  assert.equal(emptyJ.length, 0);
+
+  const withJ = breakdownJournaledVsUnjournaled(
+    [t1, t2, t4],
+    new Map([
+      ['p:1', [{}]],
+      ['p:4', [{}]],
+    ]),
+  );
+  assert.deepEqual(withJ, [
+    { key: 'Journaled', trades: 2, wins: 2, pnl: 140 },
+    { key: 'Unjournaled', trades: 1, wins: 0, pnl: -60 },
+  ]);
 });

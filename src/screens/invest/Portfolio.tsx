@@ -81,10 +81,10 @@ export function Portfolio({ cycle, P }: { cycle: Cycle; P: PortfolioModel }) {
         </div>
       </Card>
 
-      <Card style={{ gap: 14 }}>
+      <Card style={{ gap: cf.monthly > 0 ? 14 : 6 }}>
         <CardHead
           title="Passive Cash Flow & Yield"
-          caption={cf.monthly > 0 ? `${short(cf.monthly)}/mo · ${short(cf.annual)}/yr${impliedYieldPct > 0 ? ` · ${impliedYieldPct.toFixed(1)}% implied yield` : ''}` : 'Dividends, bond coupons, staking & interest'}
+          caption={cf.monthly > 0 ? `${short(cf.monthly)}/mo · ${short(cf.annual)}/yr${impliedYieldPct > 0 ? ` · ${impliedYieldPct.toFixed(1)}% implied yield` : ''}` : 'No dividends, bond coupons, or yields logged yet'}
         />
         {cf.monthly > 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -99,9 +99,9 @@ export function Portfolio({ cycle, P }: { cycle: Cycle; P: PortfolioModel }) {
             </span>
           </div>
         ) : (
-          <p style={{ fontSize: 14, lineHeight: 1.5, color: C.textSoft }}>
-            No passive cash flows logged yet. Record dividends, SBN coupons, deposit interest, or staking yields under <strong>Savings plan → Personal Cash-Flow Statement</strong> to track how fast your asset column covers monthly expenses.
-          </p>
+          <span style={{ fontSize: 13, color: C.textMuted, lineHeight: 1.45 }}>
+            Add dividends, coupons, or staking yields under <strong>Savings plan → Personal Cash-Flow Statement</strong>.
+          </span>
         )}
       </Card>
 
@@ -109,7 +109,7 @@ export function Portfolio({ cycle, P }: { cycle: Cycle; P: PortfolioModel }) {
       <Card style={{ gap: 16 }}>
         <CardHead title="Contributions from savings" caption={`Dashed line = plan (${settings.investPct}% of income)`} />
         <p style={{ fontSize: 14, lineHeight: 1.5, color: C.textSoft }}>
-          Plan: {full(ofIncome(settings.investPct))} of each payday's {full(ofIncome(60))} savings goes to your brokers. This cycle you've put{' '}
+          Plan: {full(ofIncome(settings.investPct))} of each payday's {full(ofIncome(settings.savingsPct))} savings goes to your brokers. This cycle you've put{' '}
           {full(ofIncome(hist[5]))} into new positions since {dayLabel(cycle.start)}; {full(ofIncome(sum(hist)))} over the last six cycles, from your journal entries.
         </p>
         <div style={{ position: 'relative', height: 160, display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0,1fr))', gap: 16 }}>

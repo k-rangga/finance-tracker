@@ -1,22 +1,176 @@
+import { useId, useMemo, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { Card, CardHead, Stat } from '../../components/ui';
 import { Logo } from '../../components/Logo';
 import { fullDate } from '../../lib/format';
+import type { JournalEntry } from '../../lib/journal';
 import { useSettings } from '../../lib/settings';
 import { C, plInk } from '../../lib/tokens';
 import { evaluateNoiseVsAnalysis } from '../../lib/wealth';
 import { fmtR } from './model';
+import {
+  breakdownByDayOfWeek,
+  breakdownByHoldDuration,
+  breakdownJournaledVsUnjournaled,
+  buildReviewEquityCurve,
+  type ReviewEquityPoint,
+} from './reviewInsights';
 import { reviewStats, type AnyTrade, type Group } from './trades';
 
+const EMPTY_TRADE_MAP = new Map<string, JournalEntry[]>();
+
+function ReviewEquityChart({
+  points,
+  maxDrawdown,
+  dS,
+}: {
+  points: ReviewEquityPoint[];
+  maxDrawdown: number;
+  dS: (idr: number, signed?: boolean) => string;
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const gradId = useId();
+  const W = 560;
+  const H = 112;
+  const padX = 8;
+  const padY = 12;
+
+  const vals = points.map(p => p.cumPnl);
+  const min = Math.min(0, ...vals);
+  const max = Math.max(0, ...vals);
+  const span = max - min || 1;
+  const xAt = (i: number) =>
+    points.length === 1 ? W / 2 : padX + (i / Math.max(1, points.length - 1)) * (W - padX * 2);
+  const yAt = (v: number) => padY + ((max - v) / span) * (H - padY * 2);
+  const zeroY = yAt(0);
+
+  const coords = points.map((p, i) => ({ x: xAt(i), y: yAt(p.cumPnl), p }));
+  const linePath = coords.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
+  const areaPath =
+    `${linePath} L${coords[coords.length - 1].x.toFixed(1)},${zeroY.toFixed(1)} ` +
+    `L${coords[0].x.toFixed(1)},${zeroY.toFixed(1)} Z`;
+
+  const last = points[points.length - 1];
+  const isPos = last.cumPnl >= 0;
+  const stroke = isPos ? C.good : C.redInk;
+  const activeIdx = hoverIdx !== null && hoverIdx < points.length ? hoverIdx : points.length - 1;
+  const active = coords[activeIdx];
+
+  const pickNearestX = (clientX: number, rect: DOMRect) => {
+    const svgX = ((clientX - rect.left) / Math.max(1, rect.width)) * W;
+    let bestIdx = 0;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < coords.length; i++) {
+      const dist = Math.abs(coords[i].x - svgX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    setHoverIdx(bestIdx);
+  };
+
+  return (
+    <div className={s.revChartCard}>
+      <div className={s.revChartHead}>
+        <div className={s.revChartReadout}>
+          <span className={s.caption}>{hoverIdx === null ? 'Cumulative P/L curve' : active.p.label}</span>
+          <strong>
+            {hoverIdx === null
+              ? `${points.length} closed trades`
+              : `${active.p.name} ${active.p.side} (${dS(active.p.tradePnl, true)})`}
+          </strong>
+        </div>
+        <div className={s.revChartRight}>
+          <span style={{ color: plInk(active.p.cumPnl), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+            {dS(active.p.cumPnl, true)}
+          </span>
+          {maxDrawdown > 0 && (
+            <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>
+              Max DD −{dS(maxDrawdown)}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className={s.revChartSvg}
+        role="img"
+        aria-label={`Cumulative P/L curve ending at ${dS(last.cumPnl, true)}`}
+        onPointerMove={e => pickNearestX(e.clientX, e.currentTarget.getBoundingClientRect())}
+        onPointerDown={e => pickNearestX(e.clientX, e.currentTarget.getBoundingClientRect())}
+        onPointerLeave={() => setHoverIdx(null)}
+      >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={stroke} stopOpacity="0.22" />
+            <stop offset="100%" stopColor={stroke} stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+        <line
+          x1={padX}
+          y1={zeroY}
+          x2={W - padX}
+          y2={zeroY}
+          stroke="currentColor"
+          strokeOpacity="0.16"
+          strokeDasharray="3 3"
+          strokeWidth="1"
+        />
+        <path d={areaPath} fill={`url(#${gradId})`} />
+        <path d={linePath} fill="none" stroke={stroke} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        {hoverIdx !== null && (
+          <line
+            x1={active.x}
+            y1={padY - 4}
+            x2={active.x}
+            y2={H - padY + 4}
+            stroke="currentColor"
+            strokeOpacity="0.28"
+            strokeWidth="1"
+          />
+        )}
+        <circle cx={active.x} cy={active.y} r={hoverIdx !== null ? 4.4 : 3.2} fill={plInk(active.p.cumPnl)} />
+      </svg>
+
+      <div className={s.revChartFoot}>
+        <span>{points[0].label}</span>
+        <span>{hoverIdx === null ? 'Hover curve to inspect trades' : `${activeIdx + 1} / ${points.length}`}</span>
+        <span>{last.label}</span>
+      </div>
+    </div>
+  );
+}
+
 /**
- * How well you trade, from one account's closed trades in the chosen period: three numbers, what they say, and
- * where the results come from — by name, side, setup, idea source (analysis vs. noise), and the mistakes you tagged.
- * `dS` shows money in the account's own currency (items are in rupiah).
+ * How well you trade, from closed trades in the chosen period: metrics, interactive equity curve, fee drag,
+ * hold duration / weekday / journaled discipline patterns, and mistake & setup breakdowns.
+ * `dS` renders amounts in the active view currency (`items` are in rupiah).
  */
-export function Review({ today, items, from, dS }: { today: Date; items: AnyTrade[]; from: number; dS: (idr: number, signed?: boolean) => string }) {
+export function Review({
+  today,
+  items,
+  from,
+  dS,
+  entriesByTradeKey = EMPTY_TRADE_MAP,
+}: {
+  today: Date;
+  items: AnyTrade[];
+  from: number;
+  dS: (idr: number, signed?: boolean) => string;
+  entriesByTradeKey?: Map<string, JournalEntry[]>;
+}) {
   const { settings } = useSettings();
-  const closed = items.filter(t => t.closed && t.closed.getTime() >= from);
-  const st = reviewStats(closed);
+  const closed = useMemo(() => items.filter(t => t.closed && t.closed.getTime() >= from), [items, from]);
+  const st = useMemo(() => reviewStats(closed), [closed]);
+  const eq = useMemo(() => buildReviewEquityCurve(closed), [closed]);
+  const byHold = useMemo(() => breakdownByHoldDuration(closed), [closed]);
+  const byDow = useMemo(() => breakdownByDayOfWeek(closed), [closed]);
+  const byJournaled = useMemo(
+    () => breakdownJournaledVsUnjournaled(closed, entriesByTradeKey),
+    [closed, entriesByTradeKey],
+  );
   const noiseRows = evaluateNoiseVsAnalysis(
     closed.filter(t => t.manual).map(t => ({ id: t.manual!.id, pnl: t.pnl })),
     settings.tradeSources ?? {},
@@ -59,22 +213,74 @@ export function Review({ today, items, from, dS }: { today: Date; items: AnyTrad
 
   return (
     <div className={s.stack}>
-      <Card style={{ gap: 24 }}>
+      <Card style={{ gap: 20 }}>
         <CardHead title="How you trade" caption={`${n(st.count)} closed, monthly review on the 1st, next ${fullDate(nextReview)}`} />
-        <div className={s.stats} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 170px), 1fr))' }}>
-          <Stat label="Net P/L" value={st.count ? dS(st.pnl, true) : '—'} ink={plInk(st.pnl)} sub={`after fees${st.funding ? ' and funding' : ''}`} />
+        <div className={s.stats} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 155px), 1fr))' }}>
+          <Stat label="Net P/L" value={st.count ? dS(st.pnl, true) : '—'} ink={plInk(st.pnl)} sub={`after fees${st.funding ? ' & funding' : ''}`} />
           <Stat label="Win rate" value={st.winRate == null ? '—' : Math.round(st.winRate) + '%'} sub={st.count ? `avg win ${dS(st.avgWin)}, avg loss ${dS(st.avgLoss)}` : 'No closed trades'} />
           <Stat
             label="Won per 1 lost"
             value={st.perLost == null ? '—' : st.perLost.toFixed(2)}
             ink={st.perLost == null ? undefined : st.perLost >= 1 ? C.good : C.redInk}
             sub={
-              (st.perLost == null ? 'No losses yet' : st.perLost >= 1 ? 'Above 1: making money' : 'Below 1: losing money') +
-              (st.followedPct != null ? `, plan followed ${Math.round(st.followedPct)}%` : '') +
+              (st.perLost == null ? 'No losses yet' : st.perLost >= 1 ? 'Above 1: profitable' : 'Below 1: net loss') +
+              (st.followedPct != null ? `, plan ${Math.round(st.followedPct)}%` : '') +
               (st.avgR != null ? `, avg ${fmtR(st.avgR)}` : '')
             }
           />
+          <Stat
+            label="Avg per trade"
+            value={st.count ? dS(eq.expectancy, true) : '—'}
+            ink={st.count ? plInk(eq.expectancy) : undefined}
+            sub={eq.maxDrawdown > 0 ? `max drawdown −${dS(eq.maxDrawdown)}` : st.count ? 'steady curve' : 'No closed trades'}
+          />
         </div>
+
+        {eq.points.length >= 2 && (
+          <ReviewEquityChart points={eq.points} maxDrawdown={eq.maxDrawdown} dS={dS} />
+        )}
+
+        {st.count > 0 && (eq.totalFees > 0 || eq.totalFunding !== 0 || eq.bestDay || eq.worstDay) && (
+          <div className={s.revCostBar}>
+            {(eq.totalFees > 0 || eq.totalFunding !== 0) && (
+              <div className={s.revCostGroup}>
+                <span>
+                  Gross <strong style={{ color: plInk(eq.grossPnl) }}>{dS(eq.grossPnl, true)}</strong>
+                </span>
+                <span aria-hidden="true">→</span>
+                <span>
+                  Fees <strong style={{ color: C.redInk }}>−{dS(eq.totalFees)}</strong>
+                </span>
+                {eq.totalFunding !== 0 && (
+                  <span>
+                    Funding <strong style={{ color: plInk(eq.totalFunding) }}>{dS(eq.totalFunding, true)}</strong>
+                  </span>
+                )}
+                <span aria-hidden="true">=</span>
+                <span>
+                  Net <strong style={{ color: plInk(eq.netPnl) }}>{dS(eq.netPnl, true)}</strong>
+                </span>
+              </div>
+            )}
+            {(eq.bestDay || eq.worstDay) && (
+              <div className={s.revCostDays}>
+                {eq.bestDay && (
+                  <span className={s.revDayPill}>
+                    Best day: {eq.bestDay.label}{' '}
+                    <strong style={{ color: C.good }}>{dS(eq.bestDay.pnl, true)}</strong>
+                  </span>
+                )}
+                {eq.worstDay && (
+                  <span className={s.revDayPill}>
+                    Worst day: {eq.worstDay.label}{' '}
+                    <strong style={{ color: C.redInk }}>{dS(eq.worstDay.pnl, true)}</strong>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {findings.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {findings.map(f => (
@@ -95,20 +301,44 @@ export function Review({ today, items, from, dS }: { today: Date; items: AnyTrad
 
       {st.count > 0 && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 16, alignItems: 'start' }}>
-          <Card style={{ gap: 10 }}>
+          <Card style={{ gap: 12 }}>
             <h3 className={s.sideTitle}>By ticker or coin</h3>
             <Breakdown rows={topNames} fmt={v => dS(v, true)} />
             <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
               Long vs short
             </h3>
             <Breakdown rows={[...st.bySide].reverse()} fmt={v => dS(v, true)} />
+            {byHold.length >= 2 && (
+              <>
+                <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
+                  By hold duration
+                </h3>
+                <Breakdown rows={byHold} fmt={v => dS(v, true)} />
+              </>
+            )}
           </Card>
-          <Card style={{ gap: 10 }}>
+          <Card style={{ gap: 12 }}>
             <h3 className={s.sideTitle}>Mistakes, by what they cost</h3>
             {st.byMistake.length ? (
               <Breakdown rows={st.byMistake} fmt={v => dS(v, true)} />
             ) : (
               <span style={{ fontSize: 14, color: C.textMuted }}>Tag mistakes when you review a trade, and their cost shows here.</span>
+            )}
+            {byDow.length >= 2 && (
+              <>
+                <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
+                  By day of week
+                </h3>
+                <Breakdown rows={byDow} fmt={v => dS(v, true)} />
+              </>
+            )}
+            {byJournaled.length > 0 && (
+              <>
+                <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
+                  Journaled vs. unjournaled
+                </h3>
+                <Breakdown rows={byJournaled} fmt={v => dS(v, true)} />
+              </>
             )}
             {st.bySetup.length > 0 && (
               <>
@@ -138,19 +368,38 @@ export function Review({ today, items, from, dS }: { today: Date; items: AnyTrad
 }
 
 function Breakdown({ rows, fmt }: { rows: Group[]; fmt: (v: number) => string }) {
+  const maxAbs = Math.max(1, ...rows.map(r => Math.abs(r.pnl)));
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
-      {rows.map(r => (
-        <div key={r.key} style={{ display: 'flex', gap: 10, alignItems: 'baseline', padding: '6px 0', borderBottom: `1px solid ${C.divider}`, fontSize: 14 }}>
-          <span className={s.ellipsis} style={{ marginRight: 'auto', minWidth: 0 }}>
-            {r.key}
-          </span>
-          <span style={{ fontSize: 12, color: C.textMuted, whiteSpace: 'nowrap' }}>
-            {r.trades}, {Math.round((r.wins / r.trades) * 100)}% wins
-          </span>
-          <span style={{ fontWeight: 600, color: plInk(r.pnl), minWidth: 96, textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmt(r.pnl)}</span>
-        </div>
-      ))}
+      {rows.map(r => {
+        const pct = Math.max(4, Math.min(100, Math.round((Math.abs(r.pnl) / maxAbs) * 100)));
+        return (
+          <div key={r.key} className={s.revBreakRow}>
+            <div className={s.revBreakTop}>
+              <span className={s.ellipsis} style={{ marginRight: 'auto', minWidth: 0 }}>
+                {r.key}
+              </span>
+              <span style={{ fontSize: 12, color: C.textMuted, whiteSpace: 'nowrap' }}>
+                {r.trades}, {Math.round((r.wins / r.trades) * 100)}% wins
+              </span>
+              <span style={{ fontWeight: 600, color: plInk(r.pnl), minWidth: 92, textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                {fmt(r.pnl)}
+              </span>
+            </div>
+            {r.pnl !== 0 && (
+              <div className={s.revBreakBarWrap} aria-hidden="true">
+                <span
+                  className={s.revBreakBar}
+                  style={{
+                    width: `${pct}%`,
+                    background: r.pnl > 0 ? C.good : C.redInk,
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
