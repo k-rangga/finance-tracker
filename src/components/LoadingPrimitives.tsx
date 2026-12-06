@@ -200,6 +200,81 @@ export function ReceiptSkeleton() {
   );
 }
 
+/** Layout-matched skeleton while lazy main tabs (Categories, Transactions, Savings plan) load. */
+export function ScreenSkeleton({ variant = 'list' }: { variant?: 'categories' | 'list' | 'plan' }) {
+  if (variant === 'categories') {
+    return (
+      <div className={s.skelStack} role="status" aria-label="Loading categories">
+        <div className={s.skelCard}>
+          <div className={s.skelRow} style={{ justifyContent: 'space-between' }}>
+            <SkeletonBlock width={140} height={18} />
+            <SkeletonBlock width={96} height={26} radius={999} />
+          </div>
+          <SkeletonBlock width="100%" height={10} radius={999} />
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
+          {Array.from({ length: 6 }, (_, idx) => (
+            <div key={idx} className={s.skelCard}>
+              <div className={s.skelRow} style={{ justifyContent: 'space-between' }}>
+                <SkeletonBlock width={96} height={15} />
+                <SkeletonBlock width={48} height={14} />
+              </div>
+              <SkeletonBlock width="70%" height={20} />
+              <SkeletonBlock width="100%" height={8} radius={999} />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === 'plan') {
+    return (
+      <div className={s.skelStack} role="status" aria-label="Loading savings plan">
+        <div className={s.skelRow}>
+          <SkeletonBlock width={92} height={32} radius={999} />
+          <SkeletonBlock width={96} height={32} radius={999} />
+          <SkeletonBlock width={104} height={32} radius={999} />
+        </div>
+        <div className={s.skelCard}>
+          <SkeletonBlock width={160} height={16} />
+          <SkeletonBlock width={210} height={30} radius={10} />
+          <SkeletonBlock width="88%" height={13} />
+        </div>
+        <div className={s.skelCard}>
+          <SkeletonBlock width={140} height={15} />
+          <SkeletonBlock width="100%" height={44} radius={10} />
+          <SkeletonBlock width="92%" height={44} radius={10} />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={s.skelStack} role="status" aria-label="Loading transactions">
+      <div className={s.skelRow} style={{ justifyContent: 'space-between' }}>
+        <div className={s.skelRow}>
+          <SkeletonBlock width={90} height={32} radius={999} />
+          <SkeletonBlock width={86} height={32} radius={999} />
+          <SkeletonBlock width={110} height={32} radius={999} />
+        </div>
+        <SkeletonBlock width={180} height={32} radius={999} />
+      </div>
+      <div className={s.skelCard}>
+        {Array.from({ length: 5 }, (_, idx) => (
+          <div key={idx} className={s.skelRow} style={{ justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minWidth: 140 }}>
+              <SkeletonBlock width={idx % 2 === 0 ? '48%' : '38%'} height={14} />
+              <SkeletonBlock width="28%" height={11} />
+            </div>
+            <SkeletonBlock width={76} height={15} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Shared glass pill loader across SummaryRituals (Suspense) and CycleStoryCanvas (WebGL warm-up). */
 export function StoryLoadingOverlay({ label, progress = 0.14 }: { label: string; progress?: number }) {
   return (

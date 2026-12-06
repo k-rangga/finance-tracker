@@ -11,7 +11,6 @@ import { LoadingScreen } from './components/LoadingScreen';
 import { applyTheme, getTheme } from './lib/theme';
 import { onVercel } from './lib/supabase';
 import { AuthGate, type AuthGateStatus } from './components/SignIn';
-import { preloadCycleStoryLazy } from './screens/story3d/lazyPreload';
 
 // Before the first paint, so the page never flashes the other theme.
 applyTheme(getTheme());
@@ -45,8 +44,6 @@ function BootShell() {
       backend={backend}
       minLoadMs={MIN_LOAD_MS}
       bootAt={BOOT_AT}
-      preload={preloadCycleStoryLazy}
-      maxPreloadMs={1600}
       maxSyncMs={3500}
       onBootState={setDataBoot}
       failed={(msg, retry) => (

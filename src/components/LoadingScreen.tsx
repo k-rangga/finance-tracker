@@ -105,6 +105,15 @@ export function LoadingScreen({
   const wasReadyRef = useRef(false);
   const lastInteractRef = useRef(0);
   const enterTimers = useRef<number[]>([]);
+  const fastAutoEnter = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    if (parseJournalHash(window.location.hash).isJournal) return true;
+    try {
+      return sessionStorage.getItem(BOOTED_SESSION_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }, []);
 
   void preloadDone;
 
@@ -198,21 +207,14 @@ export function LoadingScreen({
   // Smoothly auto-enter once ready (fast on reloads or #journal/... deep links; pauses if actively petting/reading quotes).
   useEffect(() => {
     if (!allReady || enteringPortal || !onEnter) return;
-    const isDeepLink = typeof window !== 'undefined' && parseJournalHash(window.location.hash).isJournal;
-    let isRepeatSession = false;
-    try {
-      isRepeatSession = sessionStorage.getItem(BOOTED_SESSION_KEY) === '1';
-    } catch {
-      /* ignore */
-    }
-    const baseDelay = isDeepLink || isRepeatSession ? 180 : 800;
+    const baseDelay = fastAutoEnter ? 180 : 800;
     const interactWait = lastInteractRef.current ? Math.max(0, 1800 - (Date.now() - lastInteractRef.current)) : 0;
     const waitMs = Math.max(baseDelay, interactWait);
     const t = window.setTimeout(() => {
       launchEnterAnimation(false, 'summary');
     }, waitMs);
     return () => window.clearTimeout(t);
-  }, [allReady, enteringPortal, onEnter, launchEnterAnimation, petCount, refIdx]);
+  }, [allReady, enteringPortal, onEnter, launchEnterAnimation, fastAutoEnter, petCount, refIdx]);
 
   useEffect(
     () => () => {
@@ -698,7 +700,7 @@ export function LoadingScreen({
               {id ? 'Masuk sambil sinkronkan' : 'Enter while syncing'}
             </button>
           )}
-          {allReady && onEnter && (
+          {allReady && onEnter && !fastAutoEnter && (
             <>
               <button
                 type="button"

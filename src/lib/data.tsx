@@ -7,6 +7,7 @@ import type { Subscription } from './subscriptions';
 import { startOfToday } from './format';
 import { syncNow } from './gmail';
 import { useIsPhone } from './media';
+import { parseJournalHash } from '../screens/invest/journalRoute';
 
 /** Load transactions from the start of the previous pay cycle (needed for last-cycle comparisons). */
 /**
@@ -178,6 +179,32 @@ export function DataProvider({
         }
         if (recentlySynced) {
           setBootSync({ phase: 'done', imported: 0, scanned: 0 });
+          return;
+        }
+
+        const isJournalLink = typeof window !== 'undefined' && parseJournalHash(window.location.hash).isJournal;
+        let repeatSession = false;
+        try {
+          repeatSession = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('maxie.bootedOnce') === '1';
+        } catch {
+          /* ignore */
+        }
+        if (isJournalLink || repeatSession) {
+          bootSyncStarted.current = true;
+          setBootSync({ phase: 'skipped' });
+          syncNow()
+            .then(async () => {
+              if (!live) return;
+              try {
+                const imports = await backend.loadImports(importsSince());
+                if (live) setData(prev => (prev ? { ...prev, ...imports } : prev));
+              } catch {
+                /* keep current data if import refresh fails */
+              }
+            })
+            .catch(() => {
+              /* retry quietly on next scheduled tick */
+            });
           return;
         }
 

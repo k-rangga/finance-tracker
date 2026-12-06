@@ -3,7 +3,7 @@ import s from '../styles/ui.module.css';
 import { Card } from '../components/ui';
 import { IC, Icon } from '../components/Icon';
 import { Logo } from '../components/Logo';
-import { ActionCard, Problem, Rich, ThinkingArcs, thinkingLabel } from '../components/Chat';
+import { ActionCard, Problem, Rich, ThinkingArcs, thinkingLabel } from '../components/ChatShared';
 import { askGemini, chatContext, type ChatAction } from '../lib/chat';
 import { spendingProfile } from '../lib/cyclePlans';
 import { useData } from '../lib/data';

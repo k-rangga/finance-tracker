@@ -386,6 +386,7 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
         )}
       </div>
 
+      <div key={view} className={s.fadeReveal} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {view === 'portfolio' ? (
         <>
           <div className={s.invPortStatus}>
@@ -624,6 +625,7 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
           )}
         </>
       )}
+      </div>
 
       {reviewing && (
         <QuickReview

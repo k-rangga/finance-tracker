@@ -29,7 +29,7 @@ import {
 } from '../lib/cyclePlans';
 import { fixedBillsForNextCycle } from '../lib/fixedBills';
 import { Logo, type MaxieMood } from '../components/Logo';
-import { ThinkingArcs, thinkingLabel } from '../components/Chat';
+import { ThinkingArcs, thinkingLabel } from '../components/ChatShared';
 import { dayLabel, dayMonth, sum, tidyName, toISO } from '../lib/format';
 import { computeWindfallSplit } from '../lib/wealth';
 import { useSettings } from '../lib/settings';

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import s from './styles/ui.module.css';
 import { IC, Icon } from './components/Icon';
-import { LoadingPill, PortfolioSkeleton } from './components/LoadingPrimitives';
+import { LoadingPill, PortfolioSkeleton, ScreenSkeleton } from './components/LoadingPrimitives';
 import { Toast } from './components/ui';
 import { Logo } from './components/Logo';
 import { KEYS, ONBOARDING_STEP_KEY, storage } from './lib/storage';
@@ -12,29 +12,38 @@ import { useSettings } from './lib/settings';
 import { useData, useIsBooting } from './lib/data';
 import { billKey, merchantKey, expectedBills, inCycle, installmentPayments, resolveSubs, toTransaction, withMerchantRules, type Bill, type Transaction } from './data/transactions';
 import { CATEGORIES, CC_PAYMENT_CATEGORY, INSTALLMENT_CATEGORY, INSTALLMENTS_CATEGORY, SAVINGS_CATEGORY } from './data/categories';
-import { InstallmentsAhead } from './screens/InstallmentsAhead';
 import { PlansProvider, ScheduleModal } from './components/Plans';
 import { detectInstallments, matchTracked, planBills, planViews, trackFound, withTrackedPlans } from './lib/installments';
 import { cycleKey, matchCosts, nextCycleOf, plannedCostBills } from './lib/cyclePlans';
 import { subscriptionBillRows } from './lib/billsList';
 import { fixedBillCategoryLimits, fixedBillDueItems, matchFixedBills } from './lib/fixedBills';
 import { Summary } from './screens/Summary';
-import { Categories } from './screens/Categories';
-import { Activity, type ActivityFilter } from './screens/Activity';
-import { SavingsPlan } from './screens/SavingsPlan';
-import { Subscriptions } from './screens/Subscriptions';
+import type { ActivityFilter } from './screens/Activity';
 import { chargesBySub, subscriptionBills, subState, suggestSubscriptions } from './lib/subscriptions';
 import { CategoryDialog } from './components/CategoryDialog';
 import { computePortfolio, effectiveTrade } from './screens/invest/model';
 
+const loadCategories = () => import('./screens/Categories');
+const loadActivity = () => import('./screens/Activity');
+const loadSavingsPlan = () => import('./screens/SavingsPlan');
+const loadInstallmentsAhead = () => import('./screens/InstallmentsAhead');
+const loadSubscriptions = () => import('./screens/Subscriptions');
 const loadInvest = () => import('./screens/invest/Invest');
 const loadChat = () => import('./components/Chat');
 const loadSettings = () => import('./components/SettingsDialog');
 const loadGmail = () => import('./components/GmailDialog');
 const loadOnboarding = () => import('./components/OnboardingWizard');
 
-const preloadInvest = () => {
-  void loadInvest();
+const preloadTab = (key: Tab) => {
+  if (key === 'categories') void loadCategories();
+  else if (key === 'tx') void loadActivity();
+  else if (key === 'plan') {
+    void loadSavingsPlan();
+    void loadInstallmentsAhead();
+    void loadSubscriptions();
+  } else if (key === 'invest') {
+    void loadInvest();
+  }
 };
 const preloadChat = () => {
   void loadChat();
@@ -46,6 +55,11 @@ const preloadGmail = () => {
   void loadGmail();
 };
 
+const Categories = lazy(() => loadCategories().then(m => ({ default: m.Categories })));
+const Activity = lazy(() => loadActivity().then(m => ({ default: m.Activity })));
+const SavingsPlan = lazy(() => loadSavingsPlan().then(m => ({ default: m.SavingsPlan })));
+const InstallmentsAhead = lazy(() => loadInstallmentsAhead().then(m => ({ default: m.InstallmentsAhead })));
+const Subscriptions = lazy(() => loadSubscriptions().then(m => ({ default: m.Subscriptions })));
 const Invest = lazy(() => loadInvest().then(m => ({ default: m.Invest })));
 const Chat = lazy(() => loadChat().then(m => ({ default: m.Chat })));
 const SettingsDialog = lazy(() => loadSettings().then(m => ({ default: m.SettingsDialog })));
@@ -635,8 +649,8 @@ export default function App() {
               type="button"
               className={tab === t.key ? s.navItemActive : s.navItem}
               aria-current={tab === t.key ? 'page' : undefined}
-              onMouseEnter={t.key === 'invest' ? preloadInvest : undefined}
-              onFocus={t.key === 'invest' ? preloadInvest : undefined}
+              onMouseEnter={() => preloadTab(t.key)}
+              onFocus={() => preloadTab(t.key)}
               onClick={() => setTab(t.key)}
             >
               <Icon d={t.icon} size={18} />
@@ -661,8 +675,8 @@ export default function App() {
               type="button"
               className={tab === t.key ? s.railBtnActive : s.railBtn}
               aria-current={tab === t.key ? 'page' : undefined}
-              onMouseEnter={t.key === 'invest' ? preloadInvest : undefined}
-              onFocus={t.key === 'invest' ? preloadInvest : undefined}
+              onMouseEnter={() => preloadTab(t.key)}
+              onFocus={() => preloadTab(t.key)}
               onClick={() => setTab(t.key)}
               title={t.label}
               aria-label={t.label}
@@ -690,8 +704,8 @@ export default function App() {
             className={tab === t.key ? s.bottomBtnActive : s.bottomBtn}
             aria-label={t.label}
             aria-current={tab === t.key ? 'page' : undefined}
-            onMouseEnter={t.key === 'invest' ? preloadInvest : undefined}
-            onFocus={t.key === 'invest' ? preloadInvest : undefined}
+            onMouseEnter={() => preloadTab(t.key)}
+            onFocus={() => preloadTab(t.key)}
             onClick={() => {
               if (tab !== t.key) haptic('tick', settings.quietMode);
               setTab(t.key);
@@ -847,41 +861,49 @@ export default function App() {
               />
             )}
             {tab === 'categories' && (
-              <Categories
-                cycle={cycle}
-                budget={budget}
-                allTxs={allTxs}
-                allRaw={all}
-                fixedBillStatuses={fixedBillStatuses}
-                subBills={subBills}
-                catOf={catOf}
-                open={openCat}
-                setOpen={setOpenCat}
-                onShowTransactions={showTransactions}
-                onEditCategory={name => setCatDialog({ editing: name })}
-                onNewCategory={() => setCatDialog({})}
-                onAskMaxie={ask => setChat({ ask })}
-              />
+              <Suspense fallback={<ScreenSkeleton variant="categories" />}>
+                <Categories
+                  cycle={cycle}
+                  budget={budget}
+                  allTxs={allTxs}
+                  allRaw={all}
+                  fixedBillStatuses={fixedBillStatuses}
+                  subBills={subBills}
+                  catOf={catOf}
+                  open={openCat}
+                  setOpen={setOpenCat}
+                  onShowTransactions={showTransactions}
+                  onEditCategory={name => setCatDialog({ editing: name })}
+                  onNewCategory={() => setCatDialog({})}
+                  onAskMaxie={ask => setChat({ ask })}
+                />
+              </Suspense>
             )}
-            {tab === 'tx' && <Activity cycle={cycle} budget={budget} allTxs={allTxs} removedTxs={removedTxs} onRemove={removeTx} filter={txFilter} setFilter={setTxFilter} onRecat={setOverride} onLink={setLink} onShare={setShare} onDismissBill={dismissBill} onMarkBillPaid={markBillPaid} fixedBillStatuses={fixedBillStatuses} subscriptions={subscriptions} plans={plans} />}
+            {tab === 'tx' && (
+              <Suspense fallback={<ScreenSkeleton variant="list" />}>
+                <Activity cycle={cycle} budget={budget} allTxs={allTxs} removedTxs={removedTxs} onRemove={removeTx} filter={txFilter} setFilter={setTxFilter} onRecat={setOverride} onLink={setLink} onShare={setShare} onDismissBill={dismissBill} onMarkBillPaid={markBillPaid} fixedBillStatuses={fixedBillStatuses} subscriptions={subscriptions} plans={plans} />
+              </Suspense>
+            )}
             {tab === 'plan' && (
-              <SavingsPlan
-                cycle={cycle}
-                budget={budget}
-                wealth={wealth}
-                impulse={impulse}
-                fortDip={fortDip}
-                lifestyleCreep={lifestyleCreep}
-                onOpenInvest={() => setTab('invest')}
-                onShowTransactions={showTransactions}
-                view={planView}
-                setView={setPlanView}
-                next={nextCycle}
-                nextKnown={nextKnown}
-              >
-                <InstallmentsAhead cycle={cycle} monthlyAssetAdded={wealth.monthlyAssetAdded} />
-                <Subscriptions budget={budget} states={subStates} txs={all} catOf={catOf} fixedBillStatuses={fixedBillStatuses} />
-              </SavingsPlan>
+              <Suspense fallback={<ScreenSkeleton variant="plan" />}>
+                <SavingsPlan
+                  cycle={cycle}
+                  budget={budget}
+                  wealth={wealth}
+                  impulse={impulse}
+                  fortDip={fortDip}
+                  lifestyleCreep={lifestyleCreep}
+                  onOpenInvest={() => setTab('invest')}
+                  onShowTransactions={showTransactions}
+                  view={planView}
+                  setView={setPlanView}
+                  next={nextCycle}
+                  nextKnown={nextKnown}
+                >
+                  <InstallmentsAhead cycle={cycle} monthlyAssetAdded={wealth.monthlyAssetAdded} />
+                  <Subscriptions budget={budget} states={subStates} txs={all} catOf={catOf} fixedBillStatuses={fixedBillStatuses} />
+                </SavingsPlan>
+              </Suspense>
             )}
             {tab === 'invest' && (
               <Suspense fallback={<PortfolioSkeleton />}>

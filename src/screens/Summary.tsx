@@ -23,6 +23,7 @@ import { nextDue } from '../lib/cards';
 import type { ActivityFilter } from './Activity';
 import { TargetIcon } from './categoriesExtras';
 import { CycleStoryModal, resolveVignetteScene, VignetteSvg } from './SummaryRituals';
+import { preloadCycleStoryLazy } from './story3d/lazyPreload';
 import { WealthCompactStrip } from './WealthSection';
 import { useLiveAtmosphere } from '../lib/useAtmosphere';
 import type { FortAssetsAlert, ImpulseSummary, LifestyleCreepSignal, WealthSnapshot } from '../lib/wealth';
@@ -104,6 +105,33 @@ export function Summary({
   const [storyOpen, setStoryOpen] = useState(false);
   const [chartScope, setChartScope] = useState<ChartScope>('all');
 
+  // Defer 3D valley warm-up until browser idle after boot completes so initial startup stays snappy.
+  useEffect(() => {
+    if (phone || isBooting) return;
+    let idleId: number | null = null;
+    let timerId: number | null = null;
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const trigger = () => {
+      void preloadCycleStoryLazy();
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      idleId = w.requestIdleCallback(trigger, { timeout: 1800 });
+    } else {
+      timerId = window.setTimeout(trigger, 900);
+    }
+    return () => {
+      if (idleId !== null && typeof w.cancelIdleCallback === 'function') w.cancelIdleCallback(idleId);
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [phone, isBooting]);
+
+  const preloadStory = () => {
+    void preloadCycleStoryLazy();
+  };
+
   // Open the 4-card Cycle Story pop-up gently on desktop first visit of the day (kept user-initiated on phones so boot stays instant).
   useEffect(() => {
     if (phone || isBooting || settings.quietMode || b.txs.length === 0) return;
@@ -131,6 +159,7 @@ export function Summary({
           haptic('tap', settings.quietMode);
           setStoryOpen(true);
         }}
+        onPreloadStory={preloadStory}
       />
       <QuickStartChecklist
         txCount={b.txs.length}
@@ -213,12 +242,14 @@ function MaxieGreeting({
   target,
   onAskMaxie,
   onOpenStory,
+  onPreloadStory,
 }: {
   cycle: Cycle;
   budget: Budget;
   target: number;
   onAskMaxie: (ask?: string) => void;
   onOpenStory: () => void;
+  onPreloadStory?: () => void;
 }) {
   const { short, settings } = useSettings();
   const id = settings.maxieLanguage === 'id';
@@ -405,6 +436,8 @@ function MaxieGreeting({
         <button
           type="button"
           className={s.vigArtBtn}
+          onMouseEnter={onPreloadStory}
+          onFocus={onPreloadStory}
           onClick={onOpenStory}
           title={`${sceneInfo.label} — open Cycle story`}
           aria-label={`Open Cycle story (${sceneInfo.label})`}
@@ -424,7 +457,13 @@ function MaxieGreeting({
         {hasActions && (
           <div className={s.vigMetaRow}>
             {!settings.quietMode && (
-              <button type="button" className={s.vigStoryBtn} onClick={onOpenStory}>
+              <button
+                type="button"
+                className={s.vigStoryBtn}
+                onMouseEnter={onPreloadStory}
+                onFocus={onPreloadStory}
+                onClick={onOpenStory}
+              >
                 <Icon d={IC.sparkle} size={13} />
                 {id ? 'Cerita siklus' : 'Cycle story'}
               </button>
