@@ -90,6 +90,8 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
   const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [bubbleMenu, setBubbleMenu] = useState<BubbleMenuState | null>(null);
+  const [showSubtitle, setShowSubtitle] = useState(() => !!initial.subtitle.trim());
+  const [showTags, setShowTags] = useState(() => initial.tags.length > 0);
 
   // Substack-style Cover Image Picker (Upload or Search stock photos)
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
@@ -99,6 +101,8 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
 
   const coverFileRef = useRef<HTMLInputElement>(null);
   const inlineFileRef = useRef<HTMLInputElement>(null);
+  const subtitleInputRef = useRef<HTMLInputElement>(null);
+  const tagInputRef = useRef<HTMLInputElement>(null);
   const slashPopoverRef = useRef<HTMLDivElement>(null);
   const slashItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const saveTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -923,16 +927,70 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
                   </div>
                 </div>
               ) : (
-                <div className={s.subCoverAddRow}>
-                  <button
-                    type="button"
-                    className={s.textBtnSm}
-                    style={{ paddingLeft: 0 }}
-                    onClick={() => setCoverPickerOpen(v => !v)}
-                    disabled={uploading}
-                  >
-                    <Icon d={IC.image} size={14} /> Add cover image
-                  </button>
+                (!showSubtitle && !subtitle.trim()) || (!showTags && tags.length === 0) || !coverPath ? (
+                  <div className={s.subOptBar}>
+                    <button
+                      type="button"
+                      className={s.subOptBtn}
+                      onClick={() => setCoverPickerOpen(v => !v)}
+                      disabled={uploading}
+                    >
+                      <Icon d={IC.image} size={13} /> Add cover
+                    </button>
+                    {!showSubtitle && !subtitle.trim() && (
+                      <button
+                        type="button"
+                        className={s.subOptBtn}
+                        onClick={() => {
+                          setShowSubtitle(true);
+                          requestAnimationFrame(() => subtitleInputRef.current?.focus());
+                        }}
+                      >
+                        + Add subtitle
+                      </button>
+                    )}
+                    {!showTags && tags.length === 0 && (
+                      <button
+                        type="button"
+                        className={s.subOptBtn}
+                        onClick={() => {
+                          setShowTags(true);
+                          requestAnimationFrame(() => tagInputRef.current?.focus());
+                        }}
+                      >
+                        + Add tags
+                      </button>
+                    )}
+                  </div>
+                ) : null
+              )}
+
+              {coverPath && ((!showSubtitle && !subtitle.trim()) || (!showTags && tags.length === 0)) && (
+                <div className={s.subOptBar}>
+                  {!showSubtitle && !subtitle.trim() && (
+                    <button
+                      type="button"
+                      className={s.subOptBtn}
+                      onClick={() => {
+                        setShowSubtitle(true);
+                        requestAnimationFrame(() => subtitleInputRef.current?.focus());
+                      }}
+                    >
+                      + Add subtitle
+                    </button>
+                  )}
+                  {!showTags && tags.length === 0 && (
+                    <button
+                      type="button"
+                      className={s.subOptBtn}
+                      onClick={() => {
+                        setShowTags(true);
+                        requestAnimationFrame(() => tagInputRef.current?.focus());
+                      }}
+                    >
+                      + Add tags
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -992,7 +1050,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
                 </div>
               )}
 
-              {/* Borderless Substack Title & Subtitle */}
+              {/* Borderless Substack Title & collapsible Subtitle / Tags */}
               <input
                 className={s.subTitleInput}
                 value={title}
@@ -1003,58 +1061,69 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
                 placeholder="Title"
                 aria-label="Entry title"
               />
-              <input
-                className={s.subSubtitleInput}
-                value={subtitle}
-                onChange={e => {
-                  markDirty();
-                  setSubtitle(e.target.value);
-                }}
-                placeholder="Add a subtitle…"
-                aria-label="Entry subtitle"
-              />
-
-              {/* Tags */}
-              <div className={s.subTagEditor}>
-                {tags.map(t => (
-                  <span key={t} className={s.subTagRemovable}>
-                    {t}
-                    <button
-                      type="button"
-                      aria-label={`Remove ${t}`}
-                      onClick={() => {
-                        markDirty();
-                        setTags(prev => prev.filter(x => x !== t));
-                      }}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
+              {(showSubtitle || subtitle.trim()) && (
                 <input
-                  className={s.subTagInput}
-                  value={tagInput}
-                  onChange={e => setTagInput(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' || e.key === ',') {
-                      e.preventDefault();
-                      addTag(tagInput);
-                      setTagInput('');
-                    } else if (e.key === 'Backspace' && !tagInput && tags.length) {
-                      markDirty();
-                      setTags(prev => prev.slice(0, -1));
-                    }
+                  ref={subtitleInputRef}
+                  className={s.subSubtitleInput}
+                  value={subtitle}
+                  onChange={e => {
+                    markDirty();
+                    setSubtitle(e.target.value);
                   }}
                   onBlur={() => {
-                    if (tagInput.trim()) {
-                      addTag(tagInput);
-                      setTagInput('');
-                    }
+                    if (!subtitle.trim()) setShowSubtitle(false);
                   }}
-                  placeholder={tags.length ? 'Add tag…' : 'Add tags (e.g. BTC, Perps, Psychology)…'}
-                  aria-label="Add tag"
+                  placeholder="Add a subtitle…"
+                  aria-label="Entry subtitle"
                 />
-              </div>
+              )}
+
+              {(showTags || tags.length > 0) && (
+                <div className={s.subTagEditor}>
+                  {tags.map(t => (
+                    <span key={t} className={s.subTagRemovable}>
+                      {t}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${t}`}
+                        onClick={() => {
+                          markDirty();
+                          setTags(prev => prev.filter(x => x !== t));
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  <input
+                    ref={tagInputRef}
+                    className={s.subTagInput}
+                    value={tagInput}
+                    onChange={e => setTagInput(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' || e.key === ',') {
+                        e.preventDefault();
+                        addTag(tagInput);
+                        setTagInput('');
+                      } else if (e.key === 'Backspace' && !tagInput && tags.length) {
+                        markDirty();
+                        setTags(prev => prev.slice(0, -1));
+                      }
+                    }}
+                    onBlur={() => {
+                      const typed = tagInput.trim();
+                      if (typed) {
+                        addTag(typed);
+                        setTagInput('');
+                      } else if (tags.length === 0) {
+                        setShowTags(false);
+                      }
+                    }}
+                    placeholder={tags.length ? 'Add tag…' : 'Add tags (e.g. BTC, Perps, Psychology)…'}
+                    aria-label="Add tag"
+                  />
+                </div>
+              )}
 
               {sessionTradeIds.length === 1 && (
                 <EmbeddedTradeCard

@@ -16634,6 +16634,193 @@ button.sumPulsePill:hover {
   opacity: 1;
 }
 
+/* ---- Day-grouped trade picker, Notion minimal header, Today shortcut & GitHub habit grid ---- */
+.subPickerDayGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.subPickerDayHead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 4px;
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--ink);
+  border-bottom: 1px solid var(--divider);
+}
+.subOptBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 22px;
+}
+.subOptBtn {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  opacity: 0.52;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.subOptBtn:hover,
+.subOptBtn:focus-visible {
+  opacity: 1;
+  color: var(--ink);
+  background: var(--hover);
+}
+.subTodayCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--clay) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--clay) 26%, var(--border));
+}
+.subTodayMeta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 13.5px;
+}
+.subHabitCard {
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.subHabitHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.subPaperBtn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.subPaperBtn:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.subPaperBtn[data-on] {
+  background: var(--clay-soft);
+  color: var(--clay-ink);
+  border-color: color-mix(in srgb, var(--clay) 36%, transparent);
+}
+.subHabitScroll {
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.subHabitInner {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.subHabitMonths {
+  display: grid;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  min-height: 14px;
+}
+.subHabitMonthLbl {
+  white-space: nowrap;
+}
+.subHabitGrid {
+  display: inline-flex;
+  gap: 3px;
+}
+.subHabitCol {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.subHabitCell,
+.subHabitLegendSq {
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  border: none;
+  border-radius: 2.5px;
+  background: var(--surface-100);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent) inset;
+}
+.subHabitCell {
+  cursor: pointer;
+  transition: transform 90ms ease;
+}
+.subHabitCell:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+.subHabitCell:not(:disabled):hover {
+  transform: scale(1.16);
+}
+.subHabitCell[data-today] {
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+.subHabitCell[data-level='1'],
+.subHabitLegendSq[data-level='1'] {
+  background: color-mix(in srgb, var(--clay) 34%, var(--surface));
+}
+.subHabitCell[data-level='2'],
+.subHabitLegendSq[data-level='2'] {
+  background: color-mix(in srgb, var(--clay) 68%, var(--surface));
+}
+.subHabitCell[data-level='3'],
+.subHabitLegendSq[data-level='3'] {
+  background: var(--clay);
+}
+.subHabitFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 16px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.subHabitLegend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 
 
 

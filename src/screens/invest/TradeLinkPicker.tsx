@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { Dot } from '../../components/ui';
@@ -12,6 +12,7 @@ import {
   distinctTradeDates,
   filterTradesByRules,
   formatRuleChip,
+  groupTradesByDay,
   localIsoDate,
   nextFilterRuleId,
   type TradeFilterField,
@@ -94,30 +95,55 @@ export function TradeLinkPicker({
     () => filterTradesByRules(trades, rules, { source: sourceFilter, query, matchMode }),
     [trades, rules, sourceFilter, query, matchMode],
   );
+  const dayGroups = useMemo(() => groupTradesByDay(filtered), [filtered]);
+  const lastClickedKeyRef = useRef<string | null>(null);
 
-  const toggle = (key: string) => {
-    setPicked(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]));
+  const toggleKeys = (keys: readonly string[], shouldCheck: boolean) => {
+    const keySet = new Set(keys);
+    if (!shouldCheck) {
+      setPicked(prev => prev.filter(k => !keySet.has(k)));
+      return;
+    }
+    setPicked(prev => {
+      const seen = new Set(prev);
+      const next = [...prev];
+      for (const k of keys) {
+        if (!seen.has(k)) {
+          seen.add(k);
+          next.push(k);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleRowClick = (key: string, shiftKey: boolean) => {
+    const currentlyChecked = pickedSet.has(key);
+    const shouldCheck = !currentlyChecked;
+    const prevKey = lastClickedKeyRef.current;
+    if (shiftKey && prevKey && prevKey !== key) {
+      const a = filtered.findIndex(t => t.key === prevKey);
+      const b = filtered.findIndex(t => t.key === key);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        toggleKeys(
+          filtered.slice(lo, hi + 1).map(t => t.key),
+          shouldCheck,
+        );
+        lastClickedKeyRef.current = key;
+        return;
+      }
+    }
+    lastClickedKeyRef.current = key;
+    toggleKeys([key], shouldCheck);
   };
 
   const allVisiblePicked = filtered.length > 0 && filtered.every(t => pickedSet.has(t.key));
   const toggleSelectVisible = () => {
-    const visibleKeys = filtered.map(t => t.key);
-    if (allVisiblePicked) {
-      const visibleSet = new Set(visibleKeys);
-      setPicked(prev => prev.filter(k => !visibleSet.has(k)));
-    } else {
-      setPicked(prev => {
-        const seen = new Set(prev);
-        const next = [...prev];
-        for (const k of visibleKeys) {
-          if (!seen.has(k)) {
-            seen.add(k);
-            next.push(k);
-          }
-        }
-        return next;
-      });
-    }
+    toggleKeys(
+      filtered.map(t => t.key),
+      !allVisiblePicked,
+    );
   };
 
   const togglePreset = (preset: QuickPreset) => {
@@ -495,37 +521,58 @@ export function TradeLinkPicker({
             )}
           </div>
         ) : (
-          filtered.map(t => {
-            const checked = pickedSet.has(t.key);
-            const pnl = formatTradePnl(t, dS);
+          dayGroups.map(group => {
+            const groupKeys = group.trades.map(t => t.key);
+            const allDayPicked = groupKeys.every(k => pickedSet.has(k));
             return (
-              <button
-                key={t.key}
-                type="button"
-                className={s.subTradePickRow}
-                data-on={checked || undefined}
-                aria-pressed={checked}
-                onClick={() => toggle(t.key)}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                  <span className={s.subPickerCheck} data-checked={checked || undefined} aria-hidden="true">
-                    {checked && <Icon d={IC.check} size={12} strokeWidth={2.4} />}
+              <div key={group.iso} className={s.subPickerDayGroup}>
+                <div className={s.subPickerDayHead}>
+                  <span>
+                    <strong>{group.label}</strong>{' '}
+                    <span className={s.caption}>({group.trades.length})</span>
                   </span>
-                  <Dot color={tradeDotColor(t)} size={8} />
-                  <span style={{ minWidth: 0 }}>
-                    <strong>{t.name}</strong> <span className={s.subSidePill} data-side={t.side}>{t.side}</span>
-                    <span className={s.caption} style={{ marginLeft: 8, fontVariantNumeric: 'tabular-nums' }}>
-                      {formatTradeWhen(t)}
-                    </span>
-                  </span>
-                </span>
-                <strong
-                  title={pnl.secondary}
-                  style={{ color: t.closed ? plInk(t.pnl) : C.textMuted, fontVariantNumeric: 'tabular-nums', flex: 'none' }}
-                >
-                  {pnl.primary}
-                </strong>
-              </button>
+                  <button
+                    type="button"
+                    className={s.textBtnSm}
+                    onClick={() => toggleKeys(groupKeys, !allDayPicked)}
+                  >
+                    {allDayPicked ? 'Deselect day' : 'Select day'}
+                  </button>
+                </div>
+                {group.trades.map(t => {
+                  const checked = pickedSet.has(t.key);
+                  const pnl = formatTradePnl(t, dS);
+                  return (
+                    <button
+                      key={t.key}
+                      type="button"
+                      className={s.subTradePickRow}
+                      data-on={checked || undefined}
+                      aria-pressed={checked}
+                      onClick={e => handleRowClick(t.key, e.shiftKey)}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        <span className={s.subPickerCheck} data-checked={checked || undefined} aria-hidden="true">
+                          {checked && <Icon d={IC.check} size={12} strokeWidth={2.4} />}
+                        </span>
+                        <Dot color={tradeDotColor(t)} size={8} />
+                        <span style={{ minWidth: 0 }}>
+                          <strong>{t.name}</strong> <span className={s.subSidePill} data-side={t.side}>{t.side}</span>
+                          <span className={s.caption} style={{ marginLeft: 8, fontVariantNumeric: 'tabular-nums' }}>
+                            {formatTradeWhen(t)}
+                          </span>
+                        </span>
+                      </span>
+                      <strong
+                        title={pnl.secondary}
+                        style={{ color: t.closed ? plInk(t.pnl) : C.textMuted, fontVariantNumeric: 'tabular-nums', flex: 'none' }}
+                      >
+                        {pnl.primary}
+                      </strong>
+                    </button>
+                  );
+                })}
+              </div>
             );
           })
         )}

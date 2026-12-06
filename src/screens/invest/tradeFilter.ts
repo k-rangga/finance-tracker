@@ -183,3 +183,39 @@ export function formatRuleChip(rule: TradeFilterRule): string {
       return `Status: ${rule.value === 'open' ? 'Open' : 'Closed'}`;
   }
 }
+
+export type TradeDayGroup = {
+  iso: string;
+  label: string;
+  trades: AnyTrade[];
+};
+
+/**
+ * Groups trades by calendar day (`t.closed ?? t.opened`), preserving their current order.
+ * Labels today as `Today · 6 Dec`, yesterday as `Yesterday · 5 Dec`, and older days with year.
+ */
+export function groupTradesByDay(trades: readonly AnyTrade[], now = new Date()): TradeDayGroup[] {
+  const todayIso = localIsoDate(now);
+  const yestIso = localIsoDate(addDaysLocal(now, -1));
+  const groups: TradeDayGroup[] = [];
+  const byIso = new Map<string, TradeDayGroup>();
+
+  for (const t of trades) {
+    const d = t.closed ?? t.opened;
+    const iso = localIsoDate(d);
+    let g = byIso.get(iso);
+    if (!g) {
+      const label =
+        iso === todayIso
+          ? `Today · ${fmtShort(d)}`
+          : iso === yestIso
+            ? `Yesterday · ${fmtShort(d)}`
+            : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      g = { iso, label, trades: [] };
+      byIso.set(iso, g);
+      groups.push(g);
+    }
+    g.trades.push(t);
+  }
+  return groups;
+}

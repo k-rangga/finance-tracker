@@ -22,7 +22,9 @@ import type { Budget } from '../../lib/budget';
 import { useSettings } from '../../lib/settings';
 import type { ImpulseSummary, WealthSnapshot } from '../../lib/wealth';
 import { JournalImage, JournalReader } from './JournalArticle';
-import { buildPreTradeDraft, buildTradeJournalDraft, summarizeLinkedTrades } from './tradeJournal';
+import { buildJournalHabitGrid, togglePaperDate, type HabitDay } from './journalHabit';
+import { localIsoDate } from './tradeFilter';
+import { buildEntriesByTradeKey, buildPreTradeDraft, buildTradeJournalDraft, summarizeLinkedTrades } from './tradeJournal';
 import { TradeLinkPicker } from './TradeLinkPicker';
 import { needsReview, reviewStats, SOURCE_NAME, type AnyTrade, type Source } from './trades';
 
@@ -98,10 +100,11 @@ export function JournalFeed({
   openTarget,
   onConsumedOpenTarget,
 }: Props) {
-  const { short } = useSettings();
+  const { settings, update, short } = useSettings();
   const [localEntries, setLocalEntries] = useState<JournalEntry[]>([]);
   const [localLoading, setLocalLoading] = useState(() => controlledEntries === undefined);
   const [localErr, setLocalErr] = useState('');
+  const [hoveredDay, setHoveredDay] = useState<HabitDay | null>(null);
 
   const isControlled = controlledEntries !== undefined;
   const entries = controlledEntries ?? localEntries;
@@ -371,6 +374,28 @@ export function JournalFeed({
   const draftCount = useMemo(() => entries.filter(e => e.status === 'draft').length, [entries]);
   const effectiveStatus = statusFilter === 'draft' && draftCount === 0 ? 'all' : statusFilter;
 
+  const entriesByTrade = useMemo(() => buildEntriesByTradeKey(entries), [entries]);
+  const todayIso = localIsoDate(new Date());
+  const todayUnjournaled = useMemo(
+    () => items.filter(t => localIsoDate(t.closed ?? t.opened) === todayIso && !entriesByTrade.has(t.key)),
+    [items, todayIso, entriesByTrade],
+  );
+  const todaySummary = useMemo(
+    () => (todayUnjournaled.length > 0 ? summarizeLinkedTrades(todayUnjournaled) : null),
+    [todayUnjournaled],
+  );
+  const todayTickers = useMemo(() => {
+    const names = Array.from(new Set(todayUnjournaled.map(t => t.name)));
+    if (names.length <= 2) return names.join(', ');
+    return `${names.slice(0, 2).join(', ')} +${names.length - 2}`;
+  }, [todayUnjournaled]);
+
+  const paperDates = settings.paperJournalDates ?? [];
+  const habit = useMemo(() => buildJournalHabitGrid(entries, paperDates), [entries, paperDates]);
+  const togglePaperDay = (iso: string) => {
+    update({ paperJournalDates: togglePaperDate(paperDates, iso) });
+  };
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return entries.filter(e => {
@@ -453,6 +478,128 @@ export function JournalFeed({
           </button>
         </div>
       </header>
+
+      {/* Feature #1: 1-tap Journal Today's Session shortcut when unjournaled trades exist today */}
+      {todayUnjournaled.length > 0 && todaySummary && (
+        <div className={s.subTodayCard}>
+          <div className={s.subTodayMeta}>
+            <strong>
+              {todayUnjournaled.length} unjournaled {todayUnjournaled.length === 1 ? 'trade' : 'trades'} today
+            </strong>
+            <span className={s.caption}>
+              {todayTickers}
+              {' · '}
+              <strong style={{ color: plInk(todaySummary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
+                {todaySummary.hasPerp && !todaySummary.hasManual ? usd(todaySummary.netPnlUsd, true) : dS(todaySummary.netPnl, true)}
+              </strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            className={s.btnPrimarySm}
+            onClick={() => startNewEntry(buildTradeJournalDraft(todayUnjournaled, dS))}
+          >
+            <Icon d={IC.edit} size={13} /> Journal today
+          </button>
+        </div>
+      )}
+
+      {/* Feature #5: GitHub-style Daily Investing Habit Grid (Digital entries + Paper check-in) */}
+      <section className={s.subHabitCard} aria-label="Daily investing journal habit">
+        <div className={s.subHabitHead}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 13.5 }}>Daily journal habit</strong>
+            <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {habit.currentStreak > 0 ? `${habit.currentStreak}d streak · ` : ''}
+              {habit.totalActiveDays} {habit.totalActiveDays === 1 ? 'day' : 'days'} logged
+            </span>
+          </div>
+          <button
+            type="button"
+            className={s.subPaperBtn}
+            data-on={habit.todayLoggedPaper || undefined}
+            aria-pressed={habit.todayLoggedPaper}
+            onClick={() => togglePaperDay(habit.todayIso)}
+          >
+            {habit.todayLoggedPaper && <Icon d={IC.check} size={12} strokeWidth={2.3} />}
+            <span>{habit.todayLoggedPaper ? 'Paper logged today' : 'Logged on paper'}</span>
+          </button>
+        </div>
+
+        <div className={s.subHabitScroll}>
+          <div className={s.subHabitInner}>
+            <div className={s.subHabitMonths} style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, 11px)` }}>
+              {habit.months.map(m => (
+                <span key={`${m.label}-${m.col}`} className={s.subHabitMonthLbl} style={{ gridColumnStart: m.col + 1 }}>
+                  {m.label}
+                </span>
+              ))}
+            </div>
+            <div className={s.subHabitGrid} role="grid" aria-label="16-week journal activity">
+              {habit.weeks.map((week, wi) => (
+                <div key={wi} className={s.subHabitCol}>
+                  {week.map(day => {
+                    const summaryText = day.future
+                      ? `${day.label} (upcoming)`
+                      : day.digitalCount > 0 && day.paper
+                        ? `${day.label}: ${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'} + paper`
+                        : day.digitalCount > 0
+                          ? `${day.label}: ${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'}`
+                          : day.paper
+                            ? `${day.label}: Logged on paper`
+                            : `${day.label}: No log`;
+                    return (
+                      <button
+                        key={day.iso}
+                        type="button"
+                        disabled={day.future}
+                        aria-label={summaryText}
+                        title={day.future ? undefined : `${summaryText} (click to toggle paper)`}
+                        className={s.subHabitCell}
+                        data-level={day.level}
+                        data-today={day.iso === habit.todayIso || undefined}
+                        onMouseEnter={() => setHoveredDay(day)}
+                        onMouseLeave={() => setHoveredDay(cur => (cur?.iso === day.iso ? null : cur))}
+                        onFocus={() => setHoveredDay(day)}
+                        onBlur={() => setHoveredDay(cur => (cur?.iso === day.iso ? null : cur))}
+                        onClick={() => togglePaperDay(day.iso)}
+                      />
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className={s.subHabitFoot}>
+          {hoveredDay && !hoveredDay.future ? (
+            <span>
+              <strong style={{ color: C.text }}>{hoveredDay.label}</strong>
+              {' · '}
+              {hoveredDay.digitalCount > 0 && hoveredDay.paper
+                ? `${hoveredDay.digitalCount} ${hoveredDay.digitalCount === 1 ? 'entry' : 'entries'} + paper`
+                : hoveredDay.digitalCount > 0
+                  ? `${hoveredDay.digitalCount} ${hoveredDay.digitalCount === 1 ? 'entry' : 'entries'}`
+                  : hoveredDay.paper
+                    ? 'Logged on paper'
+                    : 'No log — click to mark paper'}
+            </span>
+          ) : (
+            <>
+              <span className={s.subHabitLegend}>
+                <span>Less</span>
+                <span className={s.subHabitLegendSq} data-level={0} />
+                <span className={s.subHabitLegendSq} data-level={1} />
+                <span className={s.subHabitLegendSq} data-level={2} />
+                <span className={s.subHabitLegendSq} data-level={3} />
+                <span>More</span>
+              </span>
+              <span>Click any square for paper check-in</span>
+            </>
+          )}
+        </div>
+      </section>
 
       {/* Current portfolio quick summary inside Journal */}
       {portfolioBar && (portfolioBar.total > 0 || portfolioBar.openCount > 0) && (

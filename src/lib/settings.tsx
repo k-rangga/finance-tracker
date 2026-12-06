@@ -105,6 +105,8 @@ export type Settings = {
   syncOnOpen?: boolean;
   /** Automatic in-app Gmail sync interval in minutes (0 = manual only, default 120 = every 2 hours). */
   syncIntervalMin?: SyncIntervalMin;
+  /** Local YYYY-MM-DD dates marked as "Logged on paper" in the Investment Journal daily habit grid. */
+  paperJournalDates?: string[];
 };
 
 export type MaxieInsightLevel = 'companion' | 'strategist';

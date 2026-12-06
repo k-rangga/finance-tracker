@@ -16,11 +16,13 @@ import {
   tiptapDocToMarkdown,
 } from './journal';
 import { filterSlashCommands, matchSlashQuery, SLASH_COMMANDS } from '../screens/invest/slashCommands';
+import { buildJournalHabitGrid, togglePaperDate } from '../screens/invest/journalHabit';
 import {
   distinctTickers,
   distinctTradeDates,
   filterTradesByRules,
   formatRuleChip,
+  groupTradesByDay,
 } from '../screens/invest/tradeFilter';
 import {
   buildSessionEquityPoints,
@@ -389,4 +391,52 @@ test('ClickUp-style trade filters match date, ticker, side, P/L, status, and AND
   assert.equal(formatRuleChip({ id: 'a', field: 'date', op: 'is', value: 'today' }), 'Date: Today');
   assert.equal(formatRuleChip({ id: 'b', field: 'ticker', op: 'is_not', value: 'ETH' }), 'Ticker ≠ ETH');
   assert.equal(formatRuleChip({ id: 'c', field: 'pnl', op: 'lt', value: '-2' }), 'P/L < -2');
+
+  const grouped = groupTradesByDay(all, now);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].label, 'Today · 6 Dec');
+  assert.deepEqual(grouped[0].trades.map(t => t.key), ['p:1', 'p:2', 'p:4']);
+  assert.equal(grouped[1].label, 'Yesterday · 5 Dec');
+  assert.deepEqual(grouped[1].trades.map(t => t.key), ['p:3']);
+});
+
+test('togglePaperDate and buildJournalHabitGrid combine digital entries and paper check-ins', () => {
+  let paper = togglePaperDate([], '2026-12-05');
+  paper = togglePaperDate(paper, '2026-12-04');
+  assert.deepEqual(paper, ['2026-12-04', '2026-12-05']);
+  paper = togglePaperDate(paper, '2026-12-04');
+  assert.deepEqual(paper, ['2026-12-05']);
+
+  const mkEntry = (id: string, iso: string) => ({
+    id,
+    account: 'all' as const,
+    title: 'Note',
+    subtitle: '',
+    body: 'Reflection',
+    coverPath: null,
+    tags: [],
+    status: 'published' as const,
+    createdAt: `${iso}T10:00:00`,
+    updatedAt: `${iso}T10:00:00`,
+  });
+
+  // Sun 6 Dec 2026: 2 entries on Dec 6 (level 3), paper only on Dec 5 (level 1), 1 entry on Dec 4 (level 2)
+  const now = new Date(2026, 11, 6, 20, 0);
+  const grid = buildJournalHabitGrid(
+    [mkEntry('1', '2026-12-06'), mkEntry('2', '2026-12-06'), mkEntry('3', '2026-12-04')],
+    ['2026-12-05'],
+    { weeks: 6, now },
+  );
+
+  assert.equal(grid.todayIso, '2026-12-06');
+  assert.equal(grid.todayLoggedDigital, true);
+  assert.equal(grid.todayLoggedPaper, false);
+  assert.equal(grid.currentStreak, 3);
+  assert.equal(grid.bestStreak, 3);
+  assert.equal(grid.totalActiveDays, 3);
+
+  const lastCol = grid.weeks[grid.weeks.length - 1];
+  assert.equal(lastCol[4].level, 2); // Fri Dec 4: 1 digital
+  assert.equal(lastCol[5].level, 1); // Sat Dec 5: paper only
+  assert.equal(lastCol[6].level, 3); // Sun Dec 6: 2 digital
 });
