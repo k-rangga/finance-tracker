@@ -17,6 +17,7 @@ import {
   type JournalEntry,
 } from '../../lib/journal';
 import { C, plInk } from '../../lib/tokens';
+import { usd } from '../../lib/perps';
 import type { Budget } from '../../lib/budget';
 import { useSettings } from '../../lib/settings';
 import type { ImpulseSummary, WealthSnapshot } from '../../lib/wealth';
@@ -628,10 +629,18 @@ export function JournalFeed({
             const linkedTrades = linkedIds.map(id => tradesById.get(id)).filter((t): t is AnyTrade => !!t);
             const linkedSummary = linkedTrades.length > 0 ? summarizeLinkedTrades(linkedTrades) : null;
             const awaitingTrade = isPreTradeEntry(entry) && linkedIds.length === 0;
+            const accent = awaitingTrade ? 'pre' : linkedSummary ? (linkedSummary.netPnl >= 0 ? 'good' : 'bad') : undefined;
+            const purePerp = !!linkedSummary && linkedSummary.hasPerp && !linkedSummary.hasManual;
+            const pillPnl = linkedSummary
+              ? purePerp
+                ? usd(linkedSummary.netPnlUsd, true)
+                : dS(linkedSummary.netPnl, true)
+              : '';
             return (
               <article
                 key={entry.id}
                 className={s.subFeedCard}
+                data-accent={accent}
                 onClick={() => {
                   setActiveId(entry.id);
                   setMode('read');
@@ -649,7 +658,9 @@ export function JournalFeed({
                             ? `${linkedTrades[0].name} ${linkedTrades[0].side}`
                             : `${linkedTrades.length} trades`}
                           {' · '}
-                          <strong style={{ color: plInk(linkedSummary.netPnl) }}>{dS(linkedSummary.netPnl, true)}</strong>
+                          <strong style={{ color: plInk(linkedSummary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
+                            {pillPnl}
+                          </strong>
                         </span>
                       </span>
                     )}

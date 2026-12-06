@@ -564,21 +564,46 @@ export function GroupedLinkedTradesCard({
           </span>
         </div>
         {resolved.length > 0 && (
-          <div className={s.subSessionStats}>
-            <span>
-              Net{' '}
-              <strong title={netHover} style={{ color: plInk(summary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
+          <div className={s.subSessionMetrics}>
+            <div className={s.subSessionMetric}>
+              <span className={s.subSessionMetricLbl}>Net P/L</span>
+              <strong
+                title={netHover}
+                className={s.subSessionMetricPrimary}
+                style={{ color: plInk(summary.netPnl) }}
+              >
                 {netLabel}
               </strong>
-            </span>
+            </div>
             {summary.closedCount > 0 && (
-              <span>
-                {summary.wins}W / {summary.losses}L ({Math.round(summary.winRate ?? 0)}%)
-              </span>
+              <div className={s.subSessionMetric}>
+                <span className={s.subSessionMetricLbl}>Win rate</span>
+                <span className={s.subSessionMetricVal}>
+                  <strong>{Math.round(summary.winRate ?? 0)}%</strong>{' '}
+                  <span style={{ color: C.textMuted }}>
+                    ({summary.wins}W/{summary.losses}L)
+                  </span>
+                </span>
+              </div>
             )}
-            {summary.openCount > 0 && <span>{summary.openCount} open</span>}
-            {summary.totalFees !== 0 && <span>Fees {feesLabel}</span>}
-            {summary.totalFunding !== 0 && <span>Funding {fundingLabel}</span>}
+            {summary.openCount > 0 && (
+              <div className={s.subSessionMetric}>
+                <span className={s.subSessionMetricLbl}>Open</span>
+                <strong className={s.subSessionMetricVal}>{summary.openCount}</strong>
+              </div>
+            )}
+            {summary.totalFees !== 0 && (
+              <div className={s.subSessionMetric}>
+                <span className={s.subSessionMetricLbl}>Fees</span>
+                <strong className={s.subSessionMetricVal}>{feesLabel}</strong>
+              </div>
+            )}
+            {summary.totalFunding !== 0 && (
+              <div className={s.subSessionMetric}>
+                <span className={s.subSessionMetricLbl}>Funding</span>
+                <strong className={s.subSessionMetricVal}>{fundingLabel}</strong>
+              </div>
+            )}
           </div>
         )}
       </div>

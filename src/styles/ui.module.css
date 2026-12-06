@@ -10929,15 +10929,42 @@ button.sxTile:active:not(:disabled),
   flex-direction: column;
 }
 .subFeedCard {
+  position: relative;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 20px;
-  padding: 22px 6px;
+  padding: 22px 8px;
   border-bottom: 1px solid var(--divider);
   cursor: pointer;
   transition: background 0.12s;
   border-radius: 8px;
+}
+.subFeedCard[data-accent] {
+  padding-left: 18px;
+}
+.subFeedCard[data-accent]::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 20px;
+  bottom: 20px;
+  width: 3px;
+  border-radius: 999px;
+  opacity: 0.72;
+  transition: opacity 0.12s;
+}
+.subFeedCard[data-accent]:hover::before {
+  opacity: 1;
+}
+.subFeedCard[data-accent='good']::before {
+  background: var(--good);
+}
+.subFeedCard[data-accent='bad']::before {
+  background: var(--red-ink);
+}
+.subFeedCard[data-accent='pre']::before {
+  background: var(--amber);
 }
 .subFeedCard:hover {
   background: color-mix(in srgb, var(--hover) 60%, transparent);
@@ -11154,9 +11181,11 @@ button.sxTile:active:not(:disabled),
   color: var(--ink);
 }
 .subQuote {
-  margin: 4px 0;
-  padding: 4px 0 4px 18px;
+  margin: 6px 0;
+  padding: 10px 16px 10px 18px;
   border-left: 3px solid var(--clay);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--clay) 4.5%, transparent);
   font-family: var(--font-serif);
   font-size: 18px;
   font-style: italic;
@@ -11369,7 +11398,7 @@ button.sxTile:active:not(:disabled),
 }
 .subTitleInput::placeholder {
   color: var(--text-muted);
-  opacity: 0.55;
+  opacity: 0.36;
 }
 .subSubtitleInput {
   border: none;
@@ -11380,6 +11409,11 @@ button.sxTile:active:not(:disabled),
   line-height: 1.45;
   color: var(--text-muted);
   width: 100%;
+}
+.subSubtitleInput::placeholder,
+.subTagInput::placeholder {
+  color: var(--text-muted);
+  opacity: 0.38;
 }
 .subTagEditor {
   display: flex;
@@ -11562,10 +11596,12 @@ button.sxTile:active:not(:disabled),
   color: var(--amber-ink);
 }
 .subSessionCard {
+  margin: 8px 0 16px;
   padding: 16px 18px;
   border-radius: 16px;
-  background: var(--bg);
+  background: var(--surface);
   border: 1px solid var(--border);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--ink) 4%, transparent) inset;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -11573,7 +11609,7 @@ button.sxTile:active:not(:disabled),
 .subSessionHead {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 .subSessionHeadTop {
   display: flex;
@@ -11581,6 +11617,34 @@ button.sxTile:active:not(:disabled),
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+.subSessionMetrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, max-content));
+  gap: 10px 24px;
+  padding-top: 2px;
+}
+.subSessionMetric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.subSessionMetricLbl {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+}
+.subSessionMetricVal {
+  font-size: 13.5px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.subSessionMetricPrimary {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 .subSessionStats {
   display: flex;
@@ -11729,7 +11793,9 @@ button.sxTile:active:not(:disabled),
   inset: 0;
   z-index: 110;
   height: 100dvh;
-  background: var(--bg);
+  background:
+    radial-gradient(ellipse 75% 42% at 50% -8%, color-mix(in srgb, var(--clay) 5.5%, transparent), transparent 72%),
+    var(--bg);
   color: var(--ink);
   display: flex;
   flex-direction: column;
@@ -11827,8 +11893,14 @@ button.sxTile:active:not(:disabled),
   gap: 4px;
   padding: 6px 16px 10px;
   border-bottom: 1px solid var(--divider);
-  background: var(--bg);
+  background: transparent;
   overflow-x: auto;
+  opacity: 0.72;
+  transition: opacity 160ms ease;
+}
+.subFsDock:hover,
+.subFsDock:focus-within {
+  opacity: 1;
 }
 .subFsScroll {
   flex: 1 1 auto;
@@ -11930,6 +12002,10 @@ button.sxTile:active:not(:disabled),
     border-bottom: none;
     border-top: 1px solid var(--divider);
     background: var(--surface);
+    opacity: 1;
+  }
+  .subProse {
+    padding-bottom: 24px;
   }
   .subFsFoot {
     display: none;
@@ -11965,6 +12041,7 @@ button.sxTile:active:not(:disabled),
 }
 .subProse {
   min-height: 360px;
+  padding-bottom: 32vh;
   font-size: 16.5px;
   line-height: 1.78;
   color: var(--ink);
@@ -11991,8 +12068,10 @@ button.sxTile:active:not(:disabled),
 }
 .subProse blockquote {
   margin: 18px 0;
-  padding: 4px 0 4px 18px;
+  padding: 10px 16px 10px 18px;
   border-left: 3px solid var(--clay);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--clay) 4.5%, transparent);
   font-family: var(--font-serif);
   font-size: 18.5px;
   font-style: italic;
@@ -12015,7 +12094,7 @@ button.sxTile:active:not(:disabled),
   margin: 0;
 }
 .subProse ul li::marker {
-  color: var(--text-muted);
+  color: var(--clay);
 }
 .subProse ol li::marker {
   color: var(--text-muted);
@@ -12037,7 +12116,7 @@ button.sxTile:active:not(:disabled),
   content: attr(data-placeholder);
   float: left;
   color: var(--text-muted);
-  opacity: 0.55;
+  opacity: 0.36;
   pointer-events: none;
   height: 0;
 }
@@ -16278,6 +16357,50 @@ button.sumPulsePill:hover {
 .subSessionUnlink:hover {
   background: var(--hover);
   color: var(--red-ink);
+}
+
+/* ---- Notion-style floating selection bubble toolbar ---- */
+.subBubbleMenu {
+  position: fixed;
+  z-index: 135;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.28), 0 2px 8px -2px rgba(0, 0, 0, 0.12);
+}
+.subBubbleBtn {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 90ms ease, color 90ms ease;
+}
+.subBubbleBtn:hover {
+  background: var(--hover);
+}
+.subBubbleBtn[data-on] {
+  background: var(--clay-soft);
+  color: var(--clay-ink);
+}
+.subBubbleSep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--divider);
 }
 
 

@@ -52,6 +52,12 @@ type SlashMenuState = {
   placement: 'below' | 'above';
 };
 
+type BubbleMenuState = {
+  top: number;
+  left: number;
+  placement: 'above' | 'below';
+};
+
 const STOCK_PRESETS = ['Minimal desk', 'Coffee', 'Architecture', 'Mountains', 'Ocean', 'Books'];
 
 /**
@@ -83,6 +89,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
   const [drafting, setDrafting] = useState(false);
   const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [bubbleMenu, setBubbleMenu] = useState<BubbleMenuState | null>(null);
 
   // Substack-style Cover Image Picker (Upload or Search stock photos)
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
@@ -234,6 +241,9 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
   slashIndexRef.current = safeSlashIndex;
   const runSlashRef = useRef<(item: SlashCommandItem) => void>(() => {});
   const syncSlashRef = useRef<(ed: Editor) => void>(() => {});
+  const syncBubbleRef = useRef<(ed: Editor) => void>(() => {});
+  const bubbleMenuRef = useRef<BubbleMenuState | null>(null);
+  bubbleMenuRef.current = bubbleMenu;
 
   const editor = useEditor({
     extensions: [
@@ -275,6 +285,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
           return false;
         }
         if (event.key === 'Escape') {
+          if (bubbleMenuRef.current) setBubbleMenu(null);
           event.preventDefault();
           setSlashMenu(null);
           setSlashIndex(0);
@@ -313,11 +324,40 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
       setProseBody(nextProse);
       setBody(composeBodyWithLeadingTrades(sessionTradeIdsRef.current, nextProse));
       syncSlashRef.current(ed);
+      syncBubbleRef.current(ed);
     },
     onSelectionUpdate({ editor: ed }) {
       syncSlashRef.current(ed);
+      syncBubbleRef.current(ed);
     },
   });
+
+  syncBubbleRef.current = (ed: Editor) => {
+    const sel = ed.state.selection;
+    if (
+      sel.empty ||
+      !sel.$from.parent.isTextblock ||
+      sel.$from.parent.type.name === 'codeBlock' ||
+      slashMenuRef.current ||
+      !ed.state.doc.textBetween(sel.from, sel.to).trim()
+    ) {
+      if (bubbleMenuRef.current) setBubbleMenu(null);
+      return;
+    }
+    try {
+      const c1 = ed.view.coordsAtPos(sel.from);
+      const c2 = ed.view.coordsAtPos(sel.to);
+      const rawMid = (c1.left + c2.right) / 2;
+      const halfWidth = 128;
+      const left = Math.min(Math.max(halfWidth, Math.round(rawMid)), Math.max(halfWidth, window.innerWidth - halfWidth));
+      const topAbove = Math.min(c1.top, c2.top) - 10;
+      const placement: 'above' | 'below' = topAbove < 58 ? 'below' : 'above';
+      const top = placement === 'above' ? Math.round(topAbove) : Math.round(Math.max(c1.bottom, c2.bottom) + 10);
+      setBubbleMenu({ top, left, placement });
+    } catch {
+      setBubbleMenu(null);
+    }
+  };
 
   syncSlashRef.current = (ed: Editor) => {
     const sel = ed.state.selection;
@@ -659,6 +699,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
             className={s.subFsPillBtn}
             onClick={() => {
               setSlashMenu(null);
+              setBubbleMenu(null);
               setMode(m => (m === 'write' ? 'preview' : 'write'));
             }}
           >
@@ -815,6 +856,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
         className={s.subFsScroll}
         onScroll={() => {
           if (slashMenu) setSlashMenu(null);
+          if (bubbleMenu) setBubbleMenu(null);
         }}
       >
         <div className={s.subFsInner}>
@@ -1053,6 +1095,82 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
           )}
         </div>
       </div>
+
+      {/* Notion-style floating selection bubble toolbar */}
+      {mode === 'write' && editor && bubbleMenu && !slashMenu && (
+        <div
+          className={s.subBubbleMenu}
+          role="toolbar"
+          aria-label="Selection formatting"
+          style={{
+            top: bubbleMenu.top,
+            left: bubbleMenu.left,
+            transform: bubbleMenu.placement === 'above' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+          }}
+        >
+          <button
+            type="button"
+            className={s.subBubbleBtn}
+            data-on={editor.isActive('bold') || undefined}
+            title="Bold"
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => editor.chain().focus().toggleBold().run()}
+          >
+            <strong>B</strong>
+          </button>
+          <button
+            type="button"
+            className={s.subBubbleBtn}
+            data-on={editor.isActive('italic') || undefined}
+            title="Italic"
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => editor.chain().focus().toggleItalic().run()}
+          >
+            <em>I</em>
+          </button>
+          <button
+            type="button"
+            className={s.subBubbleBtn}
+            data-on={editor.isActive('code') || undefined}
+            title="Inline code"
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => editor.chain().focus().toggleCode().run()}
+          >
+            <span style={{ fontFamily: 'ui-monospace, monospace', fontSize: 11.5 }}>{'<>'}</span>
+          </button>
+          <span className={s.subBubbleSep} aria-hidden="true" />
+          <button
+            type="button"
+            className={s.subBubbleBtn}
+            data-on={editor.isActive('heading', { level: 2 }) || undefined}
+            title="Heading 2"
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
+          >
+            H2
+          </button>
+          <button
+            type="button"
+            className={s.subBubbleBtn}
+            data-on={editor.isActive('heading', { level: 3 }) || undefined}
+            title="Heading 3"
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
+          >
+            H3
+          </button>
+          <button
+            type="button"
+            className={s.subBubbleBtn}
+            data-on={editor.isActive('blockquote') || undefined}
+            title="Quote"
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => editor.chain().focus().toggleBlockquote().run()}
+          >
+            <Icon d={IC.quote} size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Notion / ClickUp-style floating slash command palette */}
       {mode === 'write' && slashMenu && (
