@@ -657,3 +657,15 @@ test('getCachedJournalEntries, primeJournalEntriesCache, and clearJournalEntries
   clearJournalEntriesCache();
   assert.equal(getCachedJournalEntries(), null);
 });
+
+test('buildJournalHabitGrid defaults to 20 weeks, emits mid-week Dec label, and tracks last7Days', () => {
+  // Sun 6 Dec 2026: final column spans Mon 30 Nov – Sun 6 Dec (Dec 1 falls on Tuesday).
+  const now = new Date(2026, 11, 6, 20, 0);
+  const grid = buildJournalHabitGrid([], ['2026-12-06'], { now });
+
+  assert.equal(grid.weeks.length, 20);
+  assert.ok(grid.months.some(m => m.label === 'Dec' && m.col === 19));
+  assert.equal(grid.last7Days.length, 7);
+  assert.equal(grid.last7Days[6].iso, '2026-12-06');
+  assert.equal(grid.last7Days[6].paper, true);
+});

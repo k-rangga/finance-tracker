@@ -1,12 +1,15 @@
 import { memo, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
+import { storage } from '../../lib/storage';
 import { C, plInk } from '../../lib/tokens';
 import type { HabitDay, JournalHabitGrid } from './journalHabit';
 
+const HABIT_COLLAPSE_KEY = 'maxie.journalHabitCollapsed';
+
 /**
  * Isolated, memoized Daily Journal Habit Card + Today's Unjournaled Nudge.
- * Owns `hoveredDay` locally so hovering across the 238 squares never re-renders the entry list.
+ * Owns `hoveredDay` locally so hovering across heatmap squares never re-renders the entry list.
  */
 export const JournalHabitCard = memo(function JournalHabitCard({
   habit,
@@ -14,6 +17,11 @@ export const JournalHabitCard = memo(function JournalHabitCard({
   todayTickers,
   todayPnlText,
   todayPnlValue,
+  todayPnlNeutral = false,
+  rangeWeeks,
+  onRangeWeeksChange,
+  selectedDate,
+  onSelectDate,
   onTogglePaper,
   onJournalToday,
   onPreloadEditor,
@@ -23,112 +31,201 @@ export const JournalHabitCard = memo(function JournalHabitCard({
   todayTickers: string;
   todayPnlText: string;
   todayPnlValue: number;
+  todayPnlNeutral?: boolean;
+  rangeWeeks: 20 | 34;
+  onRangeWeeksChange: (weeks: 20 | 34) => void;
+  selectedDate: string | null;
+  onSelectDate: (iso: string | null) => void;
   onTogglePaper: (iso: string) => void;
   onJournalToday: () => void;
   onPreloadEditor?: () => void;
 }) {
   const [hoveredDay, setHoveredDay] = useState<HabitDay | null>(null);
+  const [collapsed, setCollapsed] = useState(() => storage.getRaw(HABIT_COLLAPSE_KEY) === '1');
+
+  const toggleCollapsed = () => {
+    setCollapsed(prev => {
+      const next = !prev;
+      storage.setRaw(HABIT_COLLAPSE_KEY, next ? '1' : '0');
+      return next;
+    });
+  };
 
   return (
     <section className={s.subHabitCard} aria-label="Daily investing journal habit">
       <div className={s.subHabitHead}>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: 13.5 }}>Daily journal habit</strong>
+        <div className={s.subHabitTitleGroup}>
+          <button
+            type="button"
+            className={s.subHabitTitleBtn}
+            aria-expanded={!collapsed}
+            onClick={toggleCollapsed}
+          >
+            <strong>Daily journal habit</strong>
+            <Icon
+              d={IC.chevDown}
+              size={13}
+              color={C.textMuted}
+              style={{ transform: collapsed ? 'rotate(-90deg)' : 'none', transition: 'transform 140ms ease' }}
+            />
+          </button>
           <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>
             {habit.currentStreak > 0 ? `${habit.currentStreak}d streak · ` : ''}
             {habit.totalActiveDays} {habit.totalActiveDays === 1 ? 'day' : 'days'} logged
           </span>
-        </div>
-        <button
-          type="button"
-          className={s.subPaperBtn}
-          data-on={habit.todayLoggedPaper || undefined}
-          aria-pressed={habit.todayLoggedPaper}
-          onClick={() => onTogglePaper(habit.todayIso)}
-        >
-          {habit.todayLoggedPaper && <Icon d={IC.check} size={12} strokeWidth={2.3} />}
-          <span>{habit.todayLoggedPaper ? 'Paper logged today' : 'Logged on paper'}</span>
-        </button>
-      </div>
-
-      <div className={s.subHabitScroll}>
-        <div className={s.subHabitInner}>
-          <div className={s.subHabitMonths} style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(11px, 1fr))` }}>
-            {habit.months.map(m => (
-              <span key={`${m.label}-${m.col}`} className={s.subHabitMonthLbl} style={{ gridColumnStart: m.col + 1 }}>
-                {m.label}
-              </span>
-            ))}
-          </div>
-          <div
-            className={s.subHabitGrid}
-            style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(11px, 1fr))` }}
-            role="grid"
-            aria-label="Journal activity heatmap"
-          >
-            {habit.weeks.map((week, wi) => (
-              <div key={wi} className={s.subHabitCol}>
-                {week.map(day => {
-                  const summaryText = day.future
-                    ? `${day.label} (upcoming)`
-                    : day.digitalCount > 0 && day.paper
-                      ? `${day.label}: ${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'} + paper`
-                      : day.digitalCount > 0
-                        ? `${day.label}: ${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'}`
-                        : day.paper
-                          ? `${day.label}: Logged on paper`
-                          : `${day.label}: No log`;
-                  return (
-                    <button
-                      key={day.iso}
-                      type="button"
-                      disabled={day.future}
-                      aria-label={summaryText}
-                      title={day.future ? undefined : `${summaryText} (click to toggle paper)`}
-                      className={s.subHabitCell}
-                      data-level={day.level}
-                      data-today={day.iso === habit.todayIso || undefined}
-                      onMouseEnter={() => setHoveredDay(day)}
-                      onMouseLeave={() => setHoveredDay(cur => (cur?.iso === day.iso ? null : cur))}
-                      onFocus={() => setHoveredDay(day)}
-                      onBlur={() => setHoveredDay(cur => (cur?.iso === day.iso ? null : cur))}
-                      onClick={() => onTogglePaper(day.iso)}
-                    />
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className={s.subHabitFoot}>
-        {hoveredDay && !hoveredDay.future ? (
-          <span>
-            <strong style={{ color: C.text }}>{hoveredDay.label}</strong>
-            {' · '}
-            {hoveredDay.digitalCount > 0 && hoveredDay.paper
-              ? `${hoveredDay.digitalCount} ${hoveredDay.digitalCount === 1 ? 'entry' : 'entries'} + paper`
-              : hoveredDay.digitalCount > 0
-                ? `${hoveredDay.digitalCount} ${hoveredDay.digitalCount === 1 ? 'entry' : 'entries'}`
-                : hoveredDay.paper
-                  ? 'Logged on paper'
-                  : 'No log — click to mark paper'}
-          </span>
-        ) : (
-          <>
-            <span className={s.subHabitLegend}>
-              <span>Less</span>
-              <span className={s.subHabitLegendSq} data-level={0} />
-              <span className={s.subHabitLegendSq} data-level={1} />
-              <span className={s.subHabitLegendSq} data-level={2} />
-              <span className={s.subHabitLegendSq} data-level={3} />
-              <span>More</span>
+          {collapsed && habit.last7Days.length > 0 && (
+            <span className={s.subHabitMiniDots} aria-label="Last 7 days journal activity">
+              {habit.last7Days.map(day => (
+                <span
+                  key={day.iso}
+                  className={s.subHabitMiniDot}
+                  data-level={day.level}
+                  data-today={day.iso === habit.todayIso || undefined}
+                  title={`${day.label}: ${
+                    day.digitalCount > 0
+                      ? `${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'}`
+                      : day.paper
+                        ? 'Logged on paper'
+                        : 'No log'
+                  }`}
+                />
+              ))}
             </span>
-            <span>Click any square for paper check-in</span>
-          </>
-        )}
+          )}
+        </div>
+
+        <div className={s.subHabitControls}>
+          {!collapsed && (
+            <div className={s.sxMiniSeg} role="group" aria-label="Habit history range">
+              <button type="button" aria-pressed={rangeWeeks === 20} onClick={() => onRangeWeeksChange(20)}>
+                4M
+              </button>
+              <button type="button" aria-pressed={rangeWeeks === 34} onClick={() => onRangeWeeksChange(34)}>
+                8M
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className={s.subPaperBtn}
+            data-on={habit.todayLoggedPaper || undefined}
+            aria-pressed={habit.todayLoggedPaper}
+            onClick={() => onTogglePaper(habit.todayIso)}
+          >
+            {habit.todayLoggedPaper && <Icon d={IC.check} size={12} strokeWidth={2.3} />}
+            <span>{habit.todayLoggedPaper ? 'Logged on paper' : 'Paper check-in'}</span>
+          </button>
+        </div>
       </div>
+
+      {!collapsed && (
+        <>
+          <div className={s.subHabitBody}>
+            <div className={s.subHabitWeekdays} aria-hidden="true">
+              <span>M</span>
+              <span>W</span>
+              <span>F</span>
+            </div>
+            <div className={s.subHabitScroll}>
+              <div className={s.subHabitInner} data-compact={rangeWeeks === 20 ? '1' : undefined}>
+                <div
+                  className={s.subHabitMonths}
+                  style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(11px, 1fr))` }}
+                >
+                  {habit.months.map(m => (
+                    <span
+                      key={`${m.label}-${m.col}`}
+                      className={s.subHabitMonthLbl}
+                      style={{ gridColumnStart: m.col + 1 }}
+                    >
+                      {m.label}
+                    </span>
+                  ))}
+                </div>
+                <div
+                  className={s.subHabitGrid}
+                  style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(11px, 1fr))` }}
+                  role="grid"
+                  aria-label="Journal activity heatmap"
+                >
+                  {habit.weeks.map((week, wi) => (
+                    <div key={wi} className={s.subHabitCol}>
+                      {week.map(day => {
+                        const isDigital = day.digitalCount > 0;
+                        const isSelected = selectedDate === day.iso;
+                        const summaryText = day.future
+                          ? `${day.label} (upcoming)`
+                          : isDigital && day.paper
+                            ? `${day.label}: ${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'} + paper`
+                            : isDigital
+                              ? `${day.label}: ${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'}`
+                              : day.paper
+                                ? `${day.label}: Logged on paper`
+                                : `${day.label}: No log`;
+                        const hintText = isDigital
+                          ? isSelected
+                            ? 'click to clear filter'
+                            : 'click to filter entries'
+                          : 'click to toggle paper';
+                        return (
+                          <button
+                            key={day.iso}
+                            type="button"
+                            disabled={day.future}
+                            aria-label={summaryText}
+                            aria-pressed={isDigital ? isSelected : day.paper}
+                            title={day.future ? undefined : `${summaryText} (${hintText})`}
+                            className={s.subHabitCell}
+                            data-level={day.level}
+                            data-today={day.iso === habit.todayIso || undefined}
+                            data-selected={isSelected || undefined}
+                            onMouseEnter={() => setHoveredDay(day)}
+                            onMouseLeave={() => setHoveredDay(cur => (cur?.iso === day.iso ? null : cur))}
+                            onFocus={() => setHoveredDay(day)}
+                            onBlur={() => setHoveredDay(cur => (cur?.iso === day.iso ? null : cur))}
+                            onClick={() => {
+                              if (isDigital) onSelectDate(isSelected ? null : day.iso);
+                              else onTogglePaper(day.iso);
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className={s.subHabitFoot}>
+            {hoveredDay && !hoveredDay.future ? (
+              <span>
+                <strong style={{ color: C.text }}>{hoveredDay.label}</strong>
+                {' · '}
+                {hoveredDay.digitalCount > 0 && hoveredDay.paper
+                  ? `${hoveredDay.digitalCount} ${hoveredDay.digitalCount === 1 ? 'entry' : 'entries'} + paper · click to ${selectedDate === hoveredDay.iso ? 'clear filter' : 'filter'}`
+                  : hoveredDay.digitalCount > 0
+                    ? `${hoveredDay.digitalCount} ${hoveredDay.digitalCount === 1 ? 'entry' : 'entries'} · click to ${selectedDate === hoveredDay.iso ? 'clear filter' : 'filter'}`
+                    : hoveredDay.paper
+                      ? 'Logged on paper · click to unmark'
+                      : 'No log · click to mark paper'}
+              </span>
+            ) : (
+              <>
+                <span className={s.subHabitLegend}>
+                  <span>Less</span>
+                  <span className={s.subHabitLegendSq} data-level={0} />
+                  <span className={s.subHabitLegendSq} data-level={1} />
+                  <span className={s.subHabitLegendSq} data-level={2} />
+                  <span className={s.subHabitLegendSq} data-level={3} />
+                  <span>More</span>
+                </span>
+                <span>Click active days to filter · empty days for paper</span>
+              </>
+            )}
+          </div>
+        </>
+      )}
 
       {todayUnjournaledCount > 0 && (
         <div className={s.subHabitTodayRow}>
@@ -139,14 +236,19 @@ export const JournalHabitCard = memo(function JournalHabitCard({
             <span className={s.caption}>
               {todayTickers}
               {' · '}
-              <strong style={{ color: plInk(todayPnlValue), fontVariantNumeric: 'tabular-nums' }}>
+              <strong
+                style={{
+                  color: todayPnlNeutral ? C.textMuted : plInk(todayPnlValue),
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
                 {todayPnlText}
               </strong>
             </span>
           </span>
           <button
             type="button"
-            className={s.btnPrimarySm}
+            className={s.subTodayBtn}
             onMouseEnter={onPreloadEditor}
             onFocus={onPreloadEditor}
             onClick={onJournalToday}

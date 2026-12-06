@@ -22,6 +22,7 @@ import { C, plInk } from '../../lib/tokens';
 import { usd } from '../../lib/perps';
 import type { Budget } from '../../lib/budget';
 import { useSettings } from '../../lib/settings';
+import { storage } from '../../lib/storage';
 import type { ImpulseSummary, WealthSnapshot } from '../../lib/wealth';
 import { JournalImage, JournalReader } from './JournalArticle';
 import { JournalHabitCard } from './JournalHabitCard';
@@ -153,6 +154,11 @@ export function JournalFeed({
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
   const [tagFilter, setTagFilter] = useState('');
+  const [dateFilter, setDateFilter] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<'created' | 'updated'>('created');
+  const [habitWeeks, setHabitWeeks] = useState<20 | 34>(() =>
+    storage.getRaw('maxie.journalHabitWeeks') === '34' ? 34 : 20,
+  );
   const [query, setQuery] = useState('');
 
   const tradesById = useMemo(() => new Map(items.map(t => [t.key, t])), [items]);
@@ -482,6 +488,16 @@ export function JournalFeed({
   }, [entries]);
 
   const draftCount = useMemo(() => entries.filter(e => e.status === 'draft').length, [entries]);
+  const publishedCount = useMemo(() => entries.filter(e => e.status === 'published').length, [entries]);
+  const latestDraft = useMemo(() => {
+    let best: JournalEntry | null = null;
+    for (const e of entries) {
+      if (e.status !== 'draft') continue;
+      const t = e.updatedAt || e.createdAt;
+      if (!best || t > (best.updatedAt || best.createdAt)) best = e;
+    }
+    return best;
+  }, [entries]);
   const effectiveStatus = statusFilter === 'draft' && draftCount === 0 ? 'all' : statusFilter;
 
   const entriesByTrade = useMemo(() => buildEntriesByTradeKey(entries), [entries]);
@@ -499,18 +515,25 @@ export function JournalFeed({
     if (names.length <= 2) return names.join(', ');
     return `${names.slice(0, 2).join(', ')} +${names.length - 2}`;
   }, [todayUnjournaled]);
+  const todayAllOpen = todayUnjournaled.length > 0 && todayUnjournaled.every(t => !t.closed);
   const todayPnlText = useMemo(
     () =>
-      todaySummary
-        ? todaySummary.hasPerp && !todaySummary.hasManual
-          ? usd(todaySummary.netPnlUsd, true)
-          : dS(todaySummary.netPnl, true)
-        : '',
-    [todaySummary, dS],
+      todayAllOpen
+        ? 'Open'
+        : todaySummary
+          ? todaySummary.hasPerp && !todaySummary.hasManual
+            ? usd(todaySummary.netPnlUsd, true)
+            : dS(todaySummary.netPnl, true)
+          : '',
+    [todayAllOpen, todaySummary, dS],
   );
 
   const paperDates = settings.paperJournalDates ?? [];
-  const habit = useMemo(() => buildJournalHabitGrid(entries, paperDates), [entries, paperDates]);
+  const habit = useMemo(() => buildJournalHabitGrid(entries, paperDates, { weeks: habitWeeks }), [entries, paperDates, habitWeeks]);
+  const handleRangeWeeksChange = useCallback((weeks: 20 | 34) => {
+    storage.setRaw('maxie.journalHabitWeeks', String(weeks));
+    setHabitWeeks(weeks);
+  }, []);
   const paperDatesRef = useRef(paperDates);
   paperDatesRef.current = paperDates;
   const togglePaperDay = useCallback(
@@ -580,16 +603,21 @@ export function JournalFeed({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return entries.filter(e => {
+    const list = entries.filter(e => {
       if (effectiveStatus !== 'all' && e.status !== effectiveStatus) return false;
       if (tagFilter && !e.tags.includes(tagFilter)) return false;
+      if (dateFilter && localIsoDate(new Date(e.createdAt)) !== dateFilter) return false;
       if (q) {
         const hay = entryMetaById.get(e.id)?.searchHay ?? '';
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [entries, entryMetaById, effectiveStatus, tagFilter, query]);
+    if (sortBy === 'updated') {
+      return [...list].sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+    }
+    return list;
+  }, [entries, entryMetaById, effectiveStatus, tagFilter, dateFilter, query, sortBy]);
 
   // ---- Reader View ----
   if (mode === 'read' && activeEntry) {
@@ -648,9 +676,16 @@ export function JournalFeed({
       <header className={s.subPubHead}>
         <div className={s.subPubInfo}>
           <h2 className={s.subPubTitle}>Journal</h2>
-          <p className={s.subPubDesc}>
-            Essays, trade reflections, charts, and hindsight notes — private to you.
-          </p>
+          <span className={s.subPubCount}>
+            {entries.length === 0
+              ? 'Private essays, trade notes & hindsight'
+              : [
+                  publishedCount > 0 ? `${publishedCount} published` : '',
+                  draftCount > 0 ? `${draftCount} ${draftCount === 1 ? 'draft' : 'drafts'}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+          </span>
         </div>
         <div className={s.subPubActions}>
           <div ref={templatesRef} className={s.subTemplateWrap}>
@@ -750,10 +785,34 @@ export function JournalFeed({
         todayTickers={todayTickers}
         todayPnlText={todayPnlText}
         todayPnlValue={todaySummary?.netPnl ?? 0}
+        todayPnlNeutral={todayAllOpen}
+        rangeWeeks={habitWeeks}
+        onRangeWeeksChange={handleRangeWeeksChange}
+        selectedDate={dateFilter}
+        onSelectDate={setDateFilter}
         onTogglePaper={togglePaperDay}
         onJournalToday={handleJournalToday}
         onPreloadEditor={preloadEditor}
       />
+
+      {latestDraft && !dateFilter && !query && effectiveStatus !== 'published' && (
+        <div className={s.subResumeBar}>
+          <div className={s.subResumeMeta}>
+            <span className={s.subDraftBadge}>Continue draft</span>
+            <span className={s.subResumeTitle}>{latestDraft.title || 'Untitled draft'}</span>
+            <span className={s.caption}>· Updated {fmtDate(latestDraft.updatedAt || latestDraft.createdAt)}</span>
+          </div>
+          <button
+            type="button"
+            className={s.btnOutlineSm}
+            onMouseEnter={preloadEditor}
+            onFocus={preloadEditor}
+            onClick={() => openEditorForEntry(latestDraft)}
+          >
+            Resume
+          </button>
+        </div>
+      )}
 
       {/* Search & Filter Bar */}
       {entries.length > 0 && (
@@ -771,20 +830,46 @@ export function JournalFeed({
               </button>
             )}
           </div>
-          <label className={s.subPickerSearch} style={{ flex: '0 1 230px' }}>
-            <Icon d={IC.search} size={13} color={C.textMuted} />
-            <input
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder="Search entries…"
-              aria-label="Search journal entries"
-            />
-            {query && (
-              <button type="button" className={s.subPickerSearchClear} aria-label="Clear search" onClick={() => setQuery('')}>
-                <Icon d={IC.close} size={11} />
-              </button>
+          <div className={s.subFilterRight}>
+            {entries.length >= 2 && (
+              <div className={s.sxMiniSeg} role="group" aria-label="Sort entries">
+                <button type="button" aria-pressed={sortBy === 'created'} onClick={() => setSortBy('created')}>
+                  Newest
+                </button>
+                <button type="button" aria-pressed={sortBy === 'updated'} onClick={() => setSortBy('updated')}>
+                  Recently edited
+                </button>
+              </div>
             )}
-          </label>
+            <label className={s.subPickerSearch} style={{ flex: '0 1 210px' }}>
+              <Icon d={IC.search} size={13} color={C.textMuted} />
+              <input
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Search entries…"
+                aria-label="Search journal entries"
+              />
+              {query && (
+                <button type="button" className={s.subPickerSearchClear} aria-label="Clear search" onClick={() => setQuery('')}>
+                  <Icon d={IC.close} size={11} />
+                </button>
+              )}
+            </label>
+          </div>
+        </div>
+      )}
+
+      {dateFilter && (
+        <div className={s.subActiveDateRow}>
+          <button
+            type="button"
+            className={s.subActiveDateChip}
+            onClick={() => setDateFilter(null)}
+            aria-label={`Clear date filter ${fmtDate(`${dateFilter}T12:00:00`)}`}
+          >
+            <span>Date: {fmtDate(`${dateFilter}T12:00:00`)}</span>
+            <Icon d={IC.close} size={11} />
+          </button>
         </div>
       )}
 
@@ -856,6 +941,7 @@ export function JournalFeed({
                 onClick={() => {
                   setStatusFilter('all');
                   setTagFilter('');
+                  setDateFilter(null);
                   setQuery('');
                 }}
               >
@@ -915,10 +1001,12 @@ export function JournalFeed({
                   </h3>
                   {excerpt && <p className={s.subFeedExcerpt}>{excerpt}</p>}
                   <div className={s.subFeedFoot}>
-                    <span className={s.subFeedStat}>
-                      <Icon d={IC.message} size={13} color={C.textMuted} />
-                      {entry.commentCount ?? 0} {(entry.commentCount ?? 0) === 1 ? 'reflection' : 'reflections'}
-                    </span>
+                    {(entry.commentCount ?? 0) > 0 && (
+                      <span className={s.subFeedStat}>
+                        <Icon d={IC.message} size={13} color={C.textMuted} />
+                        {entry.commentCount} {entry.commentCount === 1 ? 'reflection' : 'reflections'}
+                      </span>
+                    )}
                     {items.length > 0 && (
                       <button
                         type="button"
@@ -930,7 +1018,7 @@ export function JournalFeed({
                     )}
                     <button
                       type="button"
-                      className={s.textBtnSm}
+                      className={`${s.textBtnSm} ${s.subFeedHoverAction}`}
                       onMouseEnter={preloadEditor}
                       onFocus={preloadEditor}
                       onClick={() => openEditorForEntry(entry)}

@@ -10774,26 +10774,31 @@ button.sxTile:active:not(:disabled),
 }
 .subPubHead {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 16px;
+  gap: 12px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--divider);
   flex-wrap: wrap;
 }
 .subPubInfo {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 .subPubTitle {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: 32px;
+  font-size: 25px;
   font-weight: 500;
   letter-spacing: -0.02em;
   line-height: 1.15;
   color: var(--ink);
+}
+.subPubCount {
+  font-size: 13px;
+  color: var(--text-muted);
 }
 .subPubDesc {
   margin: 0;
@@ -11023,13 +11028,27 @@ button.sxTile:active:not(:disabled),
 .subFeedFoot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
   margin-top: 4px;
 }
 .subFeedFoot button {
   position: relative;
   z-index: 1;
+}
+.subFeedHoverAction {
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.subFeedCard:hover .subFeedHoverAction,
+.subFeedCard:focus-within .subFeedHoverAction,
+.subFeedHoverAction:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .subFeedHoverAction {
+    opacity: 1;
+  }
 }
 .subFeedStat {
   display: inline-flex;
@@ -16795,7 +16814,74 @@ button.sumPulsePill:hover {
   color: var(--clay-ink);
   border-color: color-mix(in srgb, var(--clay) 36%, transparent);
 }
+.subHabitTitleGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.subHabitTitleBtn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.subHabitControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.subHabitMiniDots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.subHabitMiniDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--surface-100);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent) inset;
+}
+.subHabitMiniDot[data-level='1'] {
+  background: color-mix(in srgb, var(--clay) 34%, var(--surface));
+}
+.subHabitMiniDot[data-level='2'] {
+  background: color-mix(in srgb, var(--clay) 68%, var(--surface));
+}
+.subHabitMiniDot[data-level='3'] {
+  background: var(--clay);
+}
+.subHabitMiniDot[data-today] {
+  box-shadow: 0 0 0 1.25px var(--ink);
+}
+.subHabitBody {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.subHabitWeekdays {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px 0 8px;
+  font-size: 9.5px;
+  line-height: 1;
+  color: var(--text-muted);
+  user-select: none;
+  flex: none;
+}
 .subHabitScroll {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-x: auto;
   padding-bottom: 2px;
 }
@@ -16805,6 +16891,9 @@ button.sumPulsePill:hover {
   gap: 4px;
   width: 100%;
   min-width: 470px;
+}
+.subHabitInner[data-compact='1'] {
+  min-width: 310px;
 }
 .subHabitMonths {
   display: grid;
@@ -16857,6 +16946,9 @@ button.sumPulsePill:hover {
 .subHabitCell[data-today] {
   box-shadow: 0 0 0 1.5px var(--ink);
 }
+.subHabitCell[data-selected] {
+  box-shadow: 0 0 0 2px var(--clay);
+}
 .subHabitCell[data-level='1'],
 .subHabitLegendSq[data-level='1'] {
   background: color-mix(in srgb, var(--clay) 34%, var(--surface));
@@ -16892,6 +16984,80 @@ button.sumPulsePill:hover {
   flex-wrap: wrap;
   padding-top: 10px;
   border-top: 1px solid var(--divider);
+}
+.subTodayBtn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--clay) 36%, var(--border));
+  background: color-mix(in srgb, var(--clay-soft) 72%, var(--surface));
+  color: var(--clay-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.subTodayBtn:hover {
+  background: var(--clay-soft);
+  border-color: color-mix(in srgb, var(--clay) 55%, var(--border));
+}
+.subResumeBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 9px 13px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.subResumeMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.subResumeTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 340px;
+}
+.subFilterRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.subActiveDateRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: -6px;
+}
+.subActiveDateChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--clay) 36%, transparent);
+  background: var(--clay-soft);
+  color: var(--clay-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
 }
 .subReaderBarInner {
   width: 100%;

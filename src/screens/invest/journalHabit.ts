@@ -21,6 +21,7 @@ export type JournalHabitGrid = {
   todayIso: string;
   todayLoggedDigital: boolean;
   todayLoggedPaper: boolean;
+  last7Days: HabitDay[];
 };
 
 /** Toggle a YYYY-MM-DD date in the synced paper-journal list, keeping sorted unique order. */
@@ -57,7 +58,7 @@ export function buildJournalHabitGrid(
   paperDates: readonly string[],
   opts?: { weeks?: number; now?: Date },
 ): JournalHabitGrid {
-  const numWeeks = Math.max(4, opts?.weeks ?? 34);
+  const numWeeks = Math.max(4, opts?.weeks ?? 20);
   const now = opts?.now ?? new Date();
   const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const todayIso = localIsoDate(todayMid);
@@ -108,14 +109,25 @@ export function buildJournalHabitGrid(
     }
     weeks.push(col);
 
-    // Track month boundary across the week column (prefer Monday's month unless month switches mid-week on first week).
-    const m = weekStart.getMonth();
-    if (m !== prevMonth) {
-      if (w - lastMonthCol >= 2) {
-        months.push({ label: fmtMonthShort(weekStart), col: w });
-        lastMonthCol = w;
+    // Emit month labels cleanly even when the 1st of a month (e.g. Dec 1) lands mid-week.
+    if (w === 0) {
+      months.push({ label: fmtMonthShort(weekStart), col: 0 });
+      prevMonth = weekStart.getMonth();
+      lastMonthCol = 0;
+    } else {
+      for (let r = 0; r < 7; r++) {
+        const day = addDays(weekStart, r);
+        if (localIsoDate(day) > todayIso) break;
+        const m = day.getMonth();
+        if (m !== prevMonth) {
+          prevMonth = m;
+          if (w - lastMonthCol >= 2) {
+            months.push({ label: fmtMonthShort(day), col: w });
+            lastMonthCol = w;
+          }
+          break;
+        }
       }
-      prevMonth = m;
     }
   }
 
@@ -155,5 +167,6 @@ export function buildJournalHabitGrid(
     todayIso,
     todayLoggedDigital: (todayCell?.digitalCount ?? 0) > 0,
     todayLoggedPaper: !!todayCell?.paper,
+    last7Days: flatActive.slice(-7),
   };
 }
