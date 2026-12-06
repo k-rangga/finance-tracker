@@ -6,10 +6,14 @@ import { fmtPct } from '../../lib/format';
 import {
   deleteJournalEntry,
   excerptOf,
+  extractLinkedTradeIds,
+  isPreTradeEntry,
   leadImageOf,
   listJournalEntries,
   newJournalId,
   readingTimeMinutes,
+  saveJournalEntry,
+  syncTradesInBody,
   type JournalEntry,
 } from '../../lib/journal';
 import { C, plInk } from '../../lib/tokens';
@@ -17,6 +21,8 @@ import type { Budget } from '../../lib/budget';
 import { useSettings } from '../../lib/settings';
 import type { ImpulseSummary, WealthSnapshot } from '../../lib/wealth';
 import { JournalImage, JournalReader } from './JournalArticle';
+import { buildPreTradeDraft, buildTradeJournalDraft, summarizeLinkedTrades } from './tradeJournal';
+import { TradeLinkPicker } from './TradeLinkPicker';
 import { needsReview, reviewStats, SOURCE_NAME, type AnyTrade, type Source } from './trades';
 
 const JournalEditor = lazy(() => import('./JournalEditor').then(m => ({ default: m.JournalEditor })));
@@ -27,6 +33,13 @@ type Props = {
   items: AnyTrade[];
   /** Money from rupiah, in the account's own currency. */
   dS: (idr: number, signed?: boolean) => string;
+  /** Optional lifted journal state from Invest.tsx so Trades & Journal share live backlinks. */
+  entries?: JournalEntry[];
+  loading?: boolean;
+  err?: string;
+  onEntrySaved?: (saved: JournalEntry) => void;
+  onEntryDeleted?: (id: string) => Promise<void> | void;
+  onCommentCountChange?: (entryId: string, count: number) => void;
   /** Optional cycle & wealth context for guided Rich Dad / Jakarta reflection templates. */
   wealth?: WealthSnapshot;
   budget?: Budget;
@@ -42,9 +55,12 @@ type Props = {
   };
   /** Opens the quick review, when trades are waiting. */
   onReview?: () => void;
-  /** Optional trade to immediately start a new journal entry from. */
-  draftFromTrade?: AnyTrade | null;
-  onConsumedDraftTrade?: () => void;
+  /** Optional 1 or multiple trades to immediately start a new journal entry from. */
+  draftFromTrades?: AnyTrade[] | null;
+  onConsumedDraftTrades?: () => void;
+  /** Optional target entry ID to open directly from a Trade backlink or attachment action. */
+  openTarget?: { id: string; mode: 'read' | 'edit' } | null;
+  onConsumedOpenTarget?: () => void;
 };
 
 const fmtDate = (iso: string) => {
@@ -61,15 +77,41 @@ const monthOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padS
  * - Click any entry for the Reader view (with inline images, embedded trade cards, and bottom Reflections/Comments)
  * - Distraction-free Editor with autosave, paste/drop image upload, live trade embeds, and Maxie drafting
  */
-export function JournalFeed({ account, items, dS, wealth, budget, impulse, portfolioBar, onReview, draftFromTrade, onConsumedDraftTrade }: Props) {
+export function JournalFeed({
+  account,
+  items,
+  dS,
+  entries: controlledEntries,
+  loading: controlledLoading,
+  err: controlledErr,
+  onEntrySaved,
+  onEntryDeleted,
+  onCommentCountChange: onExternalCommentCount,
+  wealth,
+  budget,
+  impulse,
+  portfolioBar,
+  onReview,
+  draftFromTrades,
+  onConsumedDraftTrades,
+  openTarget,
+  onConsumedOpenTarget,
+}: Props) {
   const { short } = useSettings();
-  const [entries, setEntries] = useState<JournalEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState('');
+  const [localEntries, setLocalEntries] = useState<JournalEntry[]>([]);
+  const [localLoading, setLocalLoading] = useState(() => controlledEntries === undefined);
+  const [localErr, setLocalErr] = useState('');
+
+  const isControlled = controlledEntries !== undefined;
+  const entries = controlledEntries ?? localEntries;
+  const loading = controlledLoading ?? localLoading;
+  const err = controlledErr ?? localErr;
 
   const [mode, setMode] = useState<'feed' | 'read' | 'edit'>('feed');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draftEntry, setDraftEntry] = useState<JournalEntry | null>(null);
+  const [linkingEntry, setLinkingEntry] = useState<JournalEntry | null>(null);
+  const [savingLinks, setSavingLinks] = useState(false);
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
   const [tagFilter, setTagFilter] = useState('');
@@ -77,51 +119,40 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, portf
 
   const tradesById = useMemo(() => new Map(items.map(t => [t.key, t])), [items]);
 
-  // Load entries from Supabase (or local fallback).
+  // Load entries independently only if not already lifted in parent Invest screen.
   useEffect(() => {
+    if (isControlled) return;
     let alive = true;
-    setLoading(true);
-    setErr('');
+    setLocalLoading(true);
+    setLocalErr('');
     listJournalEntries()
       .then(list => {
-        if (alive) setEntries(list);
+        if (alive) setLocalEntries(list);
       })
       .catch(e => {
-        if (alive) setErr(e instanceof Error ? e.message : String(e));
+        if (alive) setLocalErr(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        if (alive) setLocalLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [isControlled]);
 
-  // Start a pre-filled entry when jumping from a trade ("Write in Journal").
+  // Start a pre-filled entry when jumping from 1 or multiple selected trades.
   useEffect(() => {
-    if (!draftFromTrade) return;
+    if (!draftFromTrades || draftFromTrades.length === 0) return;
     const now = new Date().toISOString();
-    const when = draftFromTrade.closed
-      ? draftFromTrade.closed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-      : 'Open';
-    const tags = [draftFromTrade.name, ...(draftFromTrade.setup ? [draftFromTrade.setup] : [])];
-    const body = [
-      `[[trade:${draftFromTrade.key}]]`,
-      '',
-      '## Thesis & execution',
-      '',
-      '',
-      '## What I learned',
-      draftFromTrade.lesson ? `> ${draftFromTrade.lesson}` : '> ',
-    ].join('\n');
+    const draft = buildTradeJournalDraft(draftFromTrades, dS);
     setDraftEntry({
       id: newJournalId('je'),
-      account,
-      title: `${draftFromTrade.name} ${draftFromTrade.side} (${when})`,
-      subtitle: `${dS(draftFromTrade.pnl, true)}${draftFromTrade.setup ? ` · ${draftFromTrade.setup}` : ''}`,
-      body,
+      account: draft.account,
+      title: draft.title,
+      subtitle: draft.subtitle,
+      body: draft.body,
       coverPath: null,
-      tags,
+      tags: draft.tags,
       status: 'draft',
       createdAt: now,
       updatedAt: now,
@@ -129,14 +160,26 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, portf
     });
     setActiveId(null);
     setMode('edit');
-    onConsumedDraftTrade?.();
-  }, [draftFromTrade, account, dS, onConsumedDraftTrade]);
+    onConsumedDraftTrades?.();
+  }, [draftFromTrades, dS, onConsumedDraftTrades]);
 
-  const startNewEntry = (template?: { title?: string; subtitle?: string; body?: string; tags?: string[] }) => {
+  // Jump straight to a target entry in Read or Edit mode (e.g. from a Trade backlink or Attach flow).
+  useEffect(() => {
+    if (!openTarget) return;
+    const found = entries.find(e => e.id === openTarget.id);
+    if (found) {
+      setActiveId(found.id);
+      setDraftEntry(found);
+      setMode(openTarget.mode);
+    }
+    onConsumedOpenTarget?.();
+  }, [openTarget, entries, onConsumedOpenTarget]);
+
+  const startNewEntry = (template?: { title?: string; subtitle?: string; body?: string; tags?: string[]; account?: 'all' | Source }) => {
     const now = new Date().toISOString();
     setDraftEntry({
       id: newJournalId('je'),
-      account,
+      account: template?.account ?? account,
       title: template?.title ?? '',
       subtitle: template?.subtitle ?? '',
       body: template?.body ?? '',
@@ -152,29 +195,41 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, portf
   };
 
   const handleSaved = (saved: JournalEntry) => {
-    setEntries(prev => {
-      const idx = prev.findIndex(x => x.id === saved.id);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = { ...saved, commentCount: prev[idx].commentCount ?? saved.commentCount ?? 0 };
-        return next;
-      }
-      return [saved, ...prev];
-    });
+    if (onEntrySaved) {
+      onEntrySaved(saved);
+    } else {
+      setLocalEntries(prev => {
+        const idx = prev.findIndex(x => x.id === saved.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...saved, commentCount: prev[idx].commentCount ?? saved.commentCount ?? 0 };
+          return next;
+        }
+        return [saved, ...prev];
+      });
+    }
     setActiveId(saved.id);
     setDraftEntry(saved);
   };
 
   const handleDelete = async (id: string) => {
-    await deleteJournalEntry(id);
-    setEntries(prev => prev.filter(x => x.id !== id));
+    if (onEntryDeleted) {
+      await onEntryDeleted(id);
+    } else {
+      await deleteJournalEntry(id);
+      setLocalEntries(prev => prev.filter(x => x.id !== id));
+    }
     setActiveId(null);
     setDraftEntry(null);
     setMode('feed');
   };
 
   const handleCommentCountChange = (entryId: string, count: number) => {
-    setEntries(prev => prev.map(x => (x.id === entryId ? { ...x, commentCount: count } : x)));
+    if (onExternalCommentCount) {
+      onExternalCommentCount(entryId, count);
+    } else {
+      setLocalEntries(prev => prev.map(x => (x.id === entryId ? { ...x, commentCount: count } : x)));
+    }
   };
 
   const activeEntry = useMemo(
@@ -333,6 +388,7 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, portf
     return (
       <JournalReader
         entry={activeEntry}
+        allTrades={items}
         tradesById={tradesById}
         dS={dS}
         onBack={() => setMode('feed')}
@@ -341,6 +397,7 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, portf
           setMode('edit');
         }}
         onDelete={() => handleDelete(activeEntry.id)}
+        onUpdateEntry={handleSaved}
         onCommentCountChange={handleCommentCountChange}
       />
     );
@@ -387,6 +444,9 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, portf
           </p>
         </div>
         <div className={s.subPubActions}>
+          <button type="button" className={s.btnOutlineSm} onClick={() => startNewEntry(buildPreTradeDraft(account))}>
+            <Icon d={IC.edit} size={13} /> Pre-trade plan
+          </button>
           <button type="button" className={s.btnPrimarySm} onClick={() => startNewEntry()}>
             <Icon d={IC.plus} size={14} /> New entry
           </button>
@@ -564,6 +624,10 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, portf
             const lead = leadImageOf(entry);
             const excerpt = entry.subtitle || excerptOf(entry.body, 155);
             const mins = readingTimeMinutes(entry.body);
+            const linkedIds = extractLinkedTradeIds(entry.body);
+            const linkedTrades = linkedIds.map(id => tradesById.get(id)).filter((t): t is AnyTrade => !!t);
+            const linkedSummary = linkedTrades.length > 0 ? summarizeLinkedTrades(linkedTrades) : null;
+            const awaitingTrade = isPreTradeEntry(entry) && linkedIds.length === 0;
             return (
               <article
                 key={entry.id}
@@ -576,6 +640,19 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, portf
                 <div className={s.subFeedMain}>
                   <div className={s.subFeedTopMeta}>
                     {entry.status === 'draft' && <span className={s.subDraftBadge}>Draft</span>}
+                    {awaitingTrade && <span className={s.subAwaitingBadge}>Awaiting trade</span>}
+                    {linkedTrades.length > 0 && linkedSummary && (
+                      <span className={s.tradeJournalPill}>
+                        <Icon d={IC.link} size={11} />
+                        <span>
+                          {linkedTrades.length === 1
+                            ? `${linkedTrades[0].name} ${linkedTrades[0].side}`
+                            : `${linkedTrades.length} trades`}
+                          {' · '}
+                          <strong style={{ color: plInk(linkedSummary.netPnl) }}>{dS(linkedSummary.netPnl, true)}</strong>
+                        </span>
+                      </span>
+                    )}
                     <span>{fmtDate(entry.createdAt)}</span>
                     <span aria-hidden="true">·</span>
                     <span>{mins} min read</span>
@@ -592,6 +669,18 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, portf
                       <Icon d={IC.message} size={13} color={C.textMuted} />
                       {entry.commentCount ?? 0} {(entry.commentCount ?? 0) === 1 ? 'reflection' : 'reflections'}
                     </span>
+                    {items.length > 0 && (
+                      <button
+                        type="button"
+                        className={s.textBtnSm}
+                        onClick={e => {
+                          e.stopPropagation();
+                          setLinkingEntry(entry);
+                        }}
+                      >
+                        {awaitingTrade || linkedIds.length === 0 ? 'Link trades' : `Linked (${linkedIds.length})`}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={s.textBtnSm}
@@ -615,6 +704,27 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, portf
             );
           })}
         </div>
+      )}
+      {linkingEntry && (
+        <TradeLinkPicker
+          modal
+          trades={items}
+          linkedIds={extractLinkedTradeIds(linkingEntry.body)}
+          dS={dS}
+          saving={savingLinks}
+          onApply={async nextIds => {
+            setSavingLinks(true);
+            try {
+              const nextBody = syncTradesInBody(linkingEntry.body, nextIds);
+              const saved = await saveJournalEntry({ ...linkingEntry, body: nextBody });
+              handleSaved(saved);
+              setLinkingEntry(null);
+            } finally {
+              setSavingLinks(false);
+            }
+          }}
+          onClose={() => setLinkingEntry(null)}
+        />
       )}
     </div>
   );

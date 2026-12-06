@@ -1,5 +1,18 @@
 import assert from 'node:assert/strict';
-import { bodyToEditorHtml, excerptOf, JOURNAL_IMG_PREFIX, leadImageOf, parseJournalBlocks, readingTimeMinutes, tiptapDocToMarkdown } from './journal';
+import {
+  attachTradesToBody,
+  bodyToEditorHtml,
+  excerptOf,
+  extractLinkedTradeIds,
+  isPreTradeEntry,
+  JOURNAL_IMG_PREFIX,
+  leadImageOf,
+  parseJournalBlocks,
+  readingTimeMinutes,
+  removeTradeFromBody,
+  syncTradesInBody,
+  tiptapDocToMarkdown,
+} from './journal';
 
 function test(name: string, fn: () => void) {
   fn();
@@ -98,4 +111,28 @@ test('ordered lists and TipTap HTML/JSON round-trip cleanly', () => {
     ],
   });
   assert.equal(back, md);
+});
+
+test('extractLinkedTradeIds, attachTradesToBody, removeTradeFromBody, syncTradesInBody, and isPreTradeEntry work cleanly', () => {
+  const pre = '## Thesis\n\nBreakout retest on BTC.';
+  assert.equal(isPreTradeEntry({ tags: ['Pre-trade', 'BTC'] }), true);
+  assert.equal(isPreTradeEntry({ tags: ['Monthly review'] }), false);
+
+  const attached = attachTradesToBody(pre, ['p:btc-1', 'p:eth-2', 'p:btc-1'], { appendExecutionHeading: true });
+  assert.deepEqual(extractLinkedTradeIds(attached), ['p:btc-1', 'p:eth-2']);
+  assert.ok(attached.startsWith('[[trade:p:btc-1]]\n\n[[trade:p:eth-2]]\n\n## Thesis'));
+  assert.ok(attached.includes('## Execution & after-entry review'));
+
+  // Attaching again does not duplicate the execution heading or existing trade IDs.
+  const attachedAgain = attachTradesToBody(attached, ['m:bbca-1', 'p:btc-1'], { appendExecutionHeading: true });
+  assert.deepEqual(extractLinkedTradeIds(attachedAgain), ['p:btc-1', 'p:eth-2', 'm:bbca-1']);
+  assert.equal(attachedAgain.match(/## Execution & after-entry review/g)?.length, 1);
+
+  const removed = removeTradeFromBody(attachedAgain, 'p:eth-2');
+  assert.deepEqual(extractLinkedTradeIds(removed), ['p:btc-1', 'm:bbca-1']);
+  assert.ok(removed.includes('Breakout retest on BTC.'));
+
+  const synced = syncTradesInBody(removed, ['m:bbca-1', 'p:sol-3']);
+  assert.deepEqual(extractLinkedTradeIds(synced), ['m:bbca-1', 'p:sol-3']);
+  assert.ok(synced.includes('## Thesis'));
 });

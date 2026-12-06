@@ -7,18 +7,22 @@ import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import {
   bodyToEditorHtml,
+  extractLinkedTradeIds,
   JOURNAL_IMG_PREFIX,
+  removeTradeFromBody,
   saveJournalEntry,
   searchStockPhotos,
+  syncTradesInBody,
   tiptapDocToMarkdown,
   uploadJournalImage,
   type JournalEntry,
   type JournalStatus,
 } from '../../lib/journal';
 import { draftJournalMonth } from '../../lib/perps';
-import { plInk } from '../../lib/tokens';
+import { C, plInk } from '../../lib/tokens';
 import { useVisualViewport } from '../../lib/useVisualViewport';
 import { EmbeddedTradeCard, JournalArticleBody, JournalImage } from './JournalArticle';
+import { TradeLinkPicker } from './TradeLinkPicker';
 import type { AnyTrade } from './trades';
 
 type Props = {
@@ -53,7 +57,6 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
   const [err, setErr] = useState('');
   const [uploading, setUploading] = useState(false);
   const [tradePickerOpen, setTradePickerOpen] = useState(false);
-  const [tradeQuery, setTradeQuery] = useState('');
   const [drafting, setDrafting] = useState(false);
 
   // Substack-style Cover Image Picker (Upload or Search stock photos)
@@ -397,9 +400,14 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     }
   };
 
-  const filteredTrades = trades
-    .filter(t => !tradeQuery.trim() || `${t.name} ${t.side} ${t.setup ?? ''}`.toLowerCase().includes(tradeQuery.toLowerCase()))
-    .slice(0, 8);
+  const linkedIds = useMemo(() => extractLinkedTradeIds(body), [body]);
+
+  const applyLinkedTradeIds = (nextIds: string[]) => {
+    const nextBody = syncTradesInBody(body, nextIds);
+    markDirty();
+    setBody(nextBody);
+    editor?.commands.setContent(bodyToEditorHtml(nextBody));
+  };
 
   const coverStorage =
     coverPath && !coverPath.startsWith('data:') && !coverPath.startsWith('http') ? coverPath : undefined;
@@ -579,11 +587,11 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
                 type="button"
                 className={s.subDockBtn}
                 data-on={tradePickerOpen || undefined}
-                title="Embed live trade card with chart"
+                title="Link one or multiple trades (Hyperliquid & Stocks)"
                 onClick={() => setTradePickerOpen(v => !v)}
               >
-                <Icon d={IC.trend} size={16} />
-                <span className={s.subDockLabel}>Trade</span>
+                <Icon d={IC.link} size={16} />
+                <span className={s.subDockLabel}>{linkedIds.length > 0 ? `Trades (${linkedIds.length})` : 'Link trades'}</span>
               </button>
             </>
           )}
@@ -800,56 +808,61 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
                 />
               </div>
 
-              {tradePickerOpen && (
-                <div className={s.subTradePicker}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <input
-                      className={s.input}
-                      style={{ minHeight: 36, fontSize: 13, flex: 1 }}
-                      value={tradeQuery}
-                      onChange={e => setTradeQuery(e.target.value)}
-                      placeholder="Search any trade (BTC, BBCA, NVDA…)"
-                    />
-                    <button type="button" className={s.iconBtnSm} aria-label="Close picker" onClick={() => setTradePickerOpen(false)}>
-                      <Icon d={IC.close} size={15} />
-                    </button>
-                  </div>
-                  <div className={s.subTradePickList}>
-                    {filteredTrades.length === 0 ? (
-                      <span className={s.caption}>No matching trades.</span>
-                    ) : (
-                      filteredTrades.map(t => (
+              {linkedIds.length > 0 && (
+                <div className={s.subLinkedBar} aria-label="Linked trades">
+                  <span className={s.caption} style={{ fontWeight: 600 }}>
+                    Linked ({linkedIds.length}):
+                  </span>
+                  {linkedIds.map(id => {
+                    const tr = tradesById.get(id);
+                    return (
+                      <span key={id} className={s.subLinkedChip}>
+                        <span>
+                          {tr ? `${tr.name} ${tr.side}` : id}
+                          {tr && (
+                            <strong style={{ color: tr.closed ? plInk(tr.pnl) : C.textMuted, marginLeft: 5 }}>
+                              {dS(tr.pnl, true)}
+                            </strong>
+                          )}
+                        </span>
                         <button
-                          key={t.key}
                           type="button"
-                          className={s.subTradePickRow}
+                          aria-label={`Unlink ${tr?.name ?? id}`}
                           onClick={() => {
-                            editor
-                              ?.chain()
-                              .focus()
-                              .insertContent([
-                                { type: 'journalTrade', attrs: { tradeId: t.key } },
-                                { type: 'paragraph' },
-                              ])
-                              .run();
-                            setTradePickerOpen(false);
-                            setTradeQuery('');
+                            const nextBody = removeTradeFromBody(body, id);
+                            markDirty();
+                            setBody(nextBody);
+                            editor?.commands.setContent(bodyToEditorHtml(nextBody));
                           }}
                         >
-                          <span>
-                            <strong>{t.name}</strong> <span className={s.tradeTag}>{t.side}</span>
-                            {t.closed && (
-                              <span className={s.caption} style={{ marginLeft: 8 }}>
-                                {t.closed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
-                              </span>
-                            )}
-                          </span>
-                          <strong style={{ color: plInk(t.pnl), fontVariantNumeric: 'tabular-nums' }}>{dS(t.pnl, true)}</strong>
+                          ×
                         </button>
-                      ))
-                    )}
-                  </div>
+                      </span>
+                    );
+                  })}
+                  {trades.length > 0 && (
+                    <button
+                      type="button"
+                      className={s.textBtnSm}
+                      onClick={() => setTradePickerOpen(v => !v)}
+                    >
+                      + Manage
+                    </button>
+                  )}
                 </div>
+              )}
+
+              {tradePickerOpen && (
+                <TradeLinkPicker
+                  trades={trades}
+                  linkedIds={linkedIds}
+                  dS={dS}
+                  onApply={nextIds => {
+                    applyLinkedTradeIds(nextIds);
+                    setTradePickerOpen(false);
+                  }}
+                  onClose={() => setTradePickerOpen(false)}
+                />
               )}
 
               {/* Seamless borderless WYSIWYG writing canvas */}

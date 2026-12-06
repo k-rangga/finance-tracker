@@ -335,6 +335,87 @@ export function leadImageOf(entry: Pick<JournalEntry, 'coverPath' | 'body'>): { 
   return img ? { src: img.src, storagePath: img.storagePath } : null;
 }
 
+/** True when a journal entry is tagged as a pre-trade plan (written before execution). */
+export function isPreTradeEntry(entry: Pick<JournalEntry, 'tags'>): boolean {
+  return entry.tags.some(t => /^pre[\s-]?trade$/i.test(t.trim()));
+}
+
+/** Deduplicated trade IDs embedded (`[[trade:<key>]]`) in order of appearance. */
+export function extractLinkedTradeIds(body: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const b of parseJournalBlocks(body)) {
+    if (b.type !== 'trade') continue;
+    const id = b.tradeId.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/** Attach one or more trades to an entry body cleanly, grouping them with any leading trade embeds. */
+export function attachTradesToBody(
+  body: string,
+  tradeIds: readonly string[],
+  opts?: { appendExecutionHeading?: boolean },
+): string {
+  const existing = new Set(extractLinkedTradeIds(body));
+  const additions: string[] = [];
+  for (const raw of tradeIds) {
+    const id = raw.trim();
+    if (!id || existing.has(id)) continue;
+    existing.add(id);
+    additions.push(id);
+  }
+
+  let next = body.replace(/\r\n?/g, '\n').trim();
+  if (additions.length > 0) {
+    const newTokens = additions.map(id => `[[trade:${id}]]`);
+    const blocks = next ? next.split(/\n{2,}/) : [];
+    let leadCount = 0;
+    while (leadCount < blocks.length && /^\[\[trade:[^\]]+\]\]$/.test(blocks[leadCount].trim())) {
+      leadCount++;
+    }
+    const reassembled = [
+      ...blocks.slice(0, leadCount),
+      ...newTokens,
+      ...blocks.slice(leadCount),
+    ];
+    next = reassembled.filter(Boolean).join('\n\n');
+  }
+
+  if (opts?.appendExecutionHeading && !/^#{1,3}\s+.*(execution|after[\s-]entry)/im.test(next)) {
+    next = (next ? `${next}\n\n` : '') + '## Execution & after-entry review\n\n- ';
+  }
+
+  return next.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** Remove a linked `[[trade:<key>]]` block cleanly from an entry body. */
+export function removeTradeFromBody(body: string, tradeId: string): string {
+  const target = tradeId.trim();
+  if (!target) return body;
+  const lines = body.replace(/\r\n?/g, '\n').split('\n');
+  const kept = lines.filter(line => {
+    const m = line.trim().match(/^\[\[trade:([^\]]+)\]\]$/);
+    return !m || m[1].trim() !== target;
+  });
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** Sync linked trades in an entry body to match `nextTradeIds` while preserving all prose, headings, and images. */
+export function syncTradesInBody(body: string, nextTradeIds: readonly string[]): string {
+  const desired = new Set(nextTradeIds.map(x => x.trim()).filter(Boolean));
+  let cur = body;
+  for (const existingId of extractLinkedTradeIds(body)) {
+    if (!desired.has(existingId)) {
+      cur = removeTradeFromBody(cur, existingId);
+    }
+  }
+  return attachTradesToBody(cur, nextTradeIds);
+}
+
 // ---- Local fallback storage (for offline / local dev without Supabase env vars) ----
 
 function readLocal<T>(key: string, fallback: T): T {

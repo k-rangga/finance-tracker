@@ -2504,6 +2504,187 @@ textarea.input {
   outline-offset: 2px;
   border-color: var(--line-strong);
 }
+.tradeRowWrap {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  transition: background-color 140ms ease;
+}
+.tradeRowWrap[data-selected='true'] {
+  background: color-mix(in srgb, var(--clay) 9%, transparent);
+}
+.tradeSelectSlot {
+  flex: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin: 10px 0 0 8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+}
+.tradeSelectSlot:focus-visible {
+  outline: 2px solid var(--clay);
+  outline-offset: -2px;
+}
+.tradeDotOnly {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 22px 0 0 22px;
+}
+.tradeDotSlot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+.tradeCheckBtn {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--on-clay);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: scale(0.86);
+  transition: opacity 140ms ease, transform 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+.tradeCheckBtn[data-checked='true'] {
+  opacity: 1;
+  transform: scale(1);
+  background: var(--clay);
+  border-color: var(--clay);
+}
+@media (hover: hover) {
+  .tradeRowWrap:hover .tradeDotSlot,
+  .tradeSelectSlot:focus-visible .tradeDotSlot {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  .tradeRowWrap:hover .tradeCheckBtn,
+  .tradeSelectSlot:focus-visible .tradeCheckBtn {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.tradeRowWrap[data-selected='true'] .tradeDotSlot,
+.tradeRowWrap[data-selecting='true'] .tradeDotSlot {
+  opacity: 0;
+  transform: scale(0.8);
+}
+.tradeRowWrap[data-selected='true'] .tradeCheckBtn,
+.tradeRowWrap[data-selecting='true'] .tradeCheckBtn {
+  opacity: 1;
+  transform: scale(1);
+}
+.tradeRowBtn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 22px 16px 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.tradeRowBtn > svg:last-child {
+  margin-top: 4px;
+}
+.tradeJournalPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-tint);
+  color: var(--clay-ink);
+}
+.tradeJournalLinks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tradeJournalList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tradeJournalLinkBtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.tradeJournalLinkBtn:hover {
+  border-color: var(--clay);
+  background: var(--hover);
+}
+.invBulkBar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1.5px solid var(--clay);
+  box-shadow: var(--shadow-md);
+}
+.invBulkInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13.5px;
+}
+.invBulkActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+@media (max-width: 759px) {
+  .invBulkBar {
+    bottom: calc(82px + env(safe-area-inset-bottom));
+  }
+  .tradeSelectSlot {
+    width: 38px;
+    margin-left: 4px;
+  }
+  .tradeRowBtn {
+    padding: 14px 16px 14px 4px;
+  }
+}
 .tradeRow {
   composes: rowBtn;
   align-items: flex-start;
@@ -11285,6 +11466,155 @@ button.sxTile:active:not(:disabled),
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.subModalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(15, 14, 13, 0.56);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.subPickerModal {
+  width: min(560px, 100%);
+  max-height: min(86dvh, 640px);
+  overflow-y: auto;
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.subPickerHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.subPickerFoot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+  flex-wrap: wrap;
+}
+.subPickerCheck {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--on-clay);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.subPickerCheck[data-checked='true'] {
+  background: var(--clay);
+  border-color: var(--clay);
+}
+.subTradePickRow[data-on='true'] {
+  background: color-mix(in srgb, var(--clay) 9%, var(--surface));
+}
+.subLinkedBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.subLinkedChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.subLinkedChip button {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 2px;
+  font: inherit;
+  line-height: 1;
+}
+.subAwaitingBadge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--amber-tint);
+  color: var(--amber-ink);
+}
+.subSessionCard {
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.subSessionHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.subSessionStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.subSessionList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.subSessionItem {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+}
+.subSessionRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.subSessionRow:hover {
+  background: var(--hover);
+}
+.subSessionDetail {
+  padding: 4px 12px 12px;
+  border-top: 1px solid var(--divider);
 }
 .subTradePickList {
   display: flex;

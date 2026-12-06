@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import s from '../../styles/ui.module.css';
 import { Dot } from '../../components/ui';
+import { isPreTradeEntry, type JournalEntry } from '../../lib/journal';
 import { usd } from '../../lib/perps';
 import { IC, Icon } from '../../components/Icon';
 import { diffDays, fmtPct, parseISO } from '../../lib/format';
@@ -37,10 +38,13 @@ import { PerpDetail, px, ReviewBox, when, type Perps } from './Perps';
 export const HL_COLOR = 'var(--category-3)';
 
 
-/** A trade's row: name and what kind, dates and size, return and P/L, and its review at a glance. */
+/** A trade's row: hover-revealed checkbox beside colored dot, name and what kind, dates and size, return and P/L, and its review/journal backlinks. */
 function TradeHead({
   open,
   onClick,
+  selected,
+  selectMode,
+  onToggleSelect,
   dot,
   name,
   tag,
@@ -51,6 +55,9 @@ function TradeHead({
 }: {
   open: boolean;
   onClick: () => void;
+  selected: boolean;
+  selectMode: boolean;
+  onToggleSelect?: () => void;
   dot: string;
   name: string;
   tag: string;
@@ -60,53 +67,132 @@ function TradeHead({
   review: ReactNode;
 }) {
   return (
-    <button type="button" className={`${s.tradeRow} ${s.hoverRow}`} aria-expanded={open} onClick={onClick}>
-      <Dot color={dot} />
-      <span className={s.tradeMain}>
-        <span className={s.tradeName}>
-          {name} <span className={s.tradeTag}>{tag}</span>
+    <div
+      className={`${s.tradeRowWrap} ${s.hoverRow}`}
+      data-selected={selected || undefined}
+      data-selecting={selectMode || undefined}
+    >
+      {onToggleSelect ? (
+        <button
+          type="button"
+          className={s.tradeSelectSlot}
+          aria-pressed={selected}
+          aria-label={selected ? `Deselect ${name}` : `Select ${name}`}
+          onClick={e => {
+            e.stopPropagation();
+            onToggleSelect();
+          }}
+        >
+          <span className={s.tradeDotSlot} aria-hidden="true">
+            <Dot color={dot} />
+          </span>
+          <span className={s.tradeCheckBtn} data-checked={selected || undefined} aria-hidden="true">
+            {selected && <Icon d={IC.check} size={12} strokeWidth={2.4} />}
+          </span>
+        </button>
+      ) : (
+        <span className={s.tradeDotOnly}>
+          <Dot color={dot} />
         </span>
-        <span className={s.tradeLine}>{line}</span>
-        {review}
-      </span>
-      <span className={s.tradeNums}>
-        <span style={{ fontSize: 16, fontWeight: 600, color: pct == null ? C.textMuted : plInk(pct) }}>{pct == null ? '—' : fmtPct(pct)}</span>
-        <span className={s.tradeLine}>{money}</span>
-      </span>
-      <Icon d={IC.chevDown} size={16} color={C.textMuted} style={{ transform: open ? 'rotate(180deg)' : 'none', flex: 'none' }} />
-    </button>
+      )}
+      <button type="button" className={s.tradeRowBtn} aria-expanded={open} onClick={onClick}>
+        <span className={s.tradeMain}>
+          <span className={s.tradeName}>
+            {name} <span className={s.tradeTag}>{tag}</span>
+          </span>
+          <span className={s.tradeLine}>{line}</span>
+          {review}
+        </span>
+        <span className={s.tradeNums}>
+          <span style={{ fontSize: 16, fontWeight: 600, color: pct == null ? C.textMuted : plInk(pct) }}>{pct == null ? '—' : fmtPct(pct)}</span>
+          <span className={s.tradeLine}>{money}</span>
+        </span>
+        <Icon d={IC.chevDown} size={16} color={C.textMuted} style={{ transform: open ? 'rotate(180deg)' : 'none', flex: 'none' }} />
+      </button>
+    </div>
   );
 }
 
-/** Setup, mistakes and followed plan as small tags; "Needs review" when a closed trade has none; open trades: nothing yet. */
-function ReviewLine({ item: t }: { item: AnyTrade }) {
-  if (!t.closed) return null;
-  if (needsReview(t))
-    return (
-      <span className={s.tradeTags}>
-        <span className={s.badgeDot} style={{ background: C.amber }} aria-hidden="true" />
-        <span style={{ color: C.amberInk, fontWeight: 600 }}>Needs review</span>
-      </span>
-    );
+/** Setup, mistakes, followed plan, and journal link status tags on a trade row. */
+function ReviewLine({ item: t, journalCount = 0 }: { item: AnyTrade; journalCount?: number }) {
+  const showNeedsReview = !!t.closed && needsReview(t);
+  const showReviewTags = !!t.closed && !showNeedsReview && (!!t.followed || !!t.setup || t.mistakes.length > 0 || !!t.lesson);
+  if (!showNeedsReview && !showReviewTags && journalCount === 0) return null;
+
   return (
     <span className={s.tradeTags}>
-      {t.followed && (
-        <span className={s.tradeChip} style={{ background: FP_COLORS[t.followed][0], color: FP_COLORS[t.followed][1] }}>
-          Plan: {t.followed}
+      {journalCount > 0 && (
+        <span className={s.tradeJournalPill}>
+          <Icon d={IC.edit} size={11} />
+          <span>{journalCount === 1 ? 'Journaled' : `${journalCount} journals`}</span>
         </span>
       )}
-      {t.setup && <span className={s.tradeChip}>{t.setup}</span>}
-      {t.mistakes.map(m => (
-        <span key={m} className={s.tradeChip} style={{ background: C.redTint, color: C.redInk }}>
-          {m}
-        </span>
-      ))}
-      {t.lesson && (
-        <span className={s.ellipsis} style={{ color: C.textSoft, fontStyle: 'italic', minWidth: 0, flex: '1 1 160px' }}>
-          “{t.lesson}”
-        </span>
+      {showNeedsReview && (
+        <>
+          <span className={s.badgeDot} style={{ background: C.amber }} aria-hidden="true" />
+          <span style={{ color: C.amberInk, fontWeight: 600 }}>Needs review</span>
+        </>
+      )}
+      {showReviewTags && (
+        <>
+          {t.followed && (
+            <span className={s.tradeChip} style={{ background: FP_COLORS[t.followed][0], color: FP_COLORS[t.followed][1] }}>
+              Plan: {t.followed}
+            </span>
+          )}
+          {t.setup && <span className={s.tradeChip}>{t.setup}</span>}
+          {t.mistakes.map(m => (
+            <span key={m} className={s.tradeChip} style={{ background: C.redTint, color: C.redInk }}>
+              {m}
+            </span>
+          ))}
+          {t.lesson && (
+            <span className={s.ellipsis} style={{ color: C.textSoft, fontStyle: 'italic', minWidth: 0, flex: '1 1 160px' }}>
+              “{t.lesson}”
+            </span>
+          )}
+        </>
       )}
     </span>
+  );
+}
+
+/** Backlinks panel inside an expanded trade row showing every linked Journal entry. */
+function LinkedJournalsBlock({
+  entries,
+  onOpenEntry,
+}: {
+  entries: JournalEntry[];
+  onOpenEntry?: (entryId: string) => void;
+}) {
+  if (!entries.length) return null;
+  return (
+    <div className={s.tradeJournalLinks}>
+      <span className={s.eyebrow}>Linked journal {entries.length === 1 ? 'entry' : 'entries'}</span>
+      <div className={s.tradeJournalList}>
+        {entries.map(e => {
+          const whenStr = new Date(e.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+          const pre = isPreTradeEntry(e);
+          return (
+            <button
+              key={e.id}
+              type="button"
+              className={s.tradeJournalLinkBtn}
+              onClick={() => onOpenEntry?.(e.id)}
+            >
+              <Icon d={IC.edit} size={13} color={C.clayInk} />
+              <strong className={s.ellipsis}>{e.title || 'Untitled entry'}</strong>
+              {pre && <span className={s.subAwaitingBadge}>Pre-trade</span>}
+              {e.status === 'draft' && <span className={s.subDraftBadge}>Draft</span>}
+              <span className={s.caption} style={{ marginLeft: 'auto', flex: 'none' }}>
+                {whenStr}
+              </span>
+              <Icon d={IC.chevRight} size={13} color={C.textMuted} />
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -126,7 +212,13 @@ type Props = {
   onEdit: (t: Trade) => void;
   onSaveUpdate: (u: TradeUpdate) => void;
   onDeleteUpdate: (id: string) => void;
+  selectedKeys?: Set<string>;
+  selectMode?: boolean;
+  onToggleSelect?: (key: string) => void;
+  entriesByTradeKey?: Map<string, JournalEntry[]>;
+  onOpenJournalEntry?: (entryId: string) => void;
   onJournalTrade?: (item: AnyTrade) => void;
+  onLinkTradeToExisting?: (item: AnyTrade) => void;
 };
 
 /** "Refresh prices" state, shared by Portfolio and Journal. */
@@ -151,9 +243,31 @@ function ManualReview({ ex, onSave }: { ex: NonNullable<Trade['ex']>; onSave: (e
   );
 }
 
-export function Journal({ today, todayISO, P, items, hl, openId, setOpenId, onClose, stored, updates, onEdit, onSaveUpdate, onDeleteUpdate, onJournalTrade }: Props) {
+export function Journal({
+  today,
+  todayISO,
+  P,
+  items,
+  hl,
+  openId,
+  setOpenId,
+  onClose,
+  stored,
+  updates,
+  onEdit,
+  onSaveUpdate,
+  onDeleteUpdate,
+  selectedKeys,
+  selectMode = false,
+  onToggleSelect,
+  entriesByTradeKey,
+  onOpenJournalEntry,
+  onJournalTrade,
+  onLinkTradeToExisting,
+}: Props) {
   const { settings } = useSettings();
   const { dS } = useInvestFmt();
+  const selectingAny = selectMode || (selectedKeys?.size ?? 0) > 0;
   /** Add/edit update form, and the detail view of one update. */
   const [form, setForm] = useState<{ t: Trade; editing?: TradeUpdate } | null>(null);
   const [detail, setDetail] = useState<{ t: Trade; u: TradeUpdate } | null>(null);
@@ -178,29 +292,44 @@ export function Journal({ today, todayISO, P, items, hl, openId, setOpenId, onCl
   const perpRow = (item: AnyTrade) => {
     const t = item.perp!;
     const isOpen = openId === item.key;
+    const isSelected = !!selectedKeys?.has(item.key);
+    const linked = entriesByTradeKey?.get(item.key) ?? [];
     return (
       <div key={item.key} style={{ borderBottom: `1px solid ${C.divider}`, background: isOpen ? C.bg : 'transparent' }}>
         <TradeHead
           open={isOpen}
           onClick={() => setOpenId(isOpen ? null : item.key)}
+          selected={isSelected}
+          selectMode={selectingAny}
+          onToggleSelect={onToggleSelect ? () => onToggleSelect(item.key) : undefined}
           dot={HL_COLOR}
           name={t.coin}
           tag={t.side + (t.liquidated ? ', liquidated' : '')}
           line={(t.closed ? `${when(t.opened)} → ${when(t.closed)}` : 'Open since ' + when(t.opened)) + `, ${px(t.maxSize)} @ ${px(t.entry)}`}
           pct={item.ret}
           money={t.closed ? usd(t.pnl, true) : 'Open'}
-          review={<ReviewLine item={item} />}
+          review={<ReviewLine item={item} journalCount={linked.length} />}
         />
         {isOpen && (
           <>
             <PerpDetail key={t.id} t={t} note={hl.notes[t.id]} onSave={n => hl.saveNote(t.id, n)} />
-            {onJournalTrade && (
-              <div style={{ padding: '0 24px 20px', display: 'flex' }}>
-                <button type="button" className={s.btnOutlineSm} onClick={() => onJournalTrade(item)}>
-                  <Icon d={IC.edit} size={13} /> Write in Journal
-                </button>
-              </div>
-            )}
+            <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <LinkedJournalsBlock entries={linked} onOpenEntry={onOpenJournalEntry} />
+              {(onJournalTrade || onLinkTradeToExisting) && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {onJournalTrade && (
+                    <button type="button" className={s.btnOutlineSm} onClick={() => onJournalTrade(item)}>
+                      <Icon d={IC.edit} size={13} /> Write in Journal
+                    </button>
+                  )}
+                  {onLinkTradeToExisting && (
+                    <button type="button" className={s.btnGhost} onClick={() => onLinkTradeToExisting(item)}>
+                      <Icon d={IC.link} size={13} /> Link to existing
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </>
         )}
       </div>
@@ -249,6 +378,8 @@ export function Journal({ today, todayISO, P, items, hl, openId, setOpenId, onCl
           const srcMeta = srcKey ? IDEA_SOURCES.find(x => x.key === srcKey) : undefined;
           const closePxNum = closing === t.id ? numIn(cd.px, t.mk) : NaN;
           const isClosingLoss = closePxNum > 0 && (closePxNum - t.px) * dirOf(t) < 0;
+          const isSelected = !!selectedKeys?.has(item.key);
+          const linked = entriesByTradeKey?.get(item.key) ?? [];
 
           return (
             <div key={t.id} style={{ borderBottom: `1px solid ${C.divider}`, background: isOpen ? C.bg : 'transparent' }}>
@@ -258,6 +389,9 @@ export function Journal({ today, todayISO, P, items, hl, openId, setOpenId, onCl
                   setOpenId(isOpen ? null : item.key);
                   setClosing(null);
                 }}
+                selected={isSelected}
+                selectMode={selectingAny}
+                onToggleSelect={onToggleSelect ? () => onToggleSelect(item.key) : undefined}
                 dot={MK_COLOR[t.mk]}
                 name={t.tk}
                 tag={[
@@ -275,7 +409,7 @@ export function Journal({ today, todayISO, P, items, hl, openId, setOpenId, onCl
                 }
                 pct={ret}
                 money={(cl ? '' : 'Open ') + dS(pl, true)}
-                review={<ReviewLine item={item} />}
+                review={<ReviewLine item={item} journalCount={linked.length} />}
               />
               {isOpen && (
                 <div className="fade-in" style={{ padding: '4px 24px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -331,6 +465,7 @@ export function Journal({ today, todayISO, P, items, hl, openId, setOpenId, onCl
                     <span className={s.eyebrow}>Updates</span>
                     <UpdateTimeline t={storedOf(t)} updates={updates} onOpen={u => setDetail({ t, u })} />
                   </div>
+                  <LinkedJournalsBlock entries={linked} onOpenEntry={onOpenJournalEntry} />
                   {closing !== t.id && (
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       {!cl && (
@@ -342,8 +477,13 @@ export function Journal({ today, todayISO, P, items, hl, openId, setOpenId, onCl
                         Edit entry
                       </button>
                       {onJournalTrade && (
-                        <button type="button" className={s.btnGhost} onClick={() => onJournalTrade(item)}>
-                          Write in Journal
+                        <button type="button" className={s.btnOutline} onClick={() => onJournalTrade(item)}>
+                          <Icon d={IC.edit} size={14} /> Write in Journal
+                        </button>
+                      )}
+                      {onLinkTradeToExisting && (
+                        <button type="button" className={s.btnGhost} onClick={() => onLinkTradeToExisting(item)}>
+                          <Icon d={IC.link} size={14} /> Link to existing
                         </button>
                       )}
                       {/* Closing is final, so it sits apart from the everyday actions. */}

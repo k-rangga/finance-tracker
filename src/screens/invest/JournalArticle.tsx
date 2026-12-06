@@ -1,20 +1,28 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
+import { Dot } from '../../components/ui';
 import {
   addJournalComment,
   deleteJournalComment,
+  extractLinkedTradeIds,
   listJournalComments,
   parseJournalBlocks,
   readingTimeMinutes,
   resolveJournalImageUrl,
+  saveJournalEntry,
+  syncTradesInBody,
   updateJournalComment,
   type CommentKind,
   type JournalComment,
   type JournalEntry,
 } from '../../lib/journal';
+import { usd } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
+import { MK_COLOR } from './model';
 import { FP_COLORS } from './Journal';
+import { summarizeLinkedTrades } from './tradeJournal';
+import { TradeLinkPicker } from './TradeLinkPicker';
 import { SOURCE_NAME, type AnyTrade } from './trades';
 
 const fmtDate = (iso: string) => {
@@ -273,6 +281,122 @@ export function EmbeddedTradeCard({
   );
 }
 
+/** Grouped Session Summary card with collapsible per-trade details when 2+ trades are linked. */
+function GroupedLinkedTradesCard({
+  tradeIds,
+  tradesById,
+  dS,
+}: {
+  tradeIds: string[];
+  tradesById: Map<string, AnyTrade>;
+  dS: (idr: number, signed?: boolean) => string;
+}) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const entries = tradeIds.map(id => ({ id, trade: tradesById.get(id) }));
+  const resolved = entries.map(x => x.trade).filter((t): t is AnyTrade => !!t);
+  const summary = useMemo(() => summarizeLinkedTrades(resolved), [resolved]);
+  const allOpen = entries.length > 0 && entries.every(e => expanded.has(e.id));
+
+  const toggleOne = (id: string) => {
+    setExpanded(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAll = () => {
+    setExpanded(allOpen ? new Set() : new Set(entries.map(e => e.id)));
+  };
+
+  return (
+    <section className={s.subSessionCard} aria-label="Linked trades session summary">
+      <div className={s.subSessionHead}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 15 }}>
+              {tradeIds.length} linked {tradeIds.length === 1 ? 'trade' : 'trades'}
+            </strong>
+            {resolved.length > 0 && <span className={s.tradeChip}>{summary.sourceLabel}</span>}
+          </div>
+          {resolved.length > 0 && (
+            <div className={s.subSessionStats}>
+              <span>
+                Net P/L:{' '}
+                <strong style={{ color: plInk(summary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
+                  {dS(summary.netPnl, true)}
+                </strong>
+              </span>
+              {summary.closedCount > 0 && (
+                <span>
+                  {summary.wins}W / {summary.losses}L ({Math.round(summary.winRate ?? 0)}%)
+                </span>
+              )}
+              {summary.openCount > 0 && <span>{summary.openCount} open</span>}
+              {summary.totalFees !== 0 && <span>Fees {dS(-Math.abs(summary.totalFees), true)}</span>}
+              {summary.totalFunding !== 0 && <span>Funding {dS(summary.totalFunding, true)}</span>}
+            </div>
+          )}
+        </div>
+        <button type="button" className={s.btnOutlineSm} onClick={toggleAll} style={{ marginLeft: 'auto', flex: 'none' }}>
+          {allOpen ? 'Collapse all' : 'Expand all'}
+        </button>
+      </div>
+
+      <div className={s.subSessionList}>
+        {entries.map(({ id, trade }) => {
+          const isOpen = expanded.has(id);
+          if (!trade) {
+            return (
+              <div key={id} className={s.subTradeMissing}>
+                <span>Linked trade ({id}) no longer found.</span>
+              </div>
+            );
+          }
+          const dateLabel = (trade.closed ?? trade.opened).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+          const pnlText = trade.perp
+            ? trade.closed
+              ? usd(trade.perp.pnl, true)
+              : 'Open'
+            : trade.closed
+              ? dS(trade.pnl, true)
+              : `Open ${dS(trade.pnl, true)}`;
+          const dotColor = trade.manual ? MK_COLOR[trade.manual.mk] : 'var(--category-3)';
+          return (
+            <div key={id} className={s.subSessionItem}>
+              <button
+                type="button"
+                className={s.subSessionRow}
+                aria-expanded={isOpen}
+                onClick={() => toggleOne(id)}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  <Dot color={dotColor} size={8} />
+                  <strong>{trade.name}</strong>
+                  <span className={s.tradeTag}>{trade.side}</span>
+                  <span className={s.caption}>{trade.closed ? dateLabel : `Open · ${dateLabel}`}</span>
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, marginLeft: 'auto', flex: 'none' }}>
+                  <strong style={{ color: trade.closed ? plInk(trade.pnl) : C.textMuted, fontVariantNumeric: 'tabular-nums', fontSize: 13.5 }}>
+                    {pnlText}
+                  </strong>
+                  <Icon d={IC.chevDown} size={14} color={C.textMuted} style={{ transform: isOpen ? 'rotate(180deg)' : 'none' }} />
+                </span>
+              </button>
+              {isOpen && (
+                <div className={s.subSessionDetail}>
+                  <EmbeddedTradeCard trade={trade} dS={dS} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 /** Renders a journal entry's Markdown body in Substack editorial style (shared by Reader and Editor preview). */
 export function JournalArticleBody({
   body,
@@ -287,9 +411,19 @@ export function JournalArticleBody({
 }) {
   const blocks = parseJournalBlocks(body);
   if (!blocks.length) return <p className={s.subEmptyBody}>Nothing written yet.</p>;
+
+  const linkedIds = extractLinkedTradeIds(body);
+  const useGroupedTop = linkedIds.length > 1;
+  let firstNonTradeIdx = blocks.findIndex(b => b.type !== 'trade');
+  if (firstNonTradeIdx < 0) firstNonTradeIdx = blocks.length;
+
   return (
     <div className={s.subBody}>
+      {useGroupedTop && <GroupedLinkedTradesCard tradeIds={linkedIds} tradesById={tradesById} dS={dS} />}
       {blocks.map((b, idx) => {
+        if (b.type === 'trade' && useGroupedTop && idx < firstNonTradeIdx) {
+          return null;
+        }
         if (b.type === 'h1') return <h2 key={idx} className={s.subH2}>{renderInline(b.text)}</h2>;
         if (b.type === 'h2') return <h2 key={idx} className={s.subH2}>{renderInline(b.text)}</h2>;
         if (b.type === 'h3') return <h3 key={idx} className={s.subH3}>{renderInline(b.text)}</h3>;
@@ -349,22 +483,26 @@ export function JournalArticleBody({
   );
 }
 
-/** Full Substack-style Article Reader with cover image, lightbox zoom, and bottom Comments/Reflections thread. */
+/** Full Substack-style Article Reader with cover image, multi-trade linking, lightbox zoom, and bottom Comments/Reflections thread. */
 export function JournalReader({
   entry,
+  allTrades = [],
   tradesById,
   dS,
   onBack,
   onEdit,
   onDelete,
+  onUpdateEntry,
   onCommentCountChange,
 }: {
   entry: JournalEntry;
+  allTrades?: AnyTrade[];
   tradesById: Map<string, AnyTrade>;
   dS: (idr: number, signed?: boolean) => string;
   onBack: () => void;
   onEdit: () => void;
   onDelete: () => Promise<void>;
+  onUpdateEntry?: (updated: JournalEntry) => void;
   onCommentCountChange: (entryId: string, count: number) => void;
 }) {
   const [comments, setComments] = useState<JournalComment[]>([]);
@@ -380,6 +518,10 @@ export function JournalReader({
   const [deleting, setDeleting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [zoom, setZoom] = useState<{ url: string; caption: string } | null>(null);
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
+  const [savingLinks, setSavingLinks] = useState(false);
+
+  const linkedIds = useMemo(() => extractLinkedTradeIds(entry.body), [entry.body]);
 
   useEffect(() => {
     let alive = true;
@@ -484,6 +626,12 @@ export function JournalReader({
           <Icon d={IC.chevLeft} size={15} /> Back
         </button>
         <div className={s.subFsBarRight}>
+          {onUpdateEntry && allTrades.length > 0 && (
+            <button type="button" className={s.subFsPillBtn} onClick={() => setLinkModalOpen(true)}>
+              <Icon d={IC.link} size={14} />{' '}
+              {linkedIds.length > 0 ? `Trades (${linkedIds.length})` : 'Link trades'}
+            </button>
+          )}
           <button type="button" className={s.subFsPillBtn} onClick={copyMarkdown}>
             <Icon d={IC.copy} size={14} /> {copied ? 'Copied' : 'Copy'}
           </button>
@@ -679,6 +827,27 @@ export function JournalReader({
           <img src={zoom.url} alt={zoom.caption || 'Zoomed image'} onClick={e => e.stopPropagation()} />
           {zoom.caption && <span className={s.subLightboxCap}>{zoom.caption}</span>}
         </div>
+      )}
+      {linkModalOpen && onUpdateEntry && (
+        <TradeLinkPicker
+          modal
+          trades={allTrades}
+          linkedIds={linkedIds}
+          dS={dS}
+          saving={savingLinks}
+          onApply={async nextIds => {
+            setSavingLinks(true);
+            try {
+              const nextBody = syncTradesInBody(entry.body, nextIds);
+              const saved = await saveJournalEntry({ ...entry, body: nextBody });
+              onUpdateEntry(saved);
+              setLinkModalOpen(false);
+            } finally {
+              setSavingLinks(false);
+            }
+          }}
+          onClose={() => setLinkModalOpen(false)}
+        />
       )}
     </div>
   );

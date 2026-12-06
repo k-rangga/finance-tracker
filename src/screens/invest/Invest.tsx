@@ -8,6 +8,14 @@ import type { Cycle } from '../../lib/cycle';
 import type { Budget } from '../../lib/budget';
 import type { ImpulseSummary, WealthSnapshot } from '../../lib/wealth';
 import { fetchQuotes } from '../../lib/backend';
+import {
+  attachTradesToBody,
+  deleteJournalEntry,
+  isPreTradeEntry,
+  listJournalEntries,
+  saveJournalEntry,
+  type JournalEntry,
+} from '../../lib/journal';
 import { computePortfolio, effectiveTrade, type Trade } from './model';
 import { buildDailyHistory } from './history';
 import { CurrentPortfolioCard, DailyHistoryCard } from './CurrentPortfolio';
@@ -19,6 +27,8 @@ import { PriceModal } from './PriceModal';
 import { EntryModal } from './EntryModal';
 import { ConnectWallet, usePerps } from './Perps';
 import { allTrades, needsReview, type AnyTrade, type Source } from './trades';
+import { buildEntriesByTradeKey, summarizeLinkedTrades } from './tradeJournal';
+import { AttachToJournalModal } from './TradeLinkPicker';
 import { QuickReview } from './QuickReview';
 import { JournalFeed } from './JournalFeed';
 import { Select } from '../../components/Select';
@@ -78,7 +88,98 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
   // Hyperliquid, synced once for every tab; its trades join the typed-in ones in one list, in rupiah.
   const hl = usePerps();
   const items = useMemo(() => allTrades(P, journal, hl.trades, hl.notes, settings.fxRate), [P, journal, hl.trades, hl.notes, settings.fxRate]);
-  const [journalDraftTrade, setJournalDraftTrade] = useState<(typeof items)[number] | null>(null);
+
+  // Lift Journal entries into Invest so Trades & Journal stay bidirectionally linked with instant backlinks.
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
+  const [journalLoading, setJournalLoading] = useState(true);
+  const [journalErr, setJournalErr] = useState('');
+  useEffect(() => {
+    let alive = true;
+    setJournalLoading(true);
+    setJournalErr('');
+    listJournalEntries()
+      .then(list => {
+        if (alive) setJournalEntries(list);
+      })
+      .catch(e => {
+        if (alive) setJournalErr(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (alive) setJournalLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const handleJournalSaved = useCallback((saved: JournalEntry) => {
+    setJournalEntries(prev => {
+      const idx = prev.findIndex(x => x.id === saved.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...saved, commentCount: prev[idx].commentCount ?? saved.commentCount ?? 0 };
+        return next;
+      }
+      return [saved, ...prev];
+    });
+  }, []);
+
+  const handleJournalDeleted = useCallback(async (id: string) => {
+    await deleteJournalEntry(id);
+    setJournalEntries(prev => prev.filter(x => x.id !== id));
+  }, []);
+
+  const handleJournalCommentCount = useCallback((entryId: string, count: number) => {
+    setJournalEntries(prev => prev.map(x => (x.id === entryId ? { ...x, commentCount: count } : x)));
+  }, []);
+
+  const entriesByTradeKey = useMemo(() => buildEntriesByTradeKey(journalEntries), [journalEntries]);
+
+  // Multi-trade selection (persists across Stocks & Hyperliquid switches for cross-account session journals).
+  const [selectedTradeKeys, setSelectedTradeKeys] = useState<Set<string>>(() => new Set());
+  const [selectMode, setSelectMode] = useState(false);
+  const [unjournaledOnly, setUnjournaledOnly] = useState(false);
+  const [attachModalTrades, setAttachModalTrades] = useState<AnyTrade[] | null>(null);
+  const [journalDraftTrades, setJournalDraftTrades] = useState<AnyTrade[] | null>(null);
+  const [openJournalTarget, setOpenJournalTarget] = useState<{ id: string; mode: 'read' | 'edit' } | null>(null);
+
+  const toggleSelectTrade = useCallback((key: string) => {
+    setSelectedTradeKeys(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const clearTradeSelection = useCallback(() => {
+    setSelectedTradeKeys(new Set());
+    setSelectMode(false);
+  }, []);
+
+  const selectedTrades = useMemo(
+    () => items.filter(t => selectedTradeKeys.has(t.key)),
+    [items, selectedTradeKeys],
+  );
+  const selectedSummary = useMemo(() => summarizeLinkedTrades(selectedTrades), [selectedTrades]);
+
+  const attachTradesToExistingEntry = useCallback(
+    async (entry: JournalEntry, tradesToAttach: AnyTrade[]) => {
+      const nextBody = attachTradesToBody(
+        entry.body,
+        tradesToAttach.map(t => t.key),
+        { appendExecutionHeading: isPreTradeEntry(entry) },
+      );
+      const saved = await saveJournalEntry({ ...entry, body: nextBody });
+      handleJournalSaved(saved);
+      setAttachModalTrades(null);
+      setSelectedTradeKeys(new Set());
+      setSelectMode(false);
+      setOpenJournalTarget({ id: saved.id, mode: 'edit' });
+      setView('journal');
+    },
+    [handleJournalSaved],
+  );
 
   // Prices from Google Finance (GOOGLEFINANCE via the data spreadsheet). Symbols it can't price keep the typed price.
   const [quoting, setQuoting] = useState(false);
@@ -145,12 +246,14 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
   const year = cycle.today.getFullYear();
   const from = period === 'all' ? 0 : period === 'year' ? new Date(year, 0, 1).getTime() : cycle.today.getTime() - Number(period) * 864e5;
   const mine = items.filter(t => t.source === world);
+  const unjournaledCount = mine.filter(t => !(entriesByTradeKey.get(t.key)?.length)).length;
   const toReview = mine.filter(t => needsReview(t) && t.closed!.getTime() >= from);
   const needle = q.trim().toLowerCase();
   const shown = mine.filter(
     t =>
       (status === 'all' || (status === 'open') === !t.closed) &&
       (!t.closed || t.closed.getTime() >= from) &&
+      (!unjournaledOnly || !(entriesByTradeKey.get(t.key)?.length)) &&
       (!needle || t.name.toLowerCase().includes(needle) || (t.manual?.nm ?? '').toLowerCase().includes(needle)),
   );
   const perps = world === 'perp';
@@ -261,6 +364,12 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
           account="all"
           items={items}
           dS={dS}
+          entries={journalEntries}
+          loading={journalLoading}
+          err={journalErr}
+          onEntrySaved={handleJournalSaved}
+          onEntryDeleted={handleJournalDeleted}
+          onCommentCountChange={handleJournalCommentCount}
           wealth={wealth}
           budget={budget}
           impulse={impulse}
@@ -273,8 +382,10 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
             onOpenPortfolio: () => setView('portfolio'),
           }}
           onReview={toReview.length ? () => setReviewing(toReview) : undefined}
-          draftFromTrade={journalDraftTrade}
-          onConsumedDraftTrade={() => setJournalDraftTrade(null)}
+          draftFromTrades={journalDraftTrades}
+          onConsumedDraftTrades={() => setJournalDraftTrades(null)}
+          openTarget={openJournalTarget}
+          onConsumedOpenTarget={() => setOpenJournalTarget(null)}
         />
       ) : perps && hl.state && !hl.state.address ? (
         <ConnectWallet hl={hl} />
@@ -334,17 +445,43 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
                   <Icon d={IC.search} size={15} color={C.textMuted} />
                   <input value={q} onChange={e => setQ(e.target.value)} placeholder={perps ? 'Search BTC, HYPE…' : 'Search BBCA, NVDA…'} aria-label="Search trades" />
                 </label>
-                {(status !== 'all' || period !== 'all' || needle) && (
+                {(status !== 'all' || period !== 'all' || unjournaledOnly || needle) && (
                   <button
                     type="button"
                     className={s.textBtnSm}
                     onClick={() => {
                       setStatus('all');
                       setPeriod('all');
+                      setUnjournaledOnly(false);
                       setQ('');
                     }}
                   >
                     Clear filters
+                  </button>
+                )}
+                {unjournaledCount > 0 && (
+                  <button
+                    type="button"
+                    className={unjournaledOnly ? s.optOn : s.opt}
+                    aria-pressed={unjournaledOnly}
+                    onClick={() => setUnjournaledOnly(v => !v)}
+                    title="Show only trades without a linked journal entry"
+                  >
+                    Unjournaled ({unjournaledCount})
+                  </button>
+                )}
+                {shown.length > 0 && (
+                  <button
+                    type="button"
+                    className={selectMode || selectedTradeKeys.size > 0 ? s.optOn : s.opt}
+                    aria-pressed={selectMode || selectedTradeKeys.size > 0}
+                    onClick={() => {
+                      if (selectMode || selectedTradeKeys.size > 0) clearTradeSelection();
+                      else setSelectMode(true);
+                    }}
+                    title="Select one or multiple trades to journal together"
+                  >
+                    {selectedTradeKeys.size > 0 ? `Selected (${selectedTradeKeys.size})` : selectMode ? 'Done selecting' : 'Select'}
                   </button>
                 )}
                 {toReview.length > 0 && (
@@ -358,28 +495,76 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
           </div>
 
           {view === 'trades' ? (
-            <Journal
-              today={cycle.today}
-              todayISO={todayISO}
-              P={P}
-              items={shown}
-              hl={hl}
-              openId={jOpen}
-              setOpenId={setJOpen}
-              onClose={(id, ex) => {
-                const t = stored.find(x => x.id === id);
-                if (t) saveTrade({ ...t, ex });
-              }}
-              stored={stored}
-              updates={updates}
-              onEdit={setEditing}
-              onSaveUpdate={saveUpdate}
-              onDeleteUpdate={deleteUpdate}
-              onJournalTrade={item => {
-                setJournalDraftTrade(item);
-                setView('journal');
-              }}
-            />
+            <>
+              <Journal
+                today={cycle.today}
+                todayISO={todayISO}
+                P={P}
+                items={shown}
+                hl={hl}
+                openId={jOpen}
+                setOpenId={setJOpen}
+                onClose={(id, ex) => {
+                  const t = stored.find(x => x.id === id);
+                  if (t) saveTrade({ ...t, ex });
+                }}
+                stored={stored}
+                updates={updates}
+                onEdit={setEditing}
+                onSaveUpdate={saveUpdate}
+                onDeleteUpdate={deleteUpdate}
+                selectedKeys={selectedTradeKeys}
+                selectMode={selectMode}
+                onToggleSelect={toggleSelectTrade}
+                entriesByTradeKey={entriesByTradeKey}
+                onOpenJournalEntry={entryId => {
+                  setOpenJournalTarget({ id: entryId, mode: 'read' });
+                  setView('journal');
+                }}
+                onJournalTrade={item => {
+                  setJournalDraftTrades([item]);
+                  setView('journal');
+                }}
+                onLinkTradeToExisting={item => setAttachModalTrades([item])}
+              />
+              {selectedTrades.length > 0 && (
+                <div className={s.invBulkBar} role="region" aria-label="Selected trades actions">
+                  <div className={s.invBulkInfo}>
+                    <strong>
+                      {selectedTrades.length} {selectedTrades.length === 1 ? 'trade' : 'trades'} selected
+                    </strong>
+                    <span className={s.caption}>
+                      {selectedSummary.sourceLabel} ·{' '}
+                      <strong style={{ color: plInk(selectedSummary.netPnl) }}>{dS(selectedSummary.netPnl, true)}</strong>
+                    </span>
+                  </div>
+                  <div className={s.invBulkActions}>
+                    <button type="button" className={s.textBtnSm} onClick={clearTradeSelection}>
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      className={s.btnOutlineSm}
+                      onClick={() => setAttachModalTrades(selectedTrades)}
+                    >
+                      <Icon d={IC.link} size={13} /> Link to existing
+                    </button>
+                    <button
+                      type="button"
+                      className={s.btnPrimarySm}
+                      onClick={() => {
+                        setJournalDraftTrades(selectedTrades);
+                        setSelectedTradeKeys(new Set());
+                        setSelectMode(false);
+                        setView('journal');
+                      }}
+                    >
+                      <Icon d={IC.edit} size={13} /> New journal ({selectedTrades.length})
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           ) : (
             <>
               <Review today={cycle.today} items={mine} from={from} dS={money} />
@@ -439,6 +624,22 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
             setFormOpen(false);
             goJournal(t.id);
           }}
+        />
+      )}
+      {attachModalTrades && (
+        <AttachToJournalModal
+          trades={attachModalTrades}
+          entries={journalEntries}
+          dS={dS}
+          onAttach={entry => attachTradesToExistingEntry(entry, attachModalTrades)}
+          onCreateNew={() => {
+            setJournalDraftTrades(attachModalTrades);
+            setAttachModalTrades(null);
+            setSelectedTradeKeys(new Set());
+            setSelectMode(false);
+            setView('journal');
+          }}
+          onClose={() => setAttachModalTrades(null)}
         />
       )}
     </div>
