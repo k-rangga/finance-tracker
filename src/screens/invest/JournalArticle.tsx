@@ -222,42 +222,156 @@ function TradeMiniChart({ trade }: { trade: AnyTrade }) {
   return null;
 }
 
-/** Compact cumulative P/L sparkline for a multi-trade session card. */
-function SessionEquitySparkline({ trades }: { trades: readonly AnyTrade[] }) {
+/** Interactive cumulative P/L sparkline for a multi-trade session card (hover/scrub to inspect time & P/L). */
+function SessionEquitySparkline({
+  trades,
+  dS,
+  onSelectTrade,
+}: {
+  trades: readonly AnyTrade[];
+  dS: (idr: number, signed?: boolean) => string;
+  onSelectTrade?: (tradeKey: string) => void;
+}) {
   const gradId = useId();
-  const { values } = useMemo(() => buildSessionEquityPoints(trades), [trades]);
-  if (values.length < 3) return null;
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const { points, useUsd } = useMemo(() => buildSessionEquityPoints(trades), [trades]);
+  if (points.length < 3) return null;
 
-  const W = 420;
-  const H = 44;
-  const padX = 6;
-  const padY = 6;
-  const finalVal = values[values.length - 1];
-  const tone = finalVal >= 0 ? 'var(--good)' : 'var(--red-ink)';
-  const min = Math.min(...values, 0);
-  const max = Math.max(...values, 0);
+  const W = 600;
+  const H = 56;
+  const padY = 8;
+  const finalPt = points[points.length - 1];
+  const tone = finalPt.cumulative >= 0 ? 'var(--good)' : 'var(--red-ink)';
+  const min = Math.min(...points.map(p => p.cumulative), 0);
+  const max = Math.max(...points.map(p => p.cumulative), 0);
   const span = Math.max(max - min, 1e-6);
-  const xOf = (i: number) => padX + (i / (values.length - 1)) * (W - padX * 2);
-  const yOf = (v: number) => H - padY - ((v - min) / span) * (H - padY * 2);
-  const zeroY = yOf(0);
-  const line = values.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)} ${yOf(v).toFixed(1)}`).join(' ');
-  const area = `${line} L${xOf(values.length - 1).toFixed(1)} ${zeroY.toFixed(1)} L${xOf(0).toFixed(1)} ${zeroY.toFixed(1)} Z`;
+
+  const xPctOf = (i: number) => (i / (points.length - 1)) * 100;
+  const yPctOf = (v: number) => ((H - padY - ((v - min) / span) * (H - padY * 2)) / H) * 100;
+  const xSvgOf = (i: number) => (i / (points.length - 1)) * W;
+  const ySvgOf = (v: number) => H - padY - ((v - min) / span) * (H - padY * 2);
+
+  const zeroSvgY = ySvgOf(0);
+  const zeroPctY = yPctOf(0);
+  const line = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${xSvgOf(i).toFixed(2)} ${ySvgOf(p.cumulative).toFixed(2)}`).join(' ');
+  const area = `${line} L${W} ${zeroSvgY.toFixed(2)} L0 ${zeroSvgY.toFixed(2)} Z`;
+
+  const fmtMetric = (val: number) => (useUsd ? usd(val, true) : dS(val, true));
+  const activePt = hoverIdx != null && hoverIdx >= 1 && hoverIdx < points.length ? points[hoverIdx] : null;
+  const firstTrade = points[1]?.trade;
+  const lastTrade = finalPt.trade;
+
+  const updateHover = (clientX: number, rect: DOMRect) => {
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const idx = Math.max(1, Math.min(points.length - 1, Math.round(ratio * (points.length - 1))));
+    setHoverIdx(idx);
+  };
 
   return (
-    <div className={s.subSessionSparkWrap} title="Cumulative session P/L curve (chronological)">
-      <svg viewBox={`0 0 ${W} ${H}`} className={s.subSessionSparkSvg} role="img" aria-label="Session cumulative P/L curve">
-        <defs>
-          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={tone} stopOpacity="0.18" />
-            <stop offset="100%" stopColor={tone} stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <line x1={padX} x2={W - padX} y1={zeroY} y2={zeroY} stroke="var(--line-strong)" strokeWidth={1} strokeDasharray="3 4" opacity={0.7} />
-        <path d={area} fill={`url(#${gradId})`} />
-        <path d={line} fill="none" stroke={tone} strokeWidth={1.8} strokeLinejoin="round" strokeLinecap="round" />
-        <circle cx={xOf(0)} cy={zeroY} r={2.2} fill="var(--text-muted)" />
-        <circle cx={xOf(values.length - 1)} cy={yOf(finalVal)} r={3} fill={tone} />
-      </svg>
+    <div className={s.subSessionSparkWrap}>
+      <div
+        className={s.subSessionSparkPlot}
+        role="img"
+        aria-label="Session cumulative P/L curve — hover or tap to inspect trades"
+        onPointerMove={e => updateHover(e.clientX, e.currentTarget.getBoundingClientRect())}
+        onPointerDown={e => updateHover(e.clientX, e.currentTarget.getBoundingClientRect())}
+        onPointerLeave={() => setHoverIdx(null)}
+        onClick={() => {
+          if (activePt?.trade && onSelectTrade) onSelectTrade(activePt.trade.key);
+        }}
+      >
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={s.subSessionSparkSvg}>
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={tone} stopOpacity="0.18" />
+              <stop offset="100%" stopColor={tone} stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <line
+            x1={0}
+            x2={W}
+            y1={zeroSvgY}
+            y2={zeroSvgY}
+            stroke="var(--line-strong)"
+            strokeWidth={1}
+            strokeDasharray="3 4"
+            vectorEffect="non-scaling-stroke"
+            opacity={0.75}
+          />
+          <path d={area} fill={`url(#${gradId})`} />
+          <path
+            d={line}
+            fill="none"
+            stroke={tone}
+            strokeWidth={2}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+
+        <span className={s.subSessionSparkDot} style={{ left: '0%', top: `${zeroPctY}%` }} aria-hidden="true" />
+        <span
+          className={s.subSessionSparkDot}
+          style={{ left: '100%', top: `${yPctOf(finalPt.cumulative)}%`, background: tone }}
+          aria-hidden="true"
+        />
+
+        {activePt && (
+          <>
+            <span
+              className={s.subSessionSparkLine}
+              style={{ left: `${xPctOf(activePt.index)}%` }}
+              aria-hidden="true"
+            />
+            <span
+              className={s.subSessionSparkActiveDot}
+              style={{
+                left: `${xPctOf(activePt.index)}%`,
+                top: `${yPctOf(activePt.cumulative)}%`,
+                background: activePt.cumulative >= 0 ? 'var(--good)' : 'var(--red-ink)',
+              }}
+              aria-hidden="true"
+            />
+          </>
+        )}
+      </div>
+
+      <div className={s.subSessionSparkReadout}>
+        {activePt?.trade ? (
+          <>
+            <span className={s.subSessionSparkMeta}>
+              <span style={{ color: 'var(--ink)', fontWeight: 600 }}>#{activePt.index}</span>
+              <span>{formatTradeWhen(activePt.trade, { compact: true })}</span>
+              <span>
+                {activePt.trade.name} {activePt.trade.side}
+              </span>
+              <strong style={{ color: plInk(activePt.delta), fontVariantNumeric: 'tabular-nums' }}>
+                ({fmtMetric(activePt.delta)})
+              </strong>
+            </span>
+            <span className={s.subSessionSparkTotal}>
+              <span>Cumulative</span>
+              <strong
+                title={useUsd ? dS(activePt.cumulativeIdr, true) : undefined}
+                style={{ color: plInk(activePt.cumulative), fontVariantNumeric: 'tabular-nums' }}
+              >
+                {fmtMetric(activePt.cumulative)}
+              </strong>
+            </span>
+          </>
+        ) : (
+          <>
+            <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {firstTrade && lastTrade
+                ? `${formatTradeWhen(firstTrade, { compact: true })} → ${formatTradeWhen(lastTrade, { compact: true })}`
+                : 'Chronological equity curve'}
+            </span>
+            <span>Hover curve to inspect</span>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -424,52 +538,62 @@ export function GroupedLinkedTradesCard({
   return (
     <section className={s.subSessionCard} aria-label="Linked trades session summary">
       <div className={s.subSessionHead}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className={s.subSessionHeadTop}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
             <strong style={{ fontSize: 15 }}>
               {tradeIds.length} linked {tradeIds.length === 1 ? 'trade' : 'trades'}
             </strong>
             {resolved.length > 0 && <span className={s.tradeChip}>{summary.sourceLabel}</span>}
             {sideSummary && <span className={s.caption}>{sideSummary}</span>}
           </div>
-          {resolved.length > 0 && (
-            <div className={s.subSessionStats}>
-              <span>
-                Net{' '}
-                <strong title={netHover} style={{ color: plInk(summary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
-                  {netLabel}
-                </strong>
-              </span>
-              {summary.closedCount > 0 && (
-                <span>
-                  {summary.wins}W / {summary.losses}L ({Math.round(summary.winRate ?? 0)}%)
-                </span>
-              )}
-              {summary.openCount > 0 && <span>{summary.openCount} open</span>}
-              {summary.totalFees !== 0 && <span>Fees {feesLabel}</span>}
-              {summary.totalFunding !== 0 && <span>Funding {fundingLabel}</span>}
-            </div>
-          )}
-        </div>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flex: 'none' }}>
-          <button
-            type="button"
-            className={s.btnOutlineSm}
-            aria-expanded={listOpen}
-            onClick={() => setListOpen(v => !v)}
-          >
-            <span>{listOpen ? 'Hide' : `Show (${tradeIds.length})`}</span>
-            <Icon d={IC.chevDown} size={13} style={{ transform: listOpen ? 'rotate(180deg)' : 'none' }} />
-          </button>
-          {onManage && (
-            <button type="button" className={s.textBtnSm} onClick={onManage}>
-              Manage
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flex: 'none' }}>
+            <button
+              type="button"
+              className={s.btnOutlineSm}
+              aria-expanded={listOpen}
+              onClick={() => setListOpen(v => !v)}
+            >
+              <span>{listOpen ? 'Hide' : `Show (${tradeIds.length})`}</span>
+              <Icon d={IC.chevDown} size={13} style={{ transform: listOpen ? 'rotate(180deg)' : 'none' }} />
             </button>
-          )}
-        </span>
+            {onManage && (
+              <button type="button" className={s.textBtnSm} onClick={onManage}>
+                Manage
+              </button>
+            )}
+          </span>
+        </div>
+        {resolved.length > 0 && (
+          <div className={s.subSessionStats}>
+            <span>
+              Net{' '}
+              <strong title={netHover} style={{ color: plInk(summary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
+                {netLabel}
+              </strong>
+            </span>
+            {summary.closedCount > 0 && (
+              <span>
+                {summary.wins}W / {summary.losses}L ({Math.round(summary.winRate ?? 0)}%)
+              </span>
+            )}
+            {summary.openCount > 0 && <span>{summary.openCount} open</span>}
+            {summary.totalFees !== 0 && <span>Fees {feesLabel}</span>}
+            {summary.totalFunding !== 0 && <span>Funding {fundingLabel}</span>}
+          </div>
+        )}
       </div>
 
-      {resolved.length > 0 && <SessionEquitySparkline trades={resolved} />}
+      {resolved.length > 0 && (
+        <SessionEquitySparkline
+          trades={resolved}
+          dS={dS}
+          onSelectTrade={tradeKey => {
+            setListOpen(true);
+            setSortBy('time');
+            setExpanded(prev => new Set(prev).add(tradeKey));
+          }}
+        />
+      )}
 
       {listOpen && (
         <>

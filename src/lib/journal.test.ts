@@ -284,6 +284,14 @@ test('summarizeLinkedTrades, formatTradePnl, formatHoldDuration, and buildSessio
   const eq = buildSessionEquityPoints([t2, t1]);
   assert.equal(eq.useUsd, true);
   assert.deepEqual(eq.values, [0, -4, 6.5]);
+  assert.equal(eq.points.length, 3);
+  assert.equal(eq.points[0].trade, null);
+  assert.equal(eq.points[1].trade?.key, 'p:1');
+  assert.equal(eq.points[1].delta, -4);
+  assert.equal(eq.points[1].cumulative, -4);
+  assert.equal(eq.points[2].trade?.key, 'p:2');
+  assert.equal(eq.points[2].delta, 10.5);
+  assert.equal(eq.points[2].cumulative, 6.5);
 
   const dS = (idr: number, signed?: boolean) => `${signed && idr > 0 ? '+' : idr < 0 ? '-' : ''}Rp${Math.abs(idr)}`;
   const perpPnl = formatTradePnl(t1, dS);

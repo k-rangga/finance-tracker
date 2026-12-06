@@ -141,22 +141,49 @@ export function formatHoldDuration(opened: Date, closed: Date | null): string | 
   return h ? `${d}d ${h}h` : `${d}d`;
 }
 
+export type SessionEquityPoint = {
+  index: number;
+  cumulative: number;
+  cumulativeIdr: number;
+  delta: number;
+  deltaIdr: number;
+  trade: AnyTrade | null;
+};
+
 /**
  * Chronological cumulative P/L points (`[0, p1, p1+p2, ...]`) for a session of closed trades.
  * Uses native USD when every trade is from Hyperliquid, otherwise converted home currency (`t.pnl`).
  */
-export function buildSessionEquityPoints(trades: readonly AnyTrade[]): { values: number[]; useUsd: boolean } {
+export function buildSessionEquityPoints(trades: readonly AnyTrade[]): {
+  values: number[];
+  points: SessionEquityPoint[];
+  useUsd: boolean;
+} {
   const closed = trades
     .filter(t => !!t.closed)
     .sort((a, b) => (a.closed?.getTime() ?? a.opened.getTime()) - (b.closed?.getTime() ?? b.opened.getTime()));
   const useUsd = closed.length > 0 && closed.every(t => !!t.perp);
   const values: number[] = [0];
+  const points: SessionEquityPoint[] = [
+    { index: 0, cumulative: 0, cumulativeIdr: 0, delta: 0, deltaIdr: 0, trade: null },
+  ];
   let acc = 0;
-  for (const t of closed) {
-    acc += useUsd && t.perp ? t.perp.pnl : t.pnl;
+  let accIdr = 0;
+  closed.forEach((t, i) => {
+    const delta = useUsd && t.perp ? t.perp.pnl : t.pnl;
+    acc += delta;
+    accIdr += t.pnl;
     values.push(acc);
-  }
-  return { values, useUsd };
+    points.push({
+      index: i + 1,
+      cumulative: acc,
+      cumulativeIdr: accIdr,
+      delta,
+      deltaIdr: t.pnl,
+      trade: t,
+    });
+  });
+  return { values, points, useUsd };
 }
 
 const fmtDay = (d: Date, includeYear = false) =>
