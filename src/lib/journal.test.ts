@@ -5,15 +5,18 @@ import {
   composeBodyWithLeadingTrades,
   excerptOf,
   extractLinkedTradeIds,
+  hasJournalContent,
   isPreTradeEntry,
   JOURNAL_IMG_PREFIX,
   leadImageOf,
+  mergeEntriesWithDraftBackups,
   parseJournalBlocks,
   readingTimeMinutes,
   removeTradeFromBody,
   splitLeadingTrades,
   syncTradesInBody,
   tiptapDocToMarkdown,
+  type JournalEntry,
 } from './journal';
 import { filterSlashCommands, matchSlashQuery, SLASH_COMMANDS } from '../screens/invest/slashCommands';
 import { buildJournalHabitGrid, togglePaperDate } from '../screens/invest/journalHabit';
@@ -465,4 +468,60 @@ test('parseJournalHash and journalHashOf handle per-entry URL links cleanly', ()
   assert.deepEqual(roundTrip, { isJournal: true, entryId: 'je abc/1', mode: 'edit' });
   assert.equal(journalHashOf(null), '#journal');
   assert.equal(journalHashOf('je_9', 'read'), '#journal/je_9');
+});
+
+test('hasJournalContent detects non-empty title, subtitle, body, or cover', () => {
+  assert.equal(hasJournalContent({ title: '  ', subtitle: '', body: '\n ', coverPath: null }), false);
+  assert.equal(hasJournalContent({ title: 'Note', subtitle: '', body: '', coverPath: null }), true);
+  assert.equal(hasJournalContent({ title: '', subtitle: 'Sub', body: '', coverPath: null }), true);
+  assert.equal(hasJournalContent({ title: '', subtitle: '', body: '[[trade:p:1]]', coverPath: null }), true);
+  assert.equal(hasJournalContent({ title: '', subtitle: '', body: '', coverPath: 'u/cover.jpg' }), true);
+});
+
+test('mergeEntriesWithDraftBackups recovers unsynced drafts, prefers newer backups, and flags stale ones', () => {
+  const mk = (id: string, createdAt: string, updatedAt: string, title = id, commentCount = 0): JournalEntry => ({
+    id,
+    account: 'all',
+    title,
+    subtitle: '',
+    body: title ? `Body for ${title}` : '',
+    coverPath: null,
+    tags: [],
+    status: 'draft',
+    createdAt,
+    updatedAt,
+    commentCount,
+  });
+
+  const remote = [
+    mk('e_stale_remote', '2026-12-05T10:00:00Z', '2026-12-05T10:05:00Z', 'Old remote title', 3),
+    mk('e_newer_remote', '2026-12-04T10:00:00Z', '2026-12-06T12:00:00Z', 'Fresh remote title', 1),
+    mk('e_equal_remote', '2026-12-03T10:00:00Z', '2026-12-03T11:00:00Z', 'Equal remote title', 2),
+  ];
+
+  const backups: Record<string, JournalEntry> = {
+    // Brand new draft not yet persisted remotely
+    e_new_local: mk('e_new_local', '2026-12-06T09:00:00Z', '2026-12-06T09:01:00Z', 'Time that matter'),
+    // Strictly newer local edits than remote row -> keep local content & preserve remote commentCount
+    e_stale_remote: mk('e_stale_remote', '2026-12-05T10:00:00Z', '2026-12-05T10:15:00Z', 'Updated local title', 0),
+    // Remote row is newer than local backup -> keep remote, mark backup stale
+    e_newer_remote: mk('e_newer_remote', '2026-12-04T10:00:00Z', '2026-12-06T10:00:00Z', 'Stale backup title', 0),
+    // Equal timestamp -> mark backup stale
+    e_equal_remote: mk('e_equal_remote', '2026-12-03T10:00:00Z', '2026-12-03T11:00:00Z', 'Equal backup title', 0),
+    // Empty local backup -> mark stale
+    e_empty_local: { ...mk('e_empty_local', '2026-12-02T10:00:00Z', '2026-12-02T10:00:00Z', ''), body: '   ' },
+  };
+
+  const res = mergeEntriesWithDraftBackups(remote, backups);
+  assert.deepEqual(
+    res.merged.map(e => e.id),
+    ['e_new_local', 'e_stale_remote', 'e_newer_remote', 'e_equal_remote'],
+  );
+  assert.equal(res.merged[0].title, 'Time that matter');
+  assert.equal(res.merged[1].title, 'Updated local title');
+  assert.equal(res.merged[1].commentCount, 3);
+  assert.equal(res.merged[2].title, 'Fresh remote title');
+  assert.equal(res.merged[3].title, 'Equal remote title');
+  assert.deepEqual(res.pendingBackups.map(e => e.id).sort(), ['e_new_local', 'e_stale_remote']);
+  assert.deepEqual(res.staleBackupIds.sort(), ['e_empty_local', 'e_equal_remote', 'e_newer_remote']);
 });

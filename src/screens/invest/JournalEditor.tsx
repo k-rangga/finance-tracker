@@ -7,10 +7,14 @@ import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import {
   bodyToEditorHtml,
+  clearDraftBackup,
   composeBodyWithLeadingTrades,
   extractLinkedTradeIds,
+  hasDraftBackup,
+  hasJournalContent,
   JOURNAL_IMG_PREFIX,
   removeTradeFromBody,
+  saveDraftBackup,
   saveJournalEntry,
   searchStockPhotos,
   splitLeadingTrades,
@@ -36,11 +40,12 @@ import type { AnyTrade } from './trades';
 
 type Props = {
   initial: JournalEntry;
+  isNew?: boolean;
   trades: AnyTrade[];
   tradesById: Map<string, AnyTrade>;
   dS: (idr: number, signed?: boolean) => string;
   onSaved: (entry: JournalEntry) => void;
-  onClose: (latest: JournalEntry) => void;
+  onClose: (latest: JournalEntry, persisted: boolean) => void;
 };
 
 type SlashMenuState = {
@@ -67,7 +72,7 @@ const STOCK_PRESETS = ['Minimal desk', 'Coffee', 'Architecture', 'Mountains', 'O
  * - Live inline images (paste, drop, or pick) + Cover image uploader & stock photo search
  * - Seamless borderless canvas; centered top toolbar on web, bottom-docked toolbar on mobile
  */
-export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClose }: Props) {
+export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, onSaved, onClose }: Props) {
   const initialSplit = useMemo(() => splitLeadingTrades(initial.body), [initial.body]);
   const [title, setTitle] = useState(initial.title);
   const [subtitle, setSubtitle] = useState(initial.subtitle);
@@ -111,8 +116,23 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
   bodyRef.current = body;
   const proseBodyRef = useRef(proseBody);
   proseBodyRef.current = proseBody;
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const subtitleRef = useRef(subtitle);
+  subtitleRef.current = subtitle;
+  const coverPathRef = useRef(coverPath);
+  coverPathRef.current = coverPath;
+  const tagsRef = useRef(tags);
+  tagsRef.current = tags;
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
+  const latestDocRef = useRef<Editor['state']['doc'] | null>(null);
   const latestRef = useRef<JournalEntry>(initial);
-  const dirtyRef = useRef(false);
+  const startsUnsaved = !!(isNew && hasJournalContent(initial)) || hasDraftBackup(initial.id);
+  const dirtyRef = useRef(startsUnsaved);
+  const persistedRef = useRef(!isNew && !hasDraftBackup(initial.id));
   const tradesMapRef = useRef(tradesById);
   const dSRef = useRef(dS);
   tradesMapRef.current = tradesById;
@@ -329,13 +349,22 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     },
     onUpdate({ editor: ed }) {
       markDirty();
+      latestDocRef.current = ed.state.doc;
       syncSlashRef.current(ed);
       syncBubbleRef.current(ed);
       clearTimeout(proseSyncTimer.current);
       proseSyncTimer.current = setTimeout(() => {
         const nextProse = tiptapDocToMarkdown(ed.getJSON());
+        const nextBody = composeBodyWithLeadingTrades(sessionTradeIdsRef.current, nextProse);
+        latestDocRef.current = null;
+        proseBodyRef.current = nextProse;
+        bodyRef.current = nextBody;
         setProseBody(nextProse);
-        setBody(composeBodyWithLeadingTrades(sessionTradeIdsRef.current, nextProse));
+        setBody(nextBody);
+        const snap = readLatestEntryRef.current(undefined, nextBody);
+        if (hasJournalContent(snap)) {
+          saveDraftBackup({ ...snap, updatedAt: new Date().toISOString() });
+        }
       }, 180);
     },
     onSelectionUpdate({ editor: ed }) {
@@ -424,19 +453,49 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     }
   };
 
+  const readLatestEntry = useCallback((overrideStatus?: JournalStatus, bodyOverride?: string): JournalEntry => {
+    let resolvedBody = bodyOverride;
+    if (resolvedBody === undefined) {
+      if (latestDocRef.current) {
+        try {
+          const nextProse = tiptapDocToMarkdown(
+            latestDocRef.current.toJSON() as Parameters<typeof tiptapDocToMarkdown>[0],
+          );
+          resolvedBody = composeBodyWithLeadingTrades(sessionTradeIdsRef.current, nextProse);
+        } catch {
+          resolvedBody = composeBodyWithLeadingTrades(sessionTradeIdsRef.current, proseBodyRef.current);
+        }
+      } else {
+        resolvedBody = bodyRef.current;
+      }
+    }
+    return {
+      ...latestRef.current,
+      title: titleRef.current.trim(),
+      subtitle: subtitleRef.current.trim(),
+      body: resolvedBody,
+      coverPath: coverPathRef.current,
+      tags: tagsRef.current,
+      status: overrideStatus ?? statusRef.current,
+    };
+  }, []);
+
+  const readLatestEntryRef = useRef(readLatestEntry);
+  readLatestEntryRef.current = readLatestEntry;
+
   const flushEditorProse = useCallback((): { nextProse: string; nextBody: string } => {
     clearTimeout(proseSyncTimer.current);
-    if (!editor) return { nextProse: proseBodyRef.current, nextBody: bodyRef.current };
-    const nextProse = tiptapDocToMarkdown(editor.getJSON());
+    const docNode = latestDocRef.current ?? (editor && !editor.isDestroyed ? editor.state.doc : null);
+    if (!docNode) return { nextProse: proseBodyRef.current, nextBody: bodyRef.current };
+    const nextProse = tiptapDocToMarkdown(docNode.toJSON() as Parameters<typeof tiptapDocToMarkdown>[0]);
     const nextBody = composeBodyWithLeadingTrades(sessionTradeIdsRef.current, nextProse);
+    latestDocRef.current = null;
     proseBodyRef.current = nextProse;
     bodyRef.current = nextBody;
     setProseBody(nextProse);
     setBody(nextBody);
     return { nextProse, nextBody };
   }, [editor]);
-
-  useEffect(() => () => clearTimeout(proseSyncTimer.current), []);
 
   const buildEntry = (overrideStatus?: JournalStatus, bodyOverride?: string): JournalEntry => ({
     ...latestRef.current,
@@ -448,27 +507,32 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     status: overrideStatus ?? status,
   });
 
-  const persist = async (next: JournalEntry) => {
+  const persist = async (next: JournalEntry): Promise<{ ok: boolean; entry: JournalEntry }> => {
+    if (hasJournalContent(next)) {
+      saveDraftBackup({ ...next, updatedAt: new Date().toISOString() });
+    }
     setSaveState('saving');
     setErr('');
     try {
       const saved = await saveJournalEntry(next);
       latestRef.current = saved;
       dirtyRef.current = false;
+      persistedRef.current = true;
       onSaved(saved);
       setSaveState('saved');
-      return saved;
+      return { ok: true, entry: saved };
     } catch (e) {
       setSaveState('error');
       setErr(e instanceof Error ? e.message : String(e));
-      return next;
+      return { ok: false, entry: next };
     }
   };
 
-  // Debounced autosave whenever content changes.
+  // Debounced autosave whenever content changes (also backs up immediately to localStorage).
   useEffect(() => {
-    const hasContent = !!(title.trim() || subtitle.trim() || body.trim() || coverPath);
+    const hasContent = hasJournalContent({ title, subtitle, body, coverPath });
     if (!hasContent || !dirtyRef.current) return;
+    saveDraftBackup({ ...buildEntry(), updatedAt: new Date().toISOString() });
     clearTimeout(saveTimer.current);
     setSaveState('saving');
     saveTimer.current = setTimeout(() => {
@@ -476,6 +540,39 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     }, 900);
     return () => clearTimeout(saveTimer.current);
   }, [title, subtitle, body, coverPath, tags, status]);
+
+  // Synchronously back up any pending edits if the browser hides or unloads the tab.
+  useEffect(() => {
+    const backupPending = () => {
+      if (!dirtyRef.current && !latestDocRef.current) return;
+      const snapshot = { ...readLatestEntryRef.current(), updatedAt: new Date().toISOString() };
+      if (hasJournalContent(snapshot)) saveDraftBackup(snapshot);
+    };
+    window.addEventListener('pagehide', backupPending);
+    window.addEventListener('beforeunload', backupPending);
+    return () => {
+      window.removeEventListener('pagehide', backupPending);
+      window.removeEventListener('beforeunload', backupPending);
+    };
+  }, []);
+
+  // Flush and persist on unmount (e.g. Browser Back / route switch while typing).
+  useEffect(() => {
+    return () => {
+      clearTimeout(proseSyncTimer.current);
+      clearTimeout(saveTimer.current);
+      if (!dirtyRef.current && !latestDocRef.current) return;
+      const snapshot = { ...readLatestEntryRef.current(), updatedAt: new Date().toISOString() };
+      if (!hasJournalContent(snapshot)) return;
+      saveDraftBackup(snapshot);
+      onSavedRef.current(snapshot);
+      void saveJournalEntry(snapshot)
+        .then(saved => onSavedRef.current(saved))
+        .catch(() => {
+          // Local backup remains in localStorage so the feed keeps and auto-retries the draft.
+        });
+    };
+  }, []);
 
   // Lock background page scroll while the full-screen composer is open.
   useEffect(() => {
@@ -529,20 +626,23 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
   const handlePublishToggle = async (nextStatus: JournalStatus) => {
     clearTimeout(saveTimer.current);
     const { nextBody } = flushEditorProse();
+    const res = await persist(buildEntry(nextStatus, nextBody));
+    if (!res.ok) return;
     setStatus(nextStatus);
-    const saved = await persist(buildEntry(nextStatus, nextBody));
-    if (nextStatus === 'published') onClose(saved);
+    if (nextStatus === 'published') onClose(res.entry, true);
   };
 
   const handleBack = async () => {
     clearTimeout(saveTimer.current);
     const { nextBody } = flushEditorProse();
-    const hasContent = !!(title.trim() || subtitle.trim() || nextBody.trim() || coverPath);
-    if (dirtyRef.current && hasContent) {
-      const saved = await persist(buildEntry(undefined, nextBody));
-      onClose(saved);
+    const hasContent = hasJournalContent({ title, subtitle, body: nextBody, coverPath });
+    if ((dirtyRef.current || !persistedRef.current) && hasContent) {
+      const res = await persist(buildEntry(undefined, nextBody));
+      if (!res.ok) return;
+      onClose(res.entry, true);
     } else {
-      onClose(latestRef.current);
+      if (!persistedRef.current && !hasContent) clearDraftBackup(latestRef.current.id);
+      onClose(latestRef.current, persistedRef.current);
     }
   };
 
@@ -719,7 +819,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
         <div className={s.subFsBarLeft}>
           <button type="button" className={s.subFsBackBtn} onClick={handleBack} aria-label="Back to Journal" title="Back to Journal">
             <Icon d={IC.chevLeft} size={18} />
-            <span className={s.subFsBackText}>{saveState === 'saved' || !dirtyRef.current ? 'Done' : 'Cancel'}</span>
+            <span className={s.subFsBackText}>{saveState === 'saving' ? 'Saving…' : 'Done'}</span>
           </button>
           <span className={s.subFsStatus} data-state={saveState || status}>
             <span className={s.subFsStatusDot} aria-hidden="true" />
@@ -897,7 +997,44 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
         <div className={s.subFsInner}>
           {err && (
             <div className={s.subErrBanner} role="alert">
-              {err}
+              <div>
+                {err}
+                {saveState === 'error' && ' — Your draft is backed up locally on this device.'}
+              </div>
+              {saveState === 'error' && (
+                <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={s.btnOutlineSm}
+                    onClick={() => {
+                      const { nextBody } = flushEditorProse();
+                      void persist(buildEntry(undefined, nextBody));
+                    }}
+                  >
+                    Retry save
+                  </button>
+                  <button
+                    type="button"
+                    className={s.btnOutlineSm}
+                    onClick={() => {
+                      const { nextBody } = flushEditorProse();
+                      const snapshot = {
+                        ...buildEntry(undefined, nextBody),
+                        updatedAt: new Date().toISOString(),
+                      };
+                      if (hasJournalContent(snapshot)) {
+                        saveDraftBackup(snapshot);
+                        onSaved(snapshot);
+                      }
+                      dirtyRef.current = false;
+                      latestDocRef.current = null;
+                      onClose(snapshot, hasJournalContent(snapshot) || persistedRef.current);
+                    }}
+                  >
+                    Close (kept locally)
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

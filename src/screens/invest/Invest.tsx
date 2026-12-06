@@ -11,6 +11,7 @@ import { fetchQuotes } from '../../lib/backend';
 import {
   attachTradesToBody,
   deleteJournalEntry,
+  hasDraftBackup,
   isPreTradeEntry,
   listJournalEntries,
   saveJournalEntry,
@@ -115,24 +116,6 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
   const [journalLoading, setJournalLoading] = useState(true);
   const [journalErr, setJournalErr] = useState('');
-  useEffect(() => {
-    let alive = true;
-    setJournalLoading(true);
-    setJournalErr('');
-    listJournalEntries()
-      .then(list => {
-        if (alive) setJournalEntries(list);
-      })
-      .catch(e => {
-        if (alive) setJournalErr(e instanceof Error ? e.message : String(e));
-      })
-      .finally(() => {
-        if (alive) setJournalLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   const handleJournalSaved = useCallback((saved: JournalEntry) => {
     setJournalEntries(prev => {
@@ -145,6 +128,37 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
       return [saved, ...prev];
     });
   }, []);
+
+  useEffect(() => {
+    let alive = true;
+    setJournalLoading(true);
+    setJournalErr('');
+    listJournalEntries()
+      .then(list => {
+        if (!alive) return;
+        setJournalEntries(list);
+        for (const entry of list) {
+          if (hasDraftBackup(entry.id)) {
+            void saveJournalEntry(entry)
+              .then(saved => {
+                if (alive) handleJournalSaved(saved);
+              })
+              .catch(() => {
+                // Keep local backup until a subsequent save succeeds.
+              });
+          }
+        }
+      })
+      .catch(e => {
+        if (alive) setJournalErr(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (alive) setJournalLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [handleJournalSaved]);
 
   const handleJournalDeleted = useCallback(async (id: string) => {
     await deleteJournalEntry(id);

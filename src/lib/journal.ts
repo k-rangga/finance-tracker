@@ -47,6 +47,7 @@ const IMG_BUCKET = 'journal-images';
 const MAX_IMG_SIDE = 1600;
 const LOCAL_ENTRIES_KEY = 'journal_entries_v1';
 const LOCAL_COMMENTS_KEY = 'journal_comments_v1';
+const LOCAL_DRAFT_BACKUPS_KEY = 'journal_draft_backups_v1';
 
 export const newJournalId = (prefix = 'je') =>
   `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -463,6 +464,7 @@ export function composeBodyWithLeadingTrades(leadingTradeIds: readonly string[],
 // ---- Local fallback storage (for offline / local dev without Supabase env vars) ----
 
 function readLocal<T>(key: string, fallback: T): T {
+  if (typeof localStorage === 'undefined') return fallback;
   try {
     const raw = localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
@@ -472,11 +474,119 @@ function readLocal<T>(key: string, fallback: T): T {
 }
 
 function writeLocal(key: string, val: unknown) {
+  if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(key, JSON.stringify(val));
   } catch {
     // ignore quota errors in local fallback
   }
+}
+
+function removeLocal(key: string) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+// ---- Local draft backup & crash/navigation recovery ----
+
+/** True when the entry has any non-empty title, subtitle, body, or cover image worth saving. */
+export function hasJournalContent(entry: Pick<JournalEntry, 'title' | 'subtitle' | 'body' | 'coverPath'>): boolean {
+  return !!(entry.title.trim() || entry.subtitle.trim() || entry.body.trim() || entry.coverPath);
+}
+
+/** Reads all locally backed-up unsynced journal drafts keyed by entry id. */
+export function readDraftBackups(): Record<string, JournalEntry> {
+  const raw = readLocal<unknown>(LOCAL_DRAFT_BACKUPS_KEY, {});
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, JournalEntry> = {};
+  for (const [id, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object') continue;
+    const item = val as Partial<JournalEntry>;
+    if (typeof item.id !== 'string' || !item.id) continue;
+    out[id] = {
+      id: item.id,
+      account: typeof item.account === 'string' && item.account ? item.account : 'all',
+      title: typeof item.title === 'string' ? item.title : '',
+      subtitle: typeof item.subtitle === 'string' ? item.subtitle : '',
+      body: typeof item.body === 'string' ? item.body : '',
+      coverPath: typeof item.coverPath === 'string' ? item.coverPath : null,
+      tags: Array.isArray(item.tags) ? item.tags.filter((x): x is string => typeof x === 'string') : [],
+      status: item.status === 'published' ? 'published' : 'draft',
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : '',
+      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : '',
+      commentCount: typeof item.commentCount === 'number' ? item.commentCount : 0,
+    };
+  }
+  return out;
+}
+
+/** Synchronously writes a draft snapshot to localStorage so navigation, refresh, or errors never lose edits. */
+export function saveDraftBackup(entry: JournalEntry): void {
+  if (!hasJournalContent(entry)) return;
+  const backups = readDraftBackups();
+  backups[entry.id] = entry;
+  writeLocal(LOCAL_DRAFT_BACKUPS_KEY, backups);
+}
+
+/** Removes a draft snapshot from localStorage once it is safely persisted or discarded empty. */
+export function clearDraftBackup(id: string): void {
+  const backups = readDraftBackups();
+  if (!(id in backups)) return;
+  delete backups[id];
+  if (Object.keys(backups).length === 0) removeLocal(LOCAL_DRAFT_BACKUPS_KEY);
+  else writeLocal(LOCAL_DRAFT_BACKUPS_KEY, backups);
+}
+
+/** True when a local unsynced backup exists for the given entry id. */
+export function hasDraftBackup(id: string): boolean {
+  return Boolean(readDraftBackups()[id]);
+}
+
+/**
+ * Merges fetched entries with local unsynced draft backups:
+ * - Includes brand-new local drafts missing from the remote list.
+ * - Prefers strictly newer local backups over stale remote rows while preserving comment counts.
+ * - Flags empty or superseded backups in `staleBackupIds` for pruning.
+ */
+export function mergeEntriesWithDraftBackups(
+  entries: JournalEntry[],
+  backups: Record<string, JournalEntry>,
+): { merged: JournalEntry[]; staleBackupIds: string[]; pendingBackups: JournalEntry[] } {
+  const byId = new Map<string, JournalEntry>();
+  for (const entry of entries) byId.set(entry.id, entry);
+
+  const staleBackupIds: string[] = [];
+  const pendingBackups: JournalEntry[] = [];
+
+  for (const backup of Object.values(backups)) {
+    if (!hasJournalContent(backup)) {
+      staleBackupIds.push(backup.id);
+      continue;
+    }
+    const remote = byId.get(backup.id);
+    if (remote) {
+      if ((backup.updatedAt || '') > (remote.updatedAt || '')) {
+        const mergedEntry: JournalEntry = {
+          ...backup,
+          commentCount: remote.commentCount ?? backup.commentCount ?? 0,
+        };
+        byId.set(backup.id, mergedEntry);
+        pendingBackups.push(mergedEntry);
+      } else {
+        staleBackupIds.push(backup.id);
+      }
+    } else {
+      byId.set(backup.id, backup);
+      pendingBackups.push(backup);
+    }
+  }
+
+  const merged = [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return { merged, staleBackupIds, pendingBackups };
 }
 
 // ---- Supabase CRUD ----
@@ -533,28 +643,33 @@ async function currentUserId(): Promise<string> {
   return data.user.id;
 }
 
-/** Fetch all journal entries (newest first) with comment counts. */
+/** Fetch all journal entries (newest first) with comment counts and local draft backup recovery. */
 export async function listJournalEntries(): Promise<JournalEntry[]> {
+  let fetched: JournalEntry[];
   if (!supabase) {
     const entries = readLocal<JournalEntry[]>(LOCAL_ENTRIES_KEY, []);
     const comments = readLocal<JournalComment[]>(LOCAL_COMMENTS_KEY, []);
     const counts = new Map<string, number>();
     for (const c of comments) counts.set(c.entryId, (counts.get(c.entryId) ?? 0) + 1);
-    return entries
+    fetched = entries
       .map(e => ({ ...e, commentCount: counts.get(e.id) ?? 0 }))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  } else {
+    const [{ data: rows, error }, { data: cRows }] = await Promise.all([
+      supabase.from('journal_entries').select('*').order('created_at', { ascending: false }),
+      supabase.from('journal_comments').select('entry_id'),
+    ]);
+    if (error) throw new Error(error.message);
+    const counts = new Map<string, number>();
+    for (const c of (cRows ?? []) as { entry_id: string }[]) {
+      counts.set(c.entry_id, (counts.get(c.entry_id) ?? 0) + 1);
+    }
+    fetched = ((rows ?? []) as EntryRow[]).map(r => toEntry(r, counts.get(r.id) ?? 0));
   }
 
-  const [{ data: rows, error }, { data: cRows }] = await Promise.all([
-    supabase.from('journal_entries').select('*').order('created_at', { ascending: false }),
-    supabase.from('journal_comments').select('entry_id'),
-  ]);
-  if (error) throw new Error(error.message);
-  const counts = new Map<string, number>();
-  for (const c of (cRows ?? []) as { entry_id: string }[]) {
-    counts.set(c.entry_id, (counts.get(c.entry_id) ?? 0) + 1);
-  }
-  return ((rows ?? []) as EntryRow[]).map(r => toEntry(r, counts.get(r.id) ?? 0));
+  const { merged, staleBackupIds } = mergeEntriesWithDraftBackups(fetched, readDraftBackups());
+  for (const staleId of staleBackupIds) clearDraftBackup(staleId);
+  return merged;
 }
 
 /** Create or update a journal entry. */
@@ -572,6 +687,7 @@ export async function saveJournalEntry(entry: JournalEntry): Promise<JournalEntr
     if (idx >= 0) list[idx] = next;
     else list.unshift(next);
     writeLocal(LOCAL_ENTRIES_KEY, list);
+    clearDraftBackup(next.id);
     return next;
   }
 
@@ -597,6 +713,7 @@ export async function saveJournalEntry(entry: JournalEntry): Promise<JournalEntr
     .select('*')
     .single();
   if (error) throw new Error(error.message);
+  clearDraftBackup(next.id);
   return toEntry(data as EntryRow, entry.commentCount ?? 0);
 }
 
@@ -611,10 +728,12 @@ export async function deleteJournalEntry(id: string): Promise<void> {
       LOCAL_COMMENTS_KEY,
       readLocal<JournalComment[]>(LOCAL_COMMENTS_KEY, []).filter(x => x.entryId !== id),
     );
+    clearDraftBackup(id);
     return;
   }
   const { error } = await supabase.from('journal_entries').delete().eq('id', id);
   if (error) throw new Error(error.message);
+  clearDraftBackup(id);
 }
 
 /** Fetch comments/reflections for one entry (oldest first, like a Substack thread). */

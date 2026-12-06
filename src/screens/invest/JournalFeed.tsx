@@ -6,6 +6,7 @@ import {
   deleteJournalEntry,
   excerptOf,
   extractLinkedTradeIds,
+  hasDraftBackup,
   isPreTradeEntry,
   leadImageOf,
   listJournalEntries,
@@ -203,7 +204,24 @@ export function JournalFeed({
     setLocalErr('');
     listJournalEntries()
       .then(list => {
-        if (alive) setLocalEntries(list);
+        if (!alive) return;
+        setLocalEntries(list);
+        for (const entry of list) {
+          if (hasDraftBackup(entry.id)) {
+            void saveJournalEntry(entry)
+              .then(saved => {
+                if (!alive) return;
+                setLocalEntries(prev =>
+                  prev.map(x =>
+                    x.id === saved.id ? { ...saved, commentCount: x.commentCount ?? saved.commentCount ?? 0 } : x,
+                  ),
+                );
+              })
+              .catch(() => {
+                // Keep local backup until a subsequent save succeeds.
+              });
+          }
+        }
       })
       .catch(e => {
         if (alive) setLocalErr(e instanceof Error ? e.message : String(e));
@@ -516,6 +534,7 @@ export function JournalFeed({
         pillPnl: string;
         dateLabel: string;
         searchHay: string;
+        hasLocalBackup: boolean;
       }
     >();
     for (const entry of entries) {
@@ -547,6 +566,7 @@ export function JournalFeed({
         pillPnl,
         dateLabel,
         searchHay,
+        hasLocalBackup: hasDraftBackup(entry.id),
       });
     }
     return map;
@@ -588,14 +608,15 @@ export function JournalFeed({
     return (
       <Suspense fallback={<div style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 13.5 }}>Loading editor…</div>}>
         <JournalEditor
+          key={editTarget.id}
           initial={editTarget}
+          isNew={!entries.some(x => x.id === editTarget.id)}
           trades={items}
           tradesById={tradesById}
           dS={dS}
           onSaved={handleSaved}
-          onClose={latest => {
-            const exists = entries.some(x => x.id === latest.id);
-            if (exists) {
+          onClose={(latest, persisted) => {
+            if (persisted) {
               setActiveId(latest.id);
               setDraftEntry(latest);
               setMode('read');
@@ -844,12 +865,13 @@ export function JournalFeed({
           {filtered.map(entry => {
             const meta = entryMetaById.get(entry.id);
             if (!meta) return null;
-            const { lead, excerpt, mins, linkedIds, linkedTrades, linkedSummary, awaitingTrade, accent, pillPnl, dateLabel } = meta;
+            const { lead, excerpt, mins, linkedIds, linkedTrades, linkedSummary, awaitingTrade, accent, pillPnl, dateLabel, hasLocalBackup } = meta;
             return (
               <article key={entry.id} className={s.subFeedCard} data-accent={accent}>
                 <div className={s.subFeedMain}>
                   <div className={s.subFeedTopMeta}>
                     {entry.status === 'draft' && <span className={s.subDraftBadge}>Draft</span>}
+                    {hasLocalBackup && <span className={s.subDraftBadge}>Saved locally</span>}
                     {awaitingTrade && <span className={s.subAwaitingBadge}>Awaiting trade</span>}
                     {linkedTrades.length > 0 && linkedSummary && (
                       <span className={s.tradeJournalPill}>
