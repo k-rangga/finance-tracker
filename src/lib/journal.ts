@@ -416,6 +416,50 @@ export function syncTradesInBody(body: string, nextTradeIds: readonly string[]):
   return attachTradesToBody(cur, nextTradeIds);
 }
 
+/**
+ * Separates contiguous leading `[[trade:...]]` blocks from the prose body (while keeping any
+ * mid-article inline `[[trade:...]]` blocks intact inside `proseBody`).
+ */
+export function splitLeadingTrades(body: string): { leadingTradeIds: string[]; proseBody: string } {
+  const normalized = body.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return { leadingTradeIds: [], proseBody: '' };
+  const blocks = normalized.split(/\n{2,}/);
+  const leadingTradeIds: string[] = [];
+  const seen = new Set<string>();
+  let idx = 0;
+  while (idx < blocks.length) {
+    const m = blocks[idx].trim().match(/^\[\[trade:([^\]]+)\]\]$/);
+    if (!m) break;
+    const id = m[1].trim();
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      leadingTradeIds.push(id);
+    }
+    idx++;
+  }
+  return {
+    leadingTradeIds,
+    proseBody: blocks.slice(idx).join('\n\n').trim(),
+  };
+}
+
+/** Recombines pinned leading trade IDs with `proseBody`, deduplicating against any inline embeds. */
+export function composeBodyWithLeadingTrades(leadingTradeIds: readonly string[], proseBody: string): string {
+  const trimmedProse = proseBody.replace(/\r\n?/g, '\n').trim();
+  const inlineIds = new Set(extractLinkedTradeIds(trimmedProse));
+  const leadTokens: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of leadingTradeIds) {
+    const id = raw.trim();
+    if (!id || seen.has(id) || inlineIds.has(id)) continue;
+    seen.add(id);
+    leadTokens.push(`[[trade:${id}]]`);
+  }
+  if (!leadTokens.length) return trimmedProse;
+  if (!trimmedProse) return leadTokens.join('\n\n');
+  return `${leadTokens.join('\n\n')}\n\n${trimmedProse}`;
+}
+
 // ---- Local fallback storage (for offline / local dev without Supabase env vars) ----
 
 function readLocal<T>(key: string, fallback: T): T {

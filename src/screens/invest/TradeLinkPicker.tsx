@@ -6,15 +6,12 @@ import { extractLinkedTradeIds, isPreTradeEntry, type JournalEntry } from '../..
 import { usd } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
 import { MK_COLOR } from './model';
-import { formatTradeWhen, summarizeLinkedTrades } from './tradeJournal';
+import { formatTradePnl, formatTradeWhen, summarizeLinkedTrades } from './tradeJournal';
 import { SOURCE_NAME, type AnyTrade, type Source } from './trades';
 
 const PERP_DOT = 'var(--category-3)';
 
 const tradeDotColor = (t: AnyTrade) => (t.manual ? MK_COLOR[t.manual.mk] : PERP_DOT);
-
-const tradePnlLabel = (t: AnyTrade, dS: (idr: number, signed?: boolean) => string) =>
-  t.perp ? (t.closed ? usd(t.perp.pnl, true) : 'Open') : (t.closed ? dS(t.pnl, true) : `Open ${dS(t.pnl, true)}`);
 
 const fmtEntryCreated = (iso: string) => {
   const d = new Date(iso);
@@ -120,6 +117,7 @@ export function TradeLinkPicker({
         ) : (
           filtered.map(t => {
             const checked = pickedSet.has(t.key);
+            const pnl = formatTradePnl(t, dS);
             return (
               <button
                 key={t.key}
@@ -135,14 +133,17 @@ export function TradeLinkPicker({
                   </span>
                   <Dot color={tradeDotColor(t)} size={8} />
                   <span style={{ minWidth: 0 }}>
-                    <strong>{t.name}</strong> <span className={s.tradeTag}>{t.side}</span>
+                    <strong>{t.name}</strong> <span className={s.subSidePill} data-side={t.side}>{t.side}</span>
                     <span className={s.caption} style={{ marginLeft: 8, fontVariantNumeric: 'tabular-nums' }}>
                       {formatTradeWhen(t)}
                     </span>
                   </span>
                 </span>
-                <strong style={{ color: t.closed ? plInk(t.pnl) : C.textMuted, fontVariantNumeric: 'tabular-nums', flex: 'none' }}>
-                  {tradePnlLabel(t, dS)}
+                <strong
+                  title={pnl.secondary}
+                  style={{ color: t.closed ? plInk(t.pnl) : C.textMuted, fontVariantNumeric: 'tabular-nums', flex: 'none' }}
+                >
+                  {pnl.primary}
                 </strong>
               </button>
             );
@@ -239,8 +240,8 @@ export function AttachToJournalModal({
             <strong style={{ fontSize: 15 }}>Link to journal entry</strong>
             <div className={s.caption} style={{ marginTop: 2 }}>
               {summary.count === 1
-                ? `${trades[0].name} ${trades[0].side} · ${formatTradeWhen(trades[0], { compact: true })} · ${tradePnlLabel(trades[0], dS)}`
-                : `${summary.count} trades (${summary.sourceLabel}) · ${dS(summary.netPnl, true)}`}
+                ? `${trades[0].name} ${trades[0].side} · ${formatTradeWhen(trades[0], { compact: true })} · ${formatTradePnl(trades[0], dS).primary}`
+                : `${summary.count} trades (${summary.sourceLabel}) · ${summary.hasPerp && !summary.hasManual ? usd(summary.netPnlUsd, true) : dS(summary.netPnl, true)}`}
             </div>
           </div>
           <button type="button" className={s.iconBtnSm} aria-label="Close" onClick={onClose}>

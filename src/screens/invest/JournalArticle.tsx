@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { Dot } from '../../components/ui';
@@ -21,7 +21,13 @@ import { usd } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
 import { MK_COLOR } from './model';
 import { FP_COLORS } from './Journal';
-import { formatTradeWhen, summarizeLinkedTrades } from './tradeJournal';
+import {
+  buildSessionEquityPoints,
+  formatHoldDuration,
+  formatTradePnl,
+  formatTradeWhen,
+  summarizeLinkedTrades,
+} from './tradeJournal';
 import { TradeLinkPicker } from './TradeLinkPicker';
 import { SOURCE_NAME, type AnyTrade } from './trades';
 
@@ -112,24 +118,48 @@ function renderInline(text: string): ReactNode[] {
 const fmtPx = (v: number) =>
   v >= 1000 ? v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : v >= 1 ? v.toFixed(2) : v.toPrecision(4);
 
-/** Generated SVG execution/level chart for an embedded trade card (works for both Perps and Manual trades). */
+/** Generated SVG execution chart for multi-fill perp trades (`>= 3` fills) or compact single-line execution strip otherwise. */
 function TradeMiniChart({ trade }: { trade: AnyTrade }) {
   const W = 420;
-  const H = 88;
+  const H = 84;
   const padX = 14;
   const padY = 14;
   const win = trade.pnl >= 0;
   const tone = win ? 'var(--good)' : 'var(--red-ink)';
-  const gradId = `tr_${trade.key.replace(/[^a-zA-Z0-9]/g, '_')}`;
+  const gradId = useId();
+  const duration = formatHoldDuration(trade.opened, trade.closed);
 
   if (trade.perp) {
     const p = trade.perp;
     const sorted = [...(p.fills ?? [])].sort((a, b) => a.time - b.time);
-    const pts = sorted.length >= 2 ? sorted.map(f => f.px) : [p.entry, p.exit ?? p.entry];
+    const hasPath = sorted.length >= 3;
+
+    if (!hasPath) {
+      return (
+        <div className={s.subTradeStrip}>
+          <span>Entry ${fmtPx(p.entry)}</span>
+          {p.exit != null && (
+            <>
+              <span aria-hidden="true">→</span>
+              <span>Exit ${fmtPx(p.exit)}</span>
+            </>
+          )}
+          {duration && <span>· {duration}</span>}
+          {trade.ret != null && (
+            <strong style={{ color: plInk(trade.ret), marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' }}>
+              {trade.ret >= 0 ? '+' : ''}
+              {trade.ret.toFixed(1)}%
+            </strong>
+          )}
+        </div>
+      );
+    }
+
+    const pts = sorted.map(f => f.px);
     const min = Math.min(...pts, p.entry);
     const max = Math.max(...pts, p.entry);
     const span = Math.max(max - min, p.entry * 0.005 || 1);
-    const xOf = (i: number) => padX + (pts.length > 1 ? (i / (pts.length - 1)) * (W - padX * 2) : (W - padX * 2) / 2);
+    const xOf = (i: number) => padX + (i / (pts.length - 1)) * (W - padX * 2);
     const yOf = (v: number) => H - padY - ((v - min) / span) * (H - padY * 2);
     const line = pts.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)} ${yOf(v).toFixed(1)}`).join(' ');
     const area = `${line} L${xOf(pts.length - 1).toFixed(1)} ${H - 4} L${xOf(0).toFixed(1)} ${H - 4} Z`;
@@ -140,21 +170,22 @@ function TradeMiniChart({ trade }: { trade: AnyTrade }) {
         <svg viewBox={`0 0 ${W} ${H}`} className={s.subTradeChartSvg} role="img" aria-label={`${trade.name} execution chart`}>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={tone} stopOpacity="0.22" />
+              <stop offset="0%" stopColor={tone} stopOpacity="0.2" />
               <stop offset="100%" stopColor={tone} stopOpacity="0" />
             </linearGradient>
           </defs>
           <line x1={padX} x2={W - padX} y1={entryY} y2={entryY} stroke="var(--line-strong)" strokeWidth={1} strokeDasharray="3 4" opacity={0.7} />
           <path d={area} fill={`url(#${gradId})`} />
-          <path d={line} fill="none" stroke={tone} strokeWidth={2.2} strokeLinejoin="round" strokeLinecap="round" />
-          <circle cx={xOf(0)} cy={yOf(pts[0])} r={3.5} fill="var(--surface)" stroke="var(--ink-muted)" strokeWidth={2} />
-          <circle cx={xOf(pts.length - 1)} cy={yOf(pts[pts.length - 1])} r={4} fill={tone} />
+          <path d={line} fill="none" stroke={tone} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+          <circle cx={xOf(0)} cy={yOf(pts[0])} r={3} fill="var(--surface)" stroke="var(--ink-muted)" strokeWidth={1.75} />
+          <circle cx={xOf(pts.length - 1)} cy={yOf(pts[pts.length - 1])} r={3.5} fill={tone} />
         </svg>
         <div className={s.subTradeChartMeta}>
           <span>Entry ${fmtPx(p.entry)}</span>
           {p.exit != null && <span>Exit ${fmtPx(p.exit)}</span>}
+          {duration && <span>{duration}</span>}
           {trade.ret != null && (
-            <strong style={{ color: plInk(trade.ret), marginLeft: 'auto' }}>
+            <strong style={{ color: plInk(trade.ret), marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' }}>
               {trade.ret >= 0 ? '+' : ''}
               {trade.ret.toFixed(1)}%
             </strong>
@@ -166,49 +197,24 @@ function TradeMiniChart({ trade }: { trade: AnyTrade }) {
 
   if (trade.manual) {
     const m = trade.manual;
-    const endPx = m.ex?.px ?? m.px;
-    const levels = [m.px, endPx, ...(m.tg ? [m.tg] : []), ...(m.sl ? [m.sl] : [])];
-    const min = Math.min(...levels);
-    const max = Math.max(...levels);
-    const span = Math.max(max - min, m.px * 0.02 || 1);
-    const yOf = (v: number) => H - padY - ((v - min) / span) * (H - padY * 2);
-    const x1 = padX + 18;
-    const x2 = W - padX - 18;
-    const line = `M${x1} ${yOf(m.px).toFixed(1)} L${x2} ${yOf(endPx).toFixed(1)}`;
-    const area = `${line} L${x2} ${H - 4} L${x1} ${H - 4} Z`;
-
     return (
-      <div className={s.subTradeChartWrap}>
-        <svg viewBox={`0 0 ${W} ${H}`} className={s.subTradeChartSvg} role="img" aria-label={`${trade.name} trade levels chart`}>
-          <defs>
-            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={tone} stopOpacity="0.2" />
-              <stop offset="100%" stopColor={tone} stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          {m.tg && (
-            <line x1={padX} x2={W - padX} y1={yOf(m.tg)} y2={yOf(m.tg)} stroke="var(--good)" strokeWidth={1} strokeDasharray="3 4" opacity={0.7} />
-          )}
-          {m.sl && (
-            <line x1={padX} x2={W - padX} y1={yOf(m.sl)} y2={yOf(m.sl)} stroke="var(--red-ink)" strokeWidth={1} strokeDasharray="3 4" opacity={0.65} />
-          )}
-          <path d={area} fill={`url(#${gradId})`} />
-          <path d={line} fill="none" stroke={tone} strokeWidth={2.2} strokeLinecap="round" />
-          <circle cx={x1} cy={yOf(m.px)} r={3.5} fill="var(--surface)" stroke="var(--ink-muted)" strokeWidth={2} />
-          <circle cx={x2} cy={yOf(endPx)} r={4} fill={tone} />
-        </svg>
-        <div className={s.subTradeChartMeta}>
-          <span>Entry {fmtPx(m.px)}</span>
-          {m.ex?.px != null && <span>Exit {fmtPx(m.ex.px)}</span>}
-          {m.tg && <span style={{ color: C.good }}>TP {fmtPx(m.tg)}</span>}
-          {m.sl && <span style={{ color: C.redInk }}>SL {fmtPx(m.sl)}</span>}
-          {trade.ret != null && (
-            <strong style={{ color: plInk(trade.ret), marginLeft: 'auto' }}>
-              {trade.ret >= 0 ? '+' : ''}
-              {trade.ret.toFixed(1)}%
-            </strong>
-          )}
-        </div>
+      <div className={s.subTradeStrip}>
+        <span>Entry {fmtPx(m.px)}</span>
+        {m.ex?.px != null && (
+          <>
+            <span aria-hidden="true">→</span>
+            <span>Exit {fmtPx(m.ex.px)}</span>
+          </>
+        )}
+        {m.tg && <span style={{ color: C.good }}>TP {fmtPx(m.tg)}</span>}
+        {m.sl && <span style={{ color: C.redInk }}>SL {fmtPx(m.sl)}</span>}
+        {duration && <span>· {duration}</span>}
+        {trade.ret != null && (
+          <strong style={{ color: plInk(trade.ret), marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' }}>
+            {trade.ret >= 0 ? '+' : ''}
+            {trade.ret.toFixed(1)}%
+          </strong>
+        )}
       </div>
     );
   }
@@ -216,14 +222,56 @@ function TradeMiniChart({ trade }: { trade: AnyTrade }) {
   return null;
 }
 
-/** Embedded live trade snapshot card with generated chart (shared by WYSIWYG Editor and Reader). */
+/** Compact cumulative P/L sparkline for a multi-trade session card. */
+function SessionEquitySparkline({ trades }: { trades: readonly AnyTrade[] }) {
+  const gradId = useId();
+  const { values } = useMemo(() => buildSessionEquityPoints(trades), [trades]);
+  if (values.length < 3) return null;
+
+  const W = 420;
+  const H = 44;
+  const padX = 6;
+  const padY = 6;
+  const finalVal = values[values.length - 1];
+  const tone = finalVal >= 0 ? 'var(--good)' : 'var(--red-ink)';
+  const min = Math.min(...values, 0);
+  const max = Math.max(...values, 0);
+  const span = Math.max(max - min, 1e-6);
+  const xOf = (i: number) => padX + (i / (values.length - 1)) * (W - padX * 2);
+  const yOf = (v: number) => H - padY - ((v - min) / span) * (H - padY * 2);
+  const zeroY = yOf(0);
+  const line = values.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)} ${yOf(v).toFixed(1)}`).join(' ');
+  const area = `${line} L${xOf(values.length - 1).toFixed(1)} ${zeroY.toFixed(1)} L${xOf(0).toFixed(1)} ${zeroY.toFixed(1)} Z`;
+
+  return (
+    <div className={s.subSessionSparkWrap} title="Cumulative session P/L curve (chronological)">
+      <svg viewBox={`0 0 ${W} ${H}`} className={s.subSessionSparkSvg} role="img" aria-label="Session cumulative P/L curve">
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={tone} stopOpacity="0.18" />
+            <stop offset="100%" stopColor={tone} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <line x1={padX} x2={W - padX} y1={zeroY} y2={zeroY} stroke="var(--line-strong)" strokeWidth={1} strokeDasharray="3 4" opacity={0.7} />
+        <path d={area} fill={`url(#${gradId})`} />
+        <path d={line} fill="none" stroke={tone} strokeWidth={1.8} strokeLinejoin="round" strokeLinecap="round" />
+        <circle cx={xOf(0)} cy={zeroY} r={2.2} fill="var(--text-muted)" />
+        <circle cx={xOf(values.length - 1)} cy={yOf(finalVal)} r={3} fill={tone} />
+      </svg>
+    </div>
+  );
+}
+
+/** Embedded live trade snapshot card (shared by WYSIWYG Editor and Reader). */
 export function EmbeddedTradeCard({
   trade,
   dS,
+  onManage,
   onRemove,
 }: {
   trade: AnyTrade | undefined;
   dS: (idr: number, signed?: boolean) => string;
+  onManage?: () => void;
   onRemove?: () => void;
 }) {
   if (!trade) {
@@ -239,18 +287,27 @@ export function EmbeddedTradeCard({
     );
   }
   const dateStr = formatTradeWhen(trade, { includeYear: true });
+  const pnl = formatTradePnl(trade, dS);
   return (
     <div className={s.subTradeEmbed} contentEditable={false}>
       <div className={s.subTradeEmbedTop}>
         <span className={s.subTradeEmbedTitle}>
           <strong>{trade.name}</strong>
-          <span className={s.tradeTag}>{trade.side}</span>
+          <span className={s.subSidePill} data-side={trade.side}>{trade.side}</span>
           <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>{dateStr}</span>
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <strong style={{ color: plInk(trade.pnl), fontSize: 15.5, fontVariantNumeric: 'tabular-nums' }}>
-            {dS(trade.pnl, true)}
+          <strong
+            title={pnl.secondary}
+            style={{ color: trade.closed ? plInk(trade.pnl) : C.textMuted, fontSize: 15, fontVariantNumeric: 'tabular-nums' }}
+          >
+            {pnl.primary}
           </strong>
+          {onManage && (
+            <button type="button" className={s.textBtnSm} onClick={onManage}>
+              Manage
+            </button>
+          )}
           {onRemove && (
             <button type="button" className={s.iconBtnSm} aria-label="Remove trade card" title="Remove trade card" onClick={onRemove}>
               <Icon d={IC.close} size={13} />
@@ -279,21 +336,65 @@ export function EmbeddedTradeCard({
   );
 }
 
-/** Grouped Session Summary card with collapsible per-trade details when 2+ trades are linked. */
-function GroupedLinkedTradesCard({
+/** Grouped Session Summary card with cumulative equity curve & collapsible per-trade details when 2+ trades are linked. */
+export function GroupedLinkedTradesCard({
   tradeIds,
   tradesById,
   dS,
+  defaultCollapsed = false,
+  onManage,
+  onRemoveTrade,
 }: {
   tradeIds: string[];
   tradesById: Map<string, AnyTrade>;
   dS: (idr: number, signed?: boolean) => string;
+  defaultCollapsed?: boolean;
+  onManage?: () => void;
+  onRemoveTrade?: (id: string) => void;
 }) {
+  const [listOpen, setListOpen] = useState(!defaultCollapsed);
+  const [sortBy, setSortBy] = useState<'time' | 'pnl'>('time');
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const entries = tradeIds.map(id => ({ id, trade: tradesById.get(id) }));
-  const resolved = entries.map(x => x.trade).filter((t): t is AnyTrade => !!t);
+  const entries = useMemo(
+    () => tradeIds.map(id => ({ id, trade: tradesById.get(id) })),
+    [tradeIds, tradesById],
+  );
+  const resolved = useMemo(
+    () => entries.map(x => x.trade).filter((t): t is AnyTrade => !!t),
+    [entries],
+  );
   const summary = useMemo(() => summarizeLinkedTrades(resolved), [resolved]);
-  const allOpen = entries.length > 0 && entries.every(e => expanded.has(e.id));
+  const purePerp = summary.hasPerp && !summary.hasManual;
+
+  const sortedEntries = useMemo(() => {
+    const copy = [...entries];
+    if (sortBy === 'pnl') {
+      copy.sort((a, b) => {
+        const av = Math.abs(purePerp ? (a.trade?.perp?.pnl ?? 0) : (a.trade?.pnl ?? 0));
+        const bv = Math.abs(purePerp ? (b.trade?.perp?.pnl ?? 0) : (b.trade?.pnl ?? 0));
+        return bv - av;
+      });
+    } else {
+      copy.sort((a, b) => {
+        const at = (a.trade?.closed ?? a.trade?.opened)?.getTime() ?? 0;
+        const bt = (b.trade?.closed ?? b.trade?.opened)?.getTime() ?? 0;
+        return at - bt;
+      });
+    }
+    return copy;
+  }, [entries, sortBy, purePerp]);
+
+  const maxAbsMetric = useMemo(() => {
+    let best = 0;
+    for (const { trade } of entries) {
+      if (!trade) continue;
+      const val = Math.abs(purePerp && trade.perp ? trade.perp.pnl : trade.pnl);
+      if (val > best) best = val;
+    }
+    return best;
+  }, [entries, purePerp]);
+
+  const allExpanded = entries.length > 0 && entries.every(e => expanded.has(e.id));
 
   const toggleOne = (id: string) => {
     setExpanded(prev => {
@@ -304,26 +405,39 @@ function GroupedLinkedTradesCard({
     });
   };
 
-  const toggleAll = () => {
-    setExpanded(allOpen ? new Set() : new Set(entries.map(e => e.id)));
+  const toggleAllDetails = () => {
+    setExpanded(allExpanded ? new Set() : new Set(entries.map(e => e.id)));
   };
+
+  const sideSummary = [
+    summary.shortCount > 0 ? `${summary.shortCount} Short` : '',
+    summary.longCount > 0 ? `${summary.longCount} Long` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const netLabel = purePerp ? usd(summary.netPnlUsd, true) : dS(summary.netPnl, true);
+  const netHover = purePerp ? dS(summary.netPnl, true) : undefined;
+  const feesLabel = purePerp ? usd(-Math.abs(summary.totalFeesUsd), true) : dS(-Math.abs(summary.totalFees), true);
+  const fundingLabel = purePerp ? usd(summary.totalFundingUsd, true) : dS(summary.totalFunding, true);
 
   return (
     <section className={s.subSessionCard} aria-label="Linked trades session summary">
       <div className={s.subSessionHead}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 15 }}>
               {tradeIds.length} linked {tradeIds.length === 1 ? 'trade' : 'trades'}
             </strong>
             {resolved.length > 0 && <span className={s.tradeChip}>{summary.sourceLabel}</span>}
+            {sideSummary && <span className={s.caption}>{sideSummary}</span>}
           </div>
           {resolved.length > 0 && (
             <div className={s.subSessionStats}>
               <span>
-                Net P/L:{' '}
-                <strong style={{ color: plInk(summary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
-                  {dS(summary.netPnl, true)}
+                Net{' '}
+                <strong title={netHover} style={{ color: plInk(summary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
+                  {netLabel}
                 </strong>
               </span>
               {summary.closedCount > 0 && (
@@ -332,65 +446,126 @@ function GroupedLinkedTradesCard({
                 </span>
               )}
               {summary.openCount > 0 && <span>{summary.openCount} open</span>}
-              {summary.totalFees !== 0 && <span>Fees {dS(-Math.abs(summary.totalFees), true)}</span>}
-              {summary.totalFunding !== 0 && <span>Funding {dS(summary.totalFunding, true)}</span>}
+              {summary.totalFees !== 0 && <span>Fees {feesLabel}</span>}
+              {summary.totalFunding !== 0 && <span>Funding {fundingLabel}</span>}
             </div>
           )}
         </div>
-        <button type="button" className={s.btnOutlineSm} onClick={toggleAll} style={{ marginLeft: 'auto', flex: 'none' }}>
-          {allOpen ? 'Collapse all' : 'Expand all'}
-        </button>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flex: 'none' }}>
+          <button
+            type="button"
+            className={s.btnOutlineSm}
+            aria-expanded={listOpen}
+            onClick={() => setListOpen(v => !v)}
+          >
+            <span>{listOpen ? 'Hide' : `Show (${tradeIds.length})`}</span>
+            <Icon d={IC.chevDown} size={13} style={{ transform: listOpen ? 'rotate(180deg)' : 'none' }} />
+          </button>
+          {onManage && (
+            <button type="button" className={s.textBtnSm} onClick={onManage}>
+              Manage
+            </button>
+          )}
+        </span>
       </div>
 
-      <div className={s.subSessionList}>
-        {entries.map(({ id, trade }) => {
-          const isOpen = expanded.has(id);
-          if (!trade) {
-            return (
-              <div key={id} className={s.subTradeMissing}>
-                <span>Linked trade ({id}) no longer found.</span>
-              </div>
-            );
-          }
-          const whenLabel = formatTradeWhen(trade);
-          const pnlText = trade.perp
-            ? trade.closed
-              ? usd(trade.perp.pnl, true)
-              : 'Open'
-            : trade.closed
-              ? dS(trade.pnl, true)
-              : `Open ${dS(trade.pnl, true)}`;
-          const dotColor = trade.manual ? MK_COLOR[trade.manual.mk] : 'var(--category-3)';
-          return (
-            <div key={id} className={s.subSessionItem}>
-              <button
-                type="button"
-                className={s.subSessionRow}
-                aria-expanded={isOpen}
-                onClick={() => toggleOne(id)}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <Dot color={dotColor} size={8} />
-                  <strong>{trade.name}</strong>
-                  <span className={s.tradeTag}>{trade.side}</span>
-                  <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>{whenLabel}</span>
-                </span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, marginLeft: 'auto', flex: 'none' }}>
-                  <strong style={{ color: trade.closed ? plInk(trade.pnl) : C.textMuted, fontVariantNumeric: 'tabular-nums', fontSize: 13.5 }}>
-                    {pnlText}
-                  </strong>
-                  <Icon d={IC.chevDown} size={14} color={C.textMuted} style={{ transform: isOpen ? 'rotate(180deg)' : 'none' }} />
-                </span>
+      {resolved.length > 0 && <SessionEquitySparkline trades={resolved} />}
+
+      {listOpen && (
+        <>
+          <div className={s.subSessionListBar}>
+            <div className={s.sxMiniSeg} role="group" aria-label="Sort session trades">
+              <button type="button" aria-pressed={sortBy === 'time'} onClick={() => setSortBy('time')}>
+                Time
               </button>
-              {isOpen && (
-                <div className={s.subSessionDetail}>
-                  <EmbeddedTradeCard trade={trade} dS={dS} />
-                </div>
-              )}
+              <button type="button" aria-pressed={sortBy === 'pnl'} onClick={() => setSortBy('pnl')}>
+                Largest P/L
+              </button>
             </div>
-          );
-        })}
-      </div>
+            <button type="button" className={s.textBtnSm} onClick={toggleAllDetails}>
+              {allExpanded ? 'Collapse details' : 'Expand details'}
+            </button>
+          </div>
+
+          <div className={s.subSessionList}>
+            {sortedEntries.map(({ id, trade }) => {
+              const isOpen = expanded.has(id);
+              if (!trade) {
+                return (
+                  <div key={id} className={s.subTradeMissing}>
+                    <span>Linked trade ({id}) no longer found.</span>
+                    {onRemoveTrade && (
+                      <button type="button" className={s.textBtnSm} onClick={() => onRemoveTrade(id)}>
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+              const whenLabel = formatTradeWhen(trade);
+              const duration = formatHoldDuration(trade.opened, trade.closed);
+              const pnl = formatTradePnl(trade, dS);
+              const dotColor = trade.manual ? MK_COLOR[trade.manual.mk] : 'var(--category-3)';
+              const metricAbs = Math.abs(purePerp && trade.perp ? trade.perp.pnl : trade.pnl);
+              const barPct = maxAbsMetric > 0 && trade.closed ? Math.max(4, Math.round((metricAbs / maxAbsMetric) * 100)) : 0;
+
+              return (
+                <div key={id} className={s.subSessionItem}>
+                  <div className={s.subSessionRowWrap}>
+                    {barPct > 0 && (
+                      <span
+                        aria-hidden="true"
+                        className={s.subSessionBar}
+                        data-tone={trade.pnl >= 0 ? 'good' : 'bad'}
+                        style={{ width: `${barPct}%` }}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className={s.subSessionRow}
+                      aria-expanded={isOpen}
+                      onClick={() => toggleOne(id)}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
+                        <Dot color={dotColor} size={8} />
+                        <strong>{trade.name}</strong>
+                        <span className={s.subSidePill} data-side={trade.side}>{trade.side}</span>
+                        <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>{whenLabel}</span>
+                        {duration && <span className={s.caption}>· {duration}</span>}
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flex: 'none' }}>
+                        <strong
+                          title={pnl.secondary}
+                          style={{ color: trade.closed ? plInk(trade.pnl) : C.textMuted, fontVariantNumeric: 'tabular-nums', fontSize: 13.5 }}
+                        >
+                          {pnl.primary}
+                        </strong>
+                        <Icon d={IC.chevDown} size={14} color={C.textMuted} style={{ transform: isOpen ? 'rotate(180deg)' : 'none' }} />
+                      </span>
+                    </button>
+                    {onRemoveTrade && (
+                      <button
+                        type="button"
+                        className={s.subSessionUnlink}
+                        aria-label={`Unlink ${trade.name} ${trade.side}`}
+                        title="Unlink trade"
+                        onClick={() => onRemoveTrade(id)}
+                      >
+                        <Icon d={IC.close} size={13} />
+                      </button>
+                    )}
+                  </div>
+                  {isOpen && (
+                    <div className={s.subSessionDetail}>
+                      <EmbeddedTradeCard trade={trade} dS={dS} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -417,7 +592,14 @@ export function JournalArticleBody({
 
   return (
     <div className={s.subBody}>
-      {useGroupedTop && <GroupedLinkedTradesCard tradeIds={linkedIds} tradesById={tradesById} dS={dS} />}
+      {useGroupedTop && (
+        <GroupedLinkedTradesCard
+          tradeIds={linkedIds}
+          tradesById={tradesById}
+          dS={dS}
+          defaultCollapsed={linkedIds.length > 4}
+        />
+      )}
       {blocks.map((b, idx) => {
         if (b.type === 'trade' && useGroupedTop && idx < firstNonTradeIdx) {
           return null;

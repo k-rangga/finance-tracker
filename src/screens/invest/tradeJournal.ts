@@ -1,4 +1,5 @@
 import { extractLinkedTradeIds, type JournalEntry } from '../../lib/journal';
+import { usd } from '../../lib/perps';
 import { SOURCE_NAME, type AnyTrade, type Source } from './trades';
 
 export type LinkedTradesSummary = {
@@ -7,10 +8,15 @@ export type LinkedTradesSummary = {
   openCount: number;
   wins: number;
   losses: number;
+  longCount: number;
+  shortCount: number;
   winRate: number | null;
   netPnl: number;
+  netPnlUsd: number;
   totalFees: number;
+  totalFeesUsd: number;
   totalFunding: number;
+  totalFundingUsd: number;
   hasPerp: boolean;
   hasManual: boolean;
   sourceLabel: string;
@@ -36,15 +42,22 @@ export function summarizeLinkedTrades(trades: readonly AnyTrade[]): LinkedTrades
   let openCount = 0;
   let wins = 0;
   let losses = 0;
+  let longCount = 0;
+  let shortCount = 0;
   let netPnl = 0;
+  let netPnlUsd = 0;
   let totalFees = 0;
+  let totalFeesUsd = 0;
   let totalFunding = 0;
+  let totalFundingUsd = 0;
   let hasPerp = false;
   let hasManual = false;
 
   for (const t of trades) {
     if (t.source === 'perp') hasPerp = true;
     else hasManual = true;
+    if (t.side === 'Long') longCount++;
+    else shortCount++;
     if (t.closed) {
       closedCount++;
       if (t.pnl > 0) wins++;
@@ -55,6 +68,11 @@ export function summarizeLinkedTrades(trades: readonly AnyTrade[]): LinkedTrades
     netPnl += t.pnl;
     totalFees += t.fees;
     totalFunding += t.funding;
+    if (t.perp) {
+      if (t.closed) netPnlUsd += t.perp.pnl;
+      totalFeesUsd += t.perp.fees;
+      totalFundingUsd += t.perp.funding;
+    }
   }
 
   const sourceLabel =
@@ -70,14 +88,75 @@ export function summarizeLinkedTrades(trades: readonly AnyTrade[]): LinkedTrades
     openCount,
     wins,
     losses,
+    longCount,
+    shortCount,
     winRate: closedCount > 0 ? (wins / closedCount) * 100 : null,
     netPnl,
+    netPnlUsd,
     totalFees,
+    totalFeesUsd,
     totalFunding,
+    totalFundingUsd,
     hasPerp,
     hasManual,
     sourceLabel,
   };
+}
+
+/**
+ * Formats trade P/L with consistent currency per venue:
+ * Hyperliquid perps use USD as primary (matching Entry/Exit $) with IDR as optional secondary tooltip;
+ * manual stocks & crypto keep IDR/home formatting.
+ */
+export function formatTradePnl(
+  trade: AnyTrade,
+  dS: (idr: number, signed?: boolean) => string,
+): { primary: string; secondary?: string } {
+  if (trade.perp) {
+    if (!trade.closed) return { primary: 'Open' };
+    return {
+      primary: usd(trade.perp.pnl, true),
+      secondary: dS(trade.pnl, true),
+    };
+  }
+  if (!trade.closed) {
+    return { primary: `Open ${dS(trade.pnl, true)}` };
+  }
+  return { primary: dS(trade.pnl, true) };
+}
+
+/** Concise hold duration for closed trades (e.g. `< 1m`, `27m`, `2h 15m`, `3d 4h`), or `null` if open. */
+export function formatHoldDuration(opened: Date, closed: Date | null): string | null {
+  if (!closed) return null;
+  const mins = Math.max(0, Math.round((closed.getTime() - opened.getTime()) / 60_000));
+  if (mins < 1) return '< 1m';
+  if (mins < 60) return `${mins}m`;
+  if (mins < 1440) {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m ? `${h}h ${m}m` : `${h}h`;
+  }
+  const d = Math.floor(mins / 1440);
+  const h = Math.floor((mins % 1440) / 60);
+  return h ? `${d}d ${h}h` : `${d}d`;
+}
+
+/**
+ * Chronological cumulative P/L points (`[0, p1, p1+p2, ...]`) for a session of closed trades.
+ * Uses native USD when every trade is from Hyperliquid, otherwise converted home currency (`t.pnl`).
+ */
+export function buildSessionEquityPoints(trades: readonly AnyTrade[]): { values: number[]; useUsd: boolean } {
+  const closed = trades
+    .filter(t => !!t.closed)
+    .sort((a, b) => (a.closed?.getTime() ?? a.opened.getTime()) - (b.closed?.getTime() ?? b.opened.getTime()));
+  const useUsd = closed.length > 0 && closed.every(t => !!t.perp);
+  const values: number[] = [0];
+  let acc = 0;
+  for (const t of closed) {
+    acc += useUsd && t.perp ? t.perp.pnl : t.pnl;
+    values.push(acc);
+  }
+  return { values, useUsd };
 }
 
 const fmtDay = (d: Date, includeYear = false) =>
@@ -169,7 +248,7 @@ export function buildTradeJournalDraft(
     return {
       account: t.source,
       title: `${t.name} ${t.side} (${when})`,
-      subtitle: `${dS(t.pnl, true)}${t.setup ? ` · ${t.setup}` : ''}${!t.closed ? ' · Open' : ''}`,
+      subtitle: `${formatTradePnl(t, dS).primary}${t.setup ? ` · ${t.setup}` : ''}${!t.closed ? ' · Open' : ''}`,
       tags,
       body,
     };
@@ -194,7 +273,8 @@ export function buildTradeJournalDraft(
   if (summary.openCount > 0) {
     parts.push(`${summary.openCount} open`);
   }
-  parts.push(dS(summary.netPnl, true));
+  const netLabel = summary.hasPerp && !summary.hasManual ? usd(summary.netPnlUsd, true) : dS(summary.netPnl, true);
+  parts.push(netLabel);
 
   const tags = Array.from(
     new Set([

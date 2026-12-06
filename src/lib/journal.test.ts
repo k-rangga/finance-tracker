@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   attachTradesToBody,
   bodyToEditorHtml,
+  composeBodyWithLeadingTrades,
   excerptOf,
   extractLinkedTradeIds,
   isPreTradeEntry,
@@ -10,11 +11,19 @@ import {
   parseJournalBlocks,
   readingTimeMinutes,
   removeTradeFromBody,
+  splitLeadingTrades,
   syncTradesInBody,
   tiptapDocToMarkdown,
 } from './journal';
 import { filterSlashCommands, matchSlashQuery, SLASH_COMMANDS } from '../screens/invest/slashCommands';
-import { formatTradeClock, formatTradeWhen } from '../screens/invest/tradeJournal';
+import {
+  buildSessionEquityPoints,
+  formatHoldDuration,
+  formatTradeClock,
+  formatTradePnl,
+  formatTradeWhen,
+  summarizeLinkedTrades,
+} from '../screens/invest/tradeJournal';
 import type { AnyTrade } from '../screens/invest/trades';
 
 function test(name: string, fn: () => void) {
@@ -215,4 +224,73 @@ test('filterSlashCommands ranks exact and prefix matches first', () => {
   assert.equal(filterSlashCommands('h2')[0]?.id, 'h2');
   assert.equal(filterSlashCommands('maxie')[0]?.id, 'maxie');
   assert.deepEqual(filterSlashCommands('zzzunknown'), []);
+});
+
+test('splitLeadingTrades and composeBodyWithLeadingTrades separate session trades without losing mid-article embeds', () => {
+  const md = [
+    '[[trade:p:1]]',
+    '[[trade:p:2]]',
+    '[[trade:p:1]]',
+    '## Session notes',
+    'Focused on trend.',
+    '[[trade:p:3]]',
+  ].join('\n\n');
+
+  const split = splitLeadingTrades(md);
+  assert.deepEqual(split.leadingTradeIds, ['p:1', 'p:2']);
+  assert.equal(split.proseBody, '## Session notes\n\nFocused on trend.\n\n[[trade:p:3]]');
+
+  const recomposed = composeBodyWithLeadingTrades(['p:1', 'p:2', 'p:3', 'p:4'], split.proseBody);
+  assert.deepEqual(extractLinkedTradeIds(recomposed), ['p:1', 'p:2', 'p:4', 'p:3']);
+  assert.equal(composeBodyWithLeadingTrades([], 'Only prose'), 'Only prose');
+  assert.equal(composeBodyWithLeadingTrades(['p:9'], ''), '[[trade:p:9]]');
+});
+
+test('summarizeLinkedTrades, formatTradePnl, formatHoldDuration, and buildSessionEquityPoints work cleanly', () => {
+  const mkPerp = (id: string, side: 'Long' | 'Short', usdPnl: number, closeMin: number): AnyTrade =>
+    makeTrade({
+      key: `p:${id}`,
+      side,
+      pnl: usdPnl * 16_000,
+      opened: new Date(2026, 11, 6, 14, 0),
+      closed: new Date(2026, 11, 6, 14, closeMin),
+      perp: {
+        id,
+        coin: 'BTC',
+        side,
+        opened: new Date(2026, 11, 6, 14, 0),
+        closed: new Date(2026, 11, 6, 14, closeMin),
+        size: 0.05,
+        entry: 90000,
+        exit: 90100,
+        maxNotional: 4500,
+        pnl: usdPnl,
+        fees: 0.5,
+        funding: -0.1,
+        liquidated: false,
+        fills: [],
+      },
+    });
+
+  const t1 = mkPerp('1', 'Short', -4.0, 27);
+  const t2 = mkPerp('2', 'Long', 10.5, 45);
+  const s = summarizeLinkedTrades([t1, t2]);
+  assert.equal(s.longCount, 1);
+  assert.equal(s.shortCount, 1);
+  assert.equal(s.netPnlUsd, 6.5);
+  assert.equal(s.totalFeesUsd, 1);
+  assert.ok(Math.abs(s.totalFundingUsd + 0.2) < 1e-9);
+
+  const eq = buildSessionEquityPoints([t2, t1]);
+  assert.equal(eq.useUsd, true);
+  assert.deepEqual(eq.values, [0, -4, 6.5]);
+
+  const dS = (idr: number, signed?: boolean) => `${signed && idr > 0 ? '+' : idr < 0 ? '-' : ''}Rp${Math.abs(idr)}`;
+  const perpPnl = formatTradePnl(t1, dS);
+  assert.equal(perpPnl.primary, '−$4.00');
+  assert.equal(perpPnl.secondary, '-Rp64000');
+
+  assert.equal(formatHoldDuration(t1.opened, t1.closed), '27m');
+  assert.equal(formatHoldDuration(new Date(2026, 11, 6, 10, 0), new Date(2026, 11, 6, 12, 15)), '2h 15m');
+  assert.equal(formatHoldDuration(t1.opened, null), null);
 });

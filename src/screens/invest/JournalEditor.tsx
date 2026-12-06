@@ -7,21 +7,21 @@ import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import {
   bodyToEditorHtml,
+  composeBodyWithLeadingTrades,
   extractLinkedTradeIds,
   JOURNAL_IMG_PREFIX,
   removeTradeFromBody,
   saveJournalEntry,
   searchStockPhotos,
-  syncTradesInBody,
+  splitLeadingTrades,
   tiptapDocToMarkdown,
   uploadJournalImage,
   type JournalEntry,
   type JournalStatus,
 } from '../../lib/journal';
 import { draftJournalMonth } from '../../lib/perps';
-import { C, plInk } from '../../lib/tokens';
 import { useVisualViewport } from '../../lib/useVisualViewport';
-import { EmbeddedTradeCard, JournalArticleBody, JournalImage } from './JournalArticle';
+import { EmbeddedTradeCard, GroupedLinkedTradesCard, JournalArticleBody, JournalImage } from './JournalArticle';
 import {
   filterSlashCommands,
   matchSlashQuery,
@@ -30,7 +30,7 @@ import {
   SLASH_PRETRADE_MD,
   type SlashCommandItem,
 } from './slashCommands';
-import { formatTradeClock, formatTradeWhen } from './tradeJournal';
+import { formatTradeWhen } from './tradeJournal';
 import { TradeLinkPicker } from './TradeLinkPicker';
 import type { AnyTrade } from './trades';
 
@@ -62,9 +62,14 @@ const STOCK_PRESETS = ['Minimal desk', 'Coffee', 'Architecture', 'Mountains', 'O
  * - Seamless borderless canvas; centered top toolbar on web, bottom-docked toolbar on mobile
  */
 export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClose }: Props) {
+  const initialSplit = useMemo(() => splitLeadingTrades(initial.body), [initial.body]);
   const [title, setTitle] = useState(initial.title);
   const [subtitle, setSubtitle] = useState(initial.subtitle);
   const [body, setBody] = useState(initial.body);
+  const [sessionTradeIds, setSessionTradeIds] = useState<string[]>(initialSplit.leadingTradeIds);
+  const [proseBody, setProseBody] = useState(initialSplit.proseBody);
+  const sessionTradeIdsRef = useRef(sessionTradeIds);
+  sessionTradeIdsRef.current = sessionTradeIds;
   const [coverPath, setCoverPath] = useState<string | null>(initial.coverPath);
   const [tags, setTags] = useState<string[]>(initial.tags);
   const [tagInput, setTagInput] = useState('');
@@ -241,7 +246,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
       JournalTradeNode,
       JournalImageNode,
     ],
-    content: bodyToEditorHtml(initial.body),
+    content: bodyToEditorHtml(initialSplit.proseBody),
     editorProps: {
       attributes: {
         class: s.subProse,
@@ -304,7 +309,9 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     },
     onUpdate({ editor: ed }) {
       markDirty();
-      setBody(tiptapDocToMarkdown(ed.getJSON()));
+      const nextProse = tiptapDocToMarkdown(ed.getJSON());
+      setProseBody(nextProse);
+      setBody(composeBodyWithLeadingTrades(sessionTradeIdsRef.current, nextProse));
       syncSlashRef.current(ed);
     },
     onSelectionUpdate({ editor: ed }) {
@@ -491,10 +498,11 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
       if (!r.text) {
         setErr(r.error === 'no_key' ? 'Maxie needs GEMINI_API_KEY configured first.' : "Maxie couldn't draft right now. Try again.");
       } else {
-        const nextMd = body.trim() ? `${body.trim()}\n\n${r.text}` : r.text;
+        const nextProse = proseBody.trim() ? `${proseBody.trim()}\n\n${r.text}` : r.text;
         markDirty();
-        setBody(nextMd);
-        editor?.commands.setContent(bodyToEditorHtml(nextMd));
+        setProseBody(nextProse);
+        setBody(composeBodyWithLeadingTrades(sessionTradeIdsRef.current, nextProse));
+        editor?.commands.setContent(bodyToEditorHtml(nextProse));
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -506,10 +514,31 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
   const linkedIds = useMemo(() => extractLinkedTradeIds(body), [body]);
 
   const applyLinkedTradeIds = (nextIds: string[]) => {
-    const nextBody = syncTradesInBody(body, nextIds);
+    const inlineIds = extractLinkedTradeIds(proseBody);
+    const desiredSet = new Set(nextIds);
+    const removedInline = inlineIds.filter(id => !desiredSet.has(id));
+    let nextProse = proseBody;
+    if (removedInline.length > 0) {
+      for (const id of removedInline) {
+        nextProse = removeTradeFromBody(nextProse, id);
+      }
+      setProseBody(nextProse);
+      editor?.commands.setContent(bodyToEditorHtml(nextProse));
+    }
+    const keptInlineSet = new Set(inlineIds.filter(id => desiredSet.has(id)));
+    const nextSession = nextIds.filter(id => !keptInlineSet.has(id));
     markDirty();
-    setBody(nextBody);
-    editor?.commands.setContent(bodyToEditorHtml(nextBody));
+    sessionTradeIdsRef.current = nextSession;
+    setSessionTradeIds(nextSession);
+    setBody(composeBodyWithLeadingTrades(nextSession, nextProse));
+  };
+
+  const removeSessionTrade = (id: string) => {
+    const nextSession = sessionTradeIdsRef.current.filter(x => x !== id);
+    markDirty();
+    sessionTradeIdsRef.current = nextSession;
+    setSessionTradeIds(nextSession);
+    setBody(composeBodyWithLeadingTrades(nextSession, proseBody));
   };
 
   const runSlashCommand = (item: SlashCommandItem) => {
@@ -985,54 +1014,24 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
                 />
               </div>
 
-              {linkedIds.length > 0 && (
-                <div className={s.subLinkedBar} aria-label="Linked trades">
-                  <span className={s.caption} style={{ fontWeight: 600 }}>
-                    Linked ({linkedIds.length}):
-                  </span>
-                  {linkedIds.map(id => {
-                    const tr = tradesById.get(id);
-                    const clock = tr ? formatTradeClock(tr) : null;
-                    return (
-                      <span
-                        key={id}
-                        className={s.subLinkedChip}
-                        title={tr ? formatTradeWhen(tr, { includeYear: true }) : undefined}
-                      >
-                        <span>
-                          {tr ? `${tr.name} ${tr.side}` : id}
-                          {clock && <span className={s.subLinkedTime}>{clock}</span>}
-                          {tr && (
-                            <strong style={{ color: tr.closed ? plInk(tr.pnl) : C.textMuted, marginLeft: 5 }}>
-                              {dS(tr.pnl, true)}
-                            </strong>
-                          )}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Unlink ${tr?.name ?? id}`}
-                          onClick={() => {
-                            const nextBody = removeTradeFromBody(body, id);
-                            markDirty();
-                            setBody(nextBody);
-                            editor?.commands.setContent(bodyToEditorHtml(nextBody));
-                          }}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    );
-                  })}
-                  {trades.length > 0 && (
-                    <button
-                      type="button"
-                      className={s.textBtnSm}
-                      onClick={() => setTradePickerOpen(v => !v)}
-                    >
-                      + Manage
-                    </button>
-                  )}
-                </div>
+              {sessionTradeIds.length === 1 && (
+                <EmbeddedTradeCard
+                  trade={tradesById.get(sessionTradeIds[0])}
+                  dS={dS}
+                  onManage={trades.length > 0 ? () => setTradePickerOpen(v => !v) : undefined}
+                  onRemove={() => removeSessionTrade(sessionTradeIds[0])}
+                />
+              )}
+
+              {sessionTradeIds.length > 1 && (
+                <GroupedLinkedTradesCard
+                  tradeIds={sessionTradeIds}
+                  tradesById={tradesById}
+                  dS={dS}
+                  defaultCollapsed={true}
+                  onManage={trades.length > 0 ? () => setTradePickerOpen(v => !v) : undefined}
+                  onRemoveTrade={removeSessionTrade}
+                />
               )}
 
               {tradePickerOpen && (
