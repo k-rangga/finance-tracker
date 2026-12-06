@@ -725,11 +725,13 @@ export function JournalArticleBody({
   tradesById,
   dS,
   onZoom,
+  onManageTrades,
 }: {
   body: string;
   tradesById: Map<string, AnyTrade>;
   dS: (idr: number, signed?: boolean) => string;
   onZoom?: (url: string, caption: string) => void;
+  onManageTrades?: () => void;
 }) {
   const blocks = parseJournalBlocks(body);
   if (!blocks.length) return <p className={s.subEmptyBody}>Nothing written yet.</p>;
@@ -747,6 +749,7 @@ export function JournalArticleBody({
           tradesById={tradesById}
           dS={dS}
           defaultCollapsed={linkedIds.length > 4}
+          onManage={onManageTrades}
         />
       )}
       {blocks.map((b, idx) => {
@@ -769,7 +772,7 @@ export function JournalArticleBody({
           );
         if (b.type === 'list')
           return (
-            <ul key={idx} className={s.subList}>
+            <ul key={idx} className={s.subArticleList}>
               {b.items.map((it, ii) => (
                 <li key={ii}>{renderInline(it)}</li>
               ))}
@@ -777,13 +780,14 @@ export function JournalArticleBody({
           );
         if (b.type === 'ol')
           return (
-            <ol key={idx} className={s.subList}>
+            <ol key={idx} className={s.subArticleList}>
               {b.items.map((it, ii) => (
                 <li key={ii}>{renderInline(it)}</li>
               ))}
             </ol>
           );
-        if (b.type === 'trade') return <EmbeddedTradeCard key={idx} trade={tradesById.get(b.tradeId)} dS={dS} />;
+        if (b.type === 'trade')
+          return <EmbeddedTradeCard key={idx} trade={tradesById.get(b.tradeId)} dS={dS} onManage={onManageTrades} />;
         if (b.type === 'image')
           return (
             <figure key={idx} className={s.subFigure}>
@@ -849,6 +853,7 @@ export function JournalReader({
   const [zoom, setZoom] = useState<{ url: string; caption: string } | null>(null);
   const [linkModalOpen, setLinkModalOpen] = useState(false);
   const [savingLinks, setSavingLinks] = useState(false);
+  const [publishing, setPublishing] = useState(false);
 
   const linkedIds = useMemo(() => extractLinkedTradeIds(entry.body), [entry.body]);
 
@@ -948,47 +953,68 @@ export function JournalReader({
       ? entry.coverPath
       : undefined;
 
+  const canManageTrades = !!onUpdateEntry && allTrades.length > 0;
+
   return (
     <div className={s.subFullScreen} role="dialog" aria-modal="true" aria-label={entry.title || 'Journal entry'}>
       <header className={s.subFsBar}>
-        <button type="button" className={s.subFsPillBtn} onClick={onBack}>
-          <Icon d={IC.chevLeft} size={15} /> Back
-        </button>
-        <div className={s.subFsBarRight}>
-          {onUpdateEntry && allTrades.length > 0 && (
-            <button type="button" className={s.subFsPillBtn} onClick={() => setLinkModalOpen(true)}>
-              <Icon d={IC.link} size={14} />{' '}
-              {linkedIds.length > 0 ? `Trades (${linkedIds.length})` : 'Link trades'}
-            </button>
-          )}
-          <button type="button" className={s.subFsPillBtn} onClick={copyMarkdown}>
-            <Icon d={IC.copy} size={14} /> {copied ? 'Copied' : 'Copy'}
+        <div className={s.subReaderBarInner}>
+          <button type="button" className={s.subFsBackBtn} onClick={onBack}>
+            <Icon d={IC.chevLeft} size={17} /> <span>Back</span>
           </button>
-          <button type="button" className={s.btnPrimarySm} onClick={onEdit}>
-            <Icon d={IC.edit} size={14} /> Edit
-          </button>
-          {!confirmDel ? (
-            <button type="button" className={s.iconBtnSm} aria-label="Delete entry" title="Delete entry" onClick={() => setConfirmDel(true)}>
-              <Icon d={IC.trash} size={15} />
+          <div className={s.subFsBarRight}>
+            {canManageTrades && linkedIds.length === 0 && (
+              <button type="button" className={s.textBtnSm} onClick={() => setLinkModalOpen(true)}>
+                <Icon d={IC.link} size={13} /> Link trades
+              </button>
+            )}
+            <button type="button" className={s.textBtnSm} onClick={copyMarkdown}>
+              <Icon d={IC.copy} size={13} /> {copied ? 'Copied' : 'Copy'}
             </button>
-          ) : (
-            <span className={s.subConfirmDel}>
+            {entry.status === 'draft' && onUpdateEntry && (
               <button
                 type="button"
-                className={s.btnDangerSm}
-                disabled={deleting}
+                className={s.btnOutlineSm}
+                disabled={publishing}
                 onClick={async () => {
-                  setDeleting(true);
-                  await onDelete();
+                  setPublishing(true);
+                  try {
+                    const saved = await saveJournalEntry({ ...entry, status: 'published' });
+                    onUpdateEntry(saved);
+                  } finally {
+                    setPublishing(false);
+                  }
                 }}
               >
-                {deleting ? 'Deleting…' : 'Delete'}
+                {publishing ? 'Publishing…' : 'Publish'}
               </button>
-              <button type="button" className={s.subFsPillBtn} onClick={() => setConfirmDel(false)}>
-                Cancel
+            )}
+            <button type="button" className={s.btnPrimarySm} onClick={onEdit}>
+              <Icon d={IC.edit} size={13} /> Edit
+            </button>
+            {!confirmDel ? (
+              <button type="button" className={s.iconBtnSm} aria-label="Delete entry" title="Delete entry" onClick={() => setConfirmDel(true)}>
+                <Icon d={IC.trash} size={15} />
               </button>
-            </span>
-          )}
+            ) : (
+              <span className={s.subConfirmDel}>
+                <button
+                  type="button"
+                  className={s.btnDangerSm}
+                  disabled={deleting}
+                  onClick={async () => {
+                    setDeleting(true);
+                    await onDelete();
+                  }}
+                >
+                  {deleting ? 'Deleting…' : 'Delete'}
+                </button>
+                <button type="button" className={s.subFsPillBtn} onClick={() => setConfirmDel(false)}>
+                  Cancel
+                </button>
+              </span>
+            )}
+          </div>
         </div>
       </header>
 
@@ -996,10 +1022,10 @@ export function JournalReader({
         <div className={s.subFsInner}>
           <article className={s.subFsArticle}>
         <header className={s.subArticleHead}>
-          {entry.status === 'draft' && <span className={s.subDraftBadge}>Draft</span>}
           <h1 className={s.subTitle}>{entry.title || 'Untitled entry'}</h1>
           {entry.subtitle && <p className={s.subSubtitle}>{entry.subtitle}</p>}
           <div className={s.subMetaRow}>
+            {entry.status === 'draft' && <span className={s.subDraftBadge}>Draft</span>}
             <span>{fmtDate(entry.createdAt)}</span>
             <span aria-hidden="true">·</span>
             <span>{mins} min read</span>
@@ -1038,6 +1064,7 @@ export function JournalReader({
           tradesById={tradesById}
           dS={dS}
           onZoom={(url, caption) => setZoom({ url, caption })}
+          onManageTrades={canManageTrades ? () => setLinkModalOpen(true) : undefined}
         />
       </article>
 

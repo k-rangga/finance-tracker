@@ -1,8 +1,7 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { Logo } from '../../components/Logo';
-import { fmtPct } from '../../lib/format';
 import {
   deleteJournalEntry,
   excerptOf,
@@ -26,7 +25,7 @@ import { buildJournalHabitGrid, togglePaperDate, type HabitDay } from './journal
 import { localIsoDate } from './tradeFilter';
 import { buildEntriesByTradeKey, buildPreTradeDraft, buildTradeJournalDraft, summarizeLinkedTrades } from './tradeJournal';
 import { TradeLinkPicker } from './TradeLinkPicker';
-import { needsReview, reviewStats, SOURCE_NAME, type AnyTrade, type Source } from './trades';
+import { reviewStats, SOURCE_NAME, type AnyTrade, type Source } from './trades';
 
 const JournalEditor = lazy(() => import('./JournalEditor').then(m => ({ default: m.JournalEditor })));
 
@@ -93,8 +92,6 @@ export function JournalFeed({
   wealth,
   budget,
   impulse,
-  portfolioBar,
-  onReview,
   draftFromTrades,
   onConsumedDraftTrades,
   openTarget,
@@ -105,6 +102,26 @@ export function JournalFeed({
   const [localLoading, setLocalLoading] = useState(() => controlledEntries === undefined);
   const [localErr, setLocalErr] = useState('');
   const [hoveredDay, setHoveredDay] = useState<HabitDay | null>(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const templatesRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!templatesOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (templatesRef.current && !templatesRef.current.contains(e.target as Node)) {
+        setTemplatesOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTemplatesOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [templatesOpen]);
 
   const isControlled = controlledEntries !== undefined;
   const entries = controlledEntries ?? localEntries;
@@ -246,7 +263,6 @@ export function JournalFeed({
   const curMonthName = new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   const monthTrades = useMemo(() => items.filter(t => t.closed && monthOf(t.closed) === curMonth), [items, curMonth]);
   const monthStats = useMemo(() => reviewStats(monthTrades), [monthTrades]);
-  const waitingReview = useMemo(() => monthTrades.filter(needsReview).length, [monthTrades]);
 
   const startMonthlyReview = () => {
     const topTrades = [...monthTrades].sort((a, b) => Math.abs(b.pnl) - Math.abs(a.pnl)).slice(0, 3);
@@ -470,41 +486,92 @@ export function JournalFeed({
           </p>
         </div>
         <div className={s.subPubActions}>
-          <button type="button" className={s.btnOutlineSm} onClick={() => startNewEntry(buildPreTradeDraft(account))}>
-            <Icon d={IC.edit} size={13} /> Pre-trade plan
-          </button>
+          <div ref={templatesRef} className={s.subTemplateWrap}>
+            <button
+              type="button"
+              className={s.btnOutlineSm}
+              aria-expanded={templatesOpen}
+              onClick={() => setTemplatesOpen(v => !v)}
+            >
+              <span>Templates</span>
+              <Icon d={IC.chevDown} size={13} style={{ transform: templatesOpen ? 'rotate(180deg)' : 'none' }} />
+            </button>
+            {templatesOpen && (
+              <div className={s.subTemplateMenu} role="menu" aria-label="Journal templates">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={s.subTemplateItem}
+                  onClick={() => {
+                    setTemplatesOpen(false);
+                    startNewEntry(buildPreTradeDraft(account));
+                  }}
+                >
+                  <span className={s.subTemplateTitle}>Pre-trade plan</span>
+                  <span className={s.subTemplateDesc}>Setup, invalidation &amp; sizing before entry</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={s.subTemplateItem}
+                  onClick={() => {
+                    setTemplatesOpen(false);
+                    startMonthlyReview();
+                  }}
+                >
+                  <span className={s.subTemplateTitle}>{curMonthName} review</span>
+                  <span className={s.subTemplateDesc}>
+                    {monthStats.count > 0
+                      ? `${monthStats.count} closed · ${Math.round(monthStats.winRate ?? 0)}% wins · ${dS(monthStats.pnl, true)}`
+                      : 'Monthly trade recap & reflection'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={s.subTemplateItem}
+                  onClick={() => {
+                    setTemplatesOpen(false);
+                    startLossToLesson();
+                  }}
+                >
+                  <span className={s.subTemplateTitle}>Loss → Lesson</span>
+                  <span className={s.subTemplateDesc}>Turn a losing trade into a repeatable rule</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={s.subTemplateItem}
+                  onClick={() => {
+                    setTemplatesOpen(false);
+                    startCashflowLetter();
+                  }}
+                >
+                  <span className={s.subTemplateTitle}>Cash-Flow Letter</span>
+                  <span className={s.subTemplateDesc}>Monthly runway, assets &amp; savings check-in</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={s.subTemplateItem}
+                  onClick={() => {
+                    setTemplatesOpen(false);
+                    startMoneyScripts();
+                  }}
+                >
+                  <span className={s.subTemplateTitle}>Money Scripts</span>
+                  <span className={s.subTemplateDesc}>Reflect on inherited habits &amp; beliefs</span>
+                </button>
+              </div>
+            )}
+          </div>
           <button type="button" className={s.btnPrimarySm} onClick={() => startNewEntry()}>
             <Icon d={IC.plus} size={14} /> New entry
           </button>
         </div>
       </header>
 
-      {/* Feature #1: 1-tap Journal Today's Session shortcut when unjournaled trades exist today */}
-      {todayUnjournaled.length > 0 && todaySummary && (
-        <div className={s.subTodayCard}>
-          <div className={s.subTodayMeta}>
-            <strong>
-              {todayUnjournaled.length} unjournaled {todayUnjournaled.length === 1 ? 'trade' : 'trades'} today
-            </strong>
-            <span className={s.caption}>
-              {todayTickers}
-              {' · '}
-              <strong style={{ color: plInk(todaySummary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
-                {todaySummary.hasPerp && !todaySummary.hasManual ? usd(todaySummary.netPnlUsd, true) : dS(todaySummary.netPnl, true)}
-              </strong>
-            </span>
-          </div>
-          <button
-            type="button"
-            className={s.btnPrimarySm}
-            onClick={() => startNewEntry(buildTradeJournalDraft(todayUnjournaled, dS))}
-          >
-            <Icon d={IC.edit} size={13} /> Journal today
-          </button>
-        </div>
-      )}
-
-      {/* Feature #5: GitHub-style Daily Investing Habit Grid (Digital entries + Paper check-in) */}
+      {/* Unified Habit Grid + Today's Unjournaled Trades Nudge */}
       <section className={s.subHabitCard} aria-label="Daily investing journal habit">
         <div className={s.subHabitHead}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -528,14 +595,19 @@ export function JournalFeed({
 
         <div className={s.subHabitScroll}>
           <div className={s.subHabitInner}>
-            <div className={s.subHabitMonths} style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, 11px)` }}>
+            <div className={s.subHabitMonths} style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(11px, 1fr))` }}>
               {habit.months.map(m => (
                 <span key={`${m.label}-${m.col}`} className={s.subHabitMonthLbl} style={{ gridColumnStart: m.col + 1 }}>
                   {m.label}
                 </span>
               ))}
             </div>
-            <div className={s.subHabitGrid} role="grid" aria-label="16-week journal activity">
+            <div
+              className={s.subHabitGrid}
+              style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(11px, 1fr))` }}
+              role="grid"
+              aria-label="Journal activity heatmap"
+            >
               {habit.weeks.map((week, wi) => (
                 <div key={wi} className={s.subHabitCol}>
                   {week.map(day => {
@@ -599,66 +671,31 @@ export function JournalFeed({
             </>
           )}
         </div>
-      </section>
 
-      {/* Current portfolio quick summary inside Journal */}
-      {portfolioBar && (portfolioBar.total > 0 || portfolioBar.openCount > 0) && (
-        <div className={s.invJournalPortBar}>
-          <div className={s.invJournalPortStats}>
-            <span>
-              <span className={s.invJournalPortLbl}>Portfolio </span>
-              <strong>{dS(portfolioBar.total)}</strong>
-              <span className={s.invJournalPortLbl}> ({portfolioBar.openCount} open)</span>
-            </span>
-            {portfolioBar.dayDelta != null && (
-              <span style={{ color: plInk(portfolioBar.dayDelta), fontWeight: 600 }}>
-                Today {dS(portfolioBar.dayDelta, true)} ({fmtPct(portfolioBar.dayDeltaPct ?? 0)})
+        {todayUnjournaled.length > 0 && todaySummary && (
+          <div className={s.subHabitTodayRow}>
+            <span className={s.subTodayMeta}>
+              <strong>
+                {todayUnjournaled.length} unjournaled {todayUnjournaled.length === 1 ? 'trade' : 'trades'} today
+              </strong>
+              <span className={s.caption}>
+                {todayTickers}
+                {' · '}
+                <strong style={{ color: plInk(todaySummary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
+                  {todaySummary.hasPerp && !todaySummary.hasManual ? usd(todaySummary.netPnlUsd, true) : dS(todaySummary.netPnl, true)}
+                </strong>
               </span>
-            )}
-            <span style={{ color: plInk(portfolioBar.upl), fontWeight: 600 }}>
-              Open P/L {dS(portfolioBar.upl, true)}
             </span>
-          </div>
-          <button type="button" className={s.btnOutlineSm} onClick={portfolioBar.onOpenPortfolio}>
-            Portfolio &amp; history <Icon d={IC.arrowRight} size={13} />
-          </button>
-        </div>
-      )}
-
-      {/* Compact Monthly Trade Recap Strip */}
-      {monthStats.count > 0 && (
-        <div className={s.subRecapBar}>
-          <span>
-            <strong>{curMonthName}:</strong> {monthStats.count} closed {monthStats.count === 1 ? 'trade' : 'trades'},{' '}
-            {Math.round(monthStats.winRate ?? 0)}% wins,{' '}
-            <strong style={{ color: plInk(monthStats.pnl) }}>{dS(monthStats.pnl, true)}</strong>
-          </span>
-          <span className={s.subRecapActions}>
-            {waitingReview > 0 && onReview && (
-              <button type="button" className={s.textBtnSm} onClick={onReview}>
-                Review {waitingReview} waiting
-              </button>
-            )}
-            <button type="button" className={s.btnOutlineSm} onClick={startMonthlyReview}>
-              <Icon d={IC.edit} size={13} /> Write monthly review
+            <button
+              type="button"
+              className={s.btnPrimarySm}
+              onClick={() => startNewEntry(buildTradeJournalDraft(todayUnjournaled, dS))}
+            >
+              <Icon d={IC.edit} size={13} /> Journal today
             </button>
-          </span>
-        </div>
-      )}
-
-      {/* Guided Rich Dad & Behavioral Reflection Starters */}
-      <div className={s.subTagFilterRow} role="group" aria-label="Guided reflection templates">
-        <span style={{ fontSize: 12, color: C.textMuted, fontWeight: 600, alignSelf: 'center', marginRight: 2 }}>Templates:</span>
-        <button type="button" className={s.subTagChip} onClick={startCashflowLetter}>
-          + Cash-Flow Letter
-        </button>
-        <button type="button" className={s.subTagChip} onClick={startMoneyScripts}>
-          + Money Scripts
-        </button>
-        <button type="button" className={s.subTagChip} onClick={startLossToLesson}>
-          + Loss → Lesson
-        </button>
-      </div>
+          </div>
+        )}
+      </section>
 
       {/* Search & Filter Bar */}
       {entries.length > 0 && (
@@ -676,19 +713,24 @@ export function JournalFeed({
               </button>
             )}
           </div>
-          <label className={s.subSearch}>
-            <Icon d={IC.search} size={14} color={C.textMuted} />
+          <label className={s.subPickerSearch} style={{ flex: '0 1 230px' }}>
+            <Icon d={IC.search} size={13} color={C.textMuted} />
             <input
               value={query}
               onChange={e => setQuery(e.target.value)}
               placeholder="Search entries…"
               aria-label="Search journal entries"
             />
+            {query && (
+              <button type="button" className={s.subPickerSearchClear} aria-label="Clear search" onClick={() => setQuery('')}>
+                <Icon d={IC.close} size={11} />
+              </button>
+            )}
           </label>
         </div>
       )}
 
-      {allTags.length > 0 && (
+      {allTags.length >= 2 && (
         <div className={s.subTagFilterRow}>
           <button
             type="button"

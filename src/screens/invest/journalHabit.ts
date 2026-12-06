@@ -57,7 +57,7 @@ export function buildJournalHabitGrid(
   paperDates: readonly string[],
   opts?: { weeks?: number; now?: Date },
 ): JournalHabitGrid {
-  const numWeeks = Math.max(4, opts?.weeks ?? 16);
+  const numWeeks = Math.max(4, opts?.weeks ?? 34);
   const now = opts?.now ?? new Date();
   const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const todayIso = localIsoDate(todayMid);
