@@ -54,6 +54,24 @@ const LOCAL_ENTRIES_KEY = 'journal_entries_v1';
 const LOCAL_COMMENTS_KEY = 'journal_comments_v1';
 const LOCAL_DRAFT_BACKUPS_KEY = 'journal_draft_backups_v1';
 
+// In-memory session cache (stale-while-revalidate) so tab switches never re-flash "Loading your journal".
+let entriesCache: JournalEntry[] | null = null;
+
+/** Returns previously loaded journal entries in this session, or null before the first fetch. */
+export function getCachedJournalEntries(): JournalEntry[] | null {
+  return entriesCache;
+}
+
+/** Updates the in-memory journal entries cache cleanly (e.g. after optimistic mutations). */
+export function primeJournalEntriesCache(entries: JournalEntry[]): void {
+  entriesCache = entries;
+}
+
+/** Clears the in-memory journal entries cache. */
+export function clearJournalEntriesCache(): void {
+  entriesCache = null;
+}
+
 export const newJournalId = (prefix = 'je') =>
   `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -765,6 +783,7 @@ export async function listJournalEntries(): Promise<JournalEntry[]> {
 
   const { merged, staleBackupIds } = mergeEntriesWithDraftBackups(fetched, readDraftBackups());
   for (const staleId of staleBackupIds) clearDraftBackup(staleId);
+  entriesCache = merged;
   return merged;
 }
 
@@ -784,6 +803,16 @@ export async function saveJournalEntry(entry: JournalEntry): Promise<JournalEntr
     else list.unshift(next);
     writeLocal(LOCAL_ENTRIES_KEY, list);
     clearDraftBackup(next.id);
+    if (entriesCache) {
+      const cIdx = entriesCache.findIndex(x => x.id === next.id);
+      if (cIdx >= 0) {
+        const updated = [...entriesCache];
+        updated[cIdx] = { ...next, commentCount: entriesCache[cIdx].commentCount ?? next.commentCount ?? 0 };
+        entriesCache = updated;
+      } else {
+        entriesCache = [next, ...entriesCache];
+      }
+    }
     return next;
   }
 
@@ -810,7 +839,18 @@ export async function saveJournalEntry(entry: JournalEntry): Promise<JournalEntr
     .single();
   if (error) throw new Error(error.message);
   clearDraftBackup(next.id);
-  return toEntry(data as EntryRow, entry.commentCount ?? 0);
+  const savedEntry = toEntry(data as EntryRow, entry.commentCount ?? 0);
+  if (entriesCache) {
+    const cIdx = entriesCache.findIndex(x => x.id === savedEntry.id);
+    if (cIdx >= 0) {
+      const updated = [...entriesCache];
+      updated[cIdx] = { ...savedEntry, commentCount: entriesCache[cIdx].commentCount ?? savedEntry.commentCount ?? 0 };
+      entriesCache = updated;
+    } else {
+      entriesCache = [savedEntry, ...entriesCache];
+    }
+  }
+  return savedEntry;
 }
 
 /** Delete a journal entry (its comments cascade-delete in Supabase). */
@@ -825,11 +865,13 @@ export async function deleteJournalEntry(id: string): Promise<void> {
       readLocal<JournalComment[]>(LOCAL_COMMENTS_KEY, []).filter(x => x.entryId !== id),
     );
     clearDraftBackup(id);
+    if (entriesCache) entriesCache = entriesCache.filter(x => x.id !== id);
     return;
   }
   const { error } = await supabase.from('journal_entries').delete().eq('id', id);
   if (error) throw new Error(error.message);
   clearDraftBackup(id);
+  if (entriesCache) entriesCache = entriesCache.filter(x => x.id !== id);
 }
 
 /** Fetch comments/reflections for one entry (oldest first, like a Substack thread). */

@@ -21,12 +21,14 @@
         overflow: hidden;
         display: grid;
         place-items: center;
-        background: #f7f4ec;
+        background:
+          radial-gradient(ellipse 68% 54% at 50% 42%, rgba(181, 96, 64, 0.08), transparent 72%),
+          #f7f4ec;
         color: #1f1d1a;
       }
       .boot-init-ring {
-        width: 96px;
-        height: 96px;
+        width: 94px;
+        height: 94px;
         border-radius: 50%;
         display: grid;
         place-items: center;
@@ -41,7 +43,9 @@
       }
       @media (prefers-color-scheme: dark) {
         :root:not([data-theme='light']) #boot-init {
-          background: #1c1b18;
+          background:
+            radial-gradient(ellipse 68% 54% at 50% 42%, rgba(206, 123, 93, 0.1), transparent 72%),
+            #1c1b18;
           color: #eae4d7;
         }
         :root:not([data-theme='light']) .boot-init-ring {
@@ -51,7 +55,9 @@
         }
       }
       :root[data-theme='dark'] #boot-init {
-        background: #1c1b18;
+        background:
+          radial-gradient(ellipse 68% 54% at 50% 42%, rgba(206, 123, 93, 0.1), transparent 72%),
+          #1c1b18;
         color: #eae4d7;
       }
       :root[data-theme='dark'] .boot-init-ring {

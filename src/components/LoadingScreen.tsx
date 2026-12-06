@@ -5,6 +5,9 @@ import { IC, Icon } from './Icon';
 import { getBootReflections, pickBootReflection, readBootHint } from '../lib/bootHint';
 import type { BootDestination, BootSyncState } from '../lib/data';
 import { useIsPhone } from '../lib/media';
+import { parseJournalHash } from '../screens/invest/journalRoute';
+
+const BOOTED_SESSION_KEY = 'maxie.bootedOnce';
 
 const MAX_PROGRESS_MS = 5500;
 const PORTAL_REVEAL_DELAY_MS = 240;
@@ -100,6 +103,7 @@ export function LoadingScreen({
   const whisperTimer = useRef<number | null>(null);
   const bloomTimer = useRef<number | null>(null);
   const wasReadyRef = useRef(false);
+  const lastInteractRef = useRef(0);
   const enterTimers = useRef<number[]>([]);
 
   void preloadDone;
@@ -146,6 +150,12 @@ export function LoadingScreen({
       const doneCb = skip ? onSkipSync ?? onEnter : onEnter;
       if (!doneCb) return;
 
+      try {
+        sessionStorage.setItem(BOOTED_SESSION_KEY, '1');
+      } catch {
+        /* ignore */
+      }
+
       const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       setEnteringPortal(true);
       setWhisper(null);
@@ -184,6 +194,25 @@ export function LoadingScreen({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [allReady, enteringPortal, onEnter, launchEnterAnimation]);
+
+  // Smoothly auto-enter once ready (fast on reloads or #journal/... deep links; pauses if actively petting/reading quotes).
+  useEffect(() => {
+    if (!allReady || enteringPortal || !onEnter) return;
+    const isDeepLink = typeof window !== 'undefined' && parseJournalHash(window.location.hash).isJournal;
+    let isRepeatSession = false;
+    try {
+      isRepeatSession = sessionStorage.getItem(BOOTED_SESSION_KEY) === '1';
+    } catch {
+      /* ignore */
+    }
+    const baseDelay = isDeepLink || isRepeatSession ? 180 : 800;
+    const interactWait = lastInteractRef.current ? Math.max(0, 1800 - (Date.now() - lastInteractRef.current)) : 0;
+    const waitMs = Math.max(baseDelay, interactWait);
+    const t = window.setTimeout(() => {
+      launchEnterAnimation(false, 'summary');
+    }, waitMs);
+    return () => window.clearTimeout(t);
+  }, [allReady, enteringPortal, onEnter, launchEnterAnimation, petCount, refIdx]);
 
   useEffect(
     () => () => {
@@ -254,7 +283,7 @@ export function LoadingScreen({
           ? `${imp} struk baru masuk, semua siap`
           : `${imp} new ${imp === 1 ? 'receipt' : 'receipts'} synced, all set`;
       }
-      return id ? 'Semua siap — masuk kapan saja' : 'All set — ready when you are';
+      return id ? 'Semua siap — masuk…' : 'All set — entering…';
     }
     if (bootSync.phase === 'syncing') {
       return id ? 'Mengecek email struk terbaru…' : 'Checking your inbox for new receipts…';
@@ -269,6 +298,7 @@ export function LoadingScreen({
     (e: React.MouseEvent | React.KeyboardEvent) => {
       e.stopPropagation();
       if (enteringPortal) return;
+      lastInteractRef.current = Date.now();
       const next = petCount + 1;
       setPetCount(next);
       setBooping(true);
@@ -309,6 +339,7 @@ export function LoadingScreen({
     (e: React.MouseEvent) => {
       e.stopPropagation();
       if (enteringPortal || reflections.length <= 1) return;
+      lastInteractRef.current = Date.now();
       setRefIdx(i => (i + 1) % reflections.length);
     },
     [reflections.length, enteringPortal],

@@ -1,11 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
+import { JournalEditorSkeleton, JournalFeedSkeleton } from '../../components/LoadingPrimitives';
 import { Logo } from '../../components/Logo';
 import {
   deleteJournalEntry,
   excerptOf,
   extractLinkedTradeIds,
+  getCachedJournalEntries,
   hasDraftBackup,
   isPreTradeEntry,
   leadImageOf,
@@ -105,8 +107,12 @@ export function JournalFeed({
   onConsumedOpenTarget,
 }: Props) {
   const { settings, update, short } = useSettings();
-  const [localEntries, setLocalEntries] = useState<JournalEntry[]>([]);
-  const [localLoading, setLocalLoading] = useState(() => controlledEntries === undefined);
+  const [localEntries, setLocalEntries] = useState<JournalEntry[]>(() =>
+    controlledEntries === undefined ? getCachedJournalEntries() ?? [] : [],
+  );
+  const [localLoading, setLocalLoading] = useState(
+    () => controlledEntries === undefined && getCachedJournalEntries() === null,
+  );
   const [localErr, setLocalErr] = useState('');
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const templatesRef = useRef<HTMLDivElement>(null);
@@ -200,7 +206,7 @@ export function JournalFeed({
   useEffect(() => {
     if (isControlled) return;
     let alive = true;
-    setLocalLoading(true);
+    if (getCachedJournalEntries() === null) setLocalLoading(true);
     setLocalErr('');
     listJournalEntries()
       .then(list => {
@@ -606,7 +612,7 @@ export function JournalFeed({
   const editTarget = draftEntry ?? activeEntry;
   if (mode === 'edit' && editTarget) {
     return (
-      <Suspense fallback={<div style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 13.5 }}>Loading editor…</div>}>
+      <Suspense fallback={<JournalEditorSkeleton />}>
         <JournalEditor
           key={editTarget.id}
           initial={editTarget}
@@ -821,9 +827,7 @@ export function JournalFeed({
 
       {/* Feed List */}
       {loading ? (
-        <p className={s.caption} style={{ padding: '24px 0', textAlign: 'center' }}>
-          Loading your journal…
-        </p>
+        <JournalFeedSkeleton />
       ) : filtered.length === 0 ? (
         <div className={s.subEmpty}>
           <Logo size={42} mood="happy" />
@@ -861,7 +865,7 @@ export function JournalFeed({
           )}
         </div>
       ) : (
-        <div className={s.subFeedList}>
+        <div className={`${s.subFeedList} ${s.fadeReveal}`}>
           {filtered.map(entry => {
             const meta = entryMetaById.get(entry.id);
             if (!meta) return null;

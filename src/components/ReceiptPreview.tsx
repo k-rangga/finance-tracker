@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import s from '../styles/ui.module.css';
+import { ReceiptSkeleton } from './LoadingPrimitives';
 import { Modal } from './ui';
 import { backend, type Receipt, type ReceiptFile } from '../lib/backend';
 import { receiptUrl } from '../lib/receipt';
@@ -57,11 +58,11 @@ export function ReceiptPreview({ txId, receipt, title, onClose }: Props) {
         {error ? (
           <span style={{ color: 'var(--red-ink)', fontSize: 14 }}>Couldn't load the receipt: {error}</span>
         ) : !src ? (
-          <span style={{ color: C.textMuted, fontSize: 14 }}>Loading receipt…</span>
+          <ReceiptSkeleton />
         ) : isImage ? (
-          <img src={src} alt={`Receipt: ${receipt.name}`} />
+          <img src={src} alt={`Receipt: ${receipt.name}`} className={s.fadeReveal} />
         ) : (
-          <iframe src={src} title={`Receipt: ${receipt.name}`} />
+          <iframe src={src} title={`Receipt: ${receipt.name}`} className={s.fadeReveal} />
         )}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 13, color: C.textMuted }}>

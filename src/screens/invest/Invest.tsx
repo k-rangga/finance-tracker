@@ -11,9 +11,11 @@ import { fetchQuotes } from '../../lib/backend';
 import {
   attachTradesToBody,
   deleteJournalEntry,
+  getCachedJournalEntries,
   hasDraftBackup,
   isPreTradeEntry,
   listJournalEntries,
+  primeJournalEntriesCache,
   saveJournalEntry,
   type JournalEntry,
 } from '../../lib/journal';
@@ -112,26 +114,26 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
   const hl = usePerps();
   const items = useMemo(() => allTrades(P, journal, hl.trades, hl.notes, settings.fxRate), [P, journal, hl.trades, hl.notes, settings.fxRate]);
 
-  // Lift Journal entries into Invest so Trades & Journal stay bidirectionally linked with instant backlinks.
-  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
-  const [journalLoading, setJournalLoading] = useState(true);
+  // Lift Journal entries into Invest with session cache so tab switching never re-flashes loading.
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>(() => getCachedJournalEntries() ?? []);
+  const [journalLoading, setJournalLoading] = useState(() => getCachedJournalEntries() === null);
   const [journalErr, setJournalErr] = useState('');
 
   const handleJournalSaved = useCallback((saved: JournalEntry) => {
     setJournalEntries(prev => {
       const idx = prev.findIndex(x => x.id === saved.id);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = { ...saved, commentCount: prev[idx].commentCount ?? saved.commentCount ?? 0 };
-        return next;
-      }
-      return [saved, ...prev];
+      const next =
+        idx >= 0
+          ? prev.map((x, i) => (i === idx ? { ...saved, commentCount: x.commentCount ?? saved.commentCount ?? 0 } : x))
+          : [saved, ...prev];
+      primeJournalEntriesCache(next);
+      return next;
     });
   }, []);
 
   useEffect(() => {
     let alive = true;
-    setJournalLoading(true);
+    if (getCachedJournalEntries() === null) setJournalLoading(true);
     setJournalErr('');
     listJournalEntries()
       .then(list => {
@@ -162,11 +164,19 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
 
   const handleJournalDeleted = useCallback(async (id: string) => {
     await deleteJournalEntry(id);
-    setJournalEntries(prev => prev.filter(x => x.id !== id));
+    setJournalEntries(prev => {
+      const next = prev.filter(x => x.id !== id);
+      primeJournalEntriesCache(next);
+      return next;
+    });
   }, []);
 
   const handleJournalCommentCount = useCallback((entryId: string, count: number) => {
-    setJournalEntries(prev => prev.map(x => (x.id === entryId ? { ...x, commentCount: count } : x)));
+    setJournalEntries(prev => {
+      const next = prev.map(x => (x.id === entryId ? { ...x, commentCount: count } : x));
+      primeJournalEntriesCache(next);
+      return next;
+    });
   }, []);
 
   const entriesByTradeKey = useMemo(() => buildEntriesByTradeKey(journalEntries), [journalEntries]);
@@ -319,7 +329,7 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
   const refresh = () => (perps ? void hl.sync() : void refreshPrices());
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className={s.fadeReveal} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Current portfolio & daily history, account trades, editorial journal, and insights. */}
       <div className={s.invHead}>
         {(view === 'trades' || view === 'insights') && (

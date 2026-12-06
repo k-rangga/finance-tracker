@@ -2,15 +2,18 @@ import assert from 'node:assert/strict';
 import {
   attachTradesToBody,
   bodyToEditorHtml,
+  clearJournalEntriesCache,
   composeBodyWithLeadingTrades,
   excerptOf,
   extractLinkedTradeIds,
+  getCachedJournalEntries,
   hasJournalContent,
   isPreTradeEntry,
   JOURNAL_IMG_PREFIX,
   leadImageOf,
   mergeEntriesWithDraftBackups,
   parseJournalBlocks,
+  primeJournalEntriesCache,
   readingTimeMinutes,
   removeTradeFromBody,
   splitLeadingTrades,
@@ -627,4 +630,30 @@ test('nested bullet and ordered lists round-trip cleanly between TipTap JSON, Ma
       'Second confirmation',
     ]);
   }
+});
+
+test('getCachedJournalEntries, primeJournalEntriesCache, and clearJournalEntriesCache manage session cache', () => {
+  clearJournalEntriesCache();
+  assert.equal(getCachedJournalEntries(), null);
+
+  const sample: JournalEntry = {
+    id: 'je_cached_1',
+    account: 'all',
+    title: 'Cached note',
+    subtitle: '',
+    body: 'Instant render on tab switch.',
+    coverPath: null,
+    tags: [],
+    status: 'published',
+    createdAt: '2026-12-06T12:00:00Z',
+    updatedAt: '2026-12-06T12:00:00Z',
+    commentCount: 1,
+  };
+
+  primeJournalEntriesCache([sample]);
+  assert.equal(getCachedJournalEntries()?.length, 1);
+  assert.equal(getCachedJournalEntries()?.[0].id, 'je_cached_1');
+
+  clearJournalEntriesCache();
+  assert.equal(getCachedJournalEntries(), null);
 });

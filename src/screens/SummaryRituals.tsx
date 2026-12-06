@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent } from 'react';
 import s from '../styles/ui.module.css';
 import { IC, Icon } from '../components/Icon';
+import { StoryLoadingOverlay } from '../components/LoadingPrimitives';
 import { Logo } from '../components/Logo';
 import { categoryByName, SAVINGS_TARGET_PCT } from '../data/categories';
 import { isEverydaySpend, type Budget, type TxView } from '../lib/budget';
@@ -1038,7 +1039,13 @@ export function CycleStoryModal({
         aria-label={isId ? 'Cerita siklusmu' : 'Story of your cycle'}
       >
         {/* Full-bleed interactive Three.js 3D viewport matching live daytime & weather */}
-        <Suspense fallback={<div className={s.storyCanvasStage} style={{ background: dayBackdropCss(dayPhase) }} />}>
+        <Suspense
+          fallback={
+            <div className={s.storyCanvasStage} style={{ background: dayBackdropCss(dayPhase) }}>
+              <StoryLoadingOverlay label={isId ? 'Menyiapkan lembah Maxie…' : 'Preparing Maxie’s valley…'} progress={0.14} />
+            </div>
+          }
+        >
           <LazyCycleStoryCanvas
             key={`${dayPhase}-${atmosphere.weather}-${vignetteMeta.isChristmas}`}
             chapter={idx}

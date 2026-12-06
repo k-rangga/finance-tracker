@@ -1,6 +1,7 @@
 import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
+import { ReflectionsSkeleton } from '../../components/LoadingPrimitives';
 import { Dot } from '../../components/ui';
 import {
   addJournalComment,
@@ -84,7 +85,7 @@ export function JournalImage({
     <img
       src={url}
       alt={alt}
-      className={className}
+      className={className ? `${className} ${s.fadeReveal}` : s.fadeReveal}
       loading="lazy"
       onError={() => setFailed(true)}
       onClick={onClick ? () => onClick(url) : undefined}
@@ -1089,9 +1090,9 @@ export function JournalReader({
         )}
 
         {loadingComments ? (
-          <p className={s.caption}>Loading reflections…</p>
+          <ReflectionsSkeleton />
         ) : comments.length > 0 ? (
-          <div className={s.subCommentList}>
+          <div className={`${s.subCommentList} ${s.fadeReveal}`}>
             {comments.map(c => (
               <div key={c.id} className={s.subCommentItem} data-kind={c.kind}>
                 {editingId === c.id ? (

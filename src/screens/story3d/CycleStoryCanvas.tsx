@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import s from '../../styles/ui.module.css';
+import { StoryLoadingOverlay } from '../../components/LoadingPrimitives';
 import type { WeatherMood } from '../../lib/atmosphere';
 import {
   dayBackdropCss,
@@ -215,22 +215,7 @@ export function CycleStoryCanvas({
               transition: 'opacity 180ms ease-out',
             }}
           />
-          {!ready && (
-            <div className={s.storyLoadingWrap} role="status" aria-live="polite">
-              <div className={s.storyLoadingPill}>
-                <span className={s.storyLoadingSpinner} aria-hidden="true" />
-                <div className={s.storyLoadingMeta}>
-                  <span className={s.storyLoadingText}>{loadingLabel}</span>
-                  <div className={s.storyLoadingTrack} aria-hidden="true">
-                    <div
-                      className={s.storyLoadingFill}
-                      style={{ transform: `scaleX(${Math.max(0.08, Math.min(1, progress))})` }}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+          {!ready && <StoryLoadingOverlay label={loadingLabel} progress={progress} />}
         </>
       )}
     </div>

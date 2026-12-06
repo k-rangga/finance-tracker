@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import s from './styles/ui.module.css';
 import { IC, Icon } from './components/Icon';
+import { LoadingPill, PortfolioSkeleton } from './components/LoadingPrimitives';
 import { Toast } from './components/ui';
 import { Logo } from './components/Logo';
 import { KEYS, ONBOARDING_STEP_KEY, storage } from './lib/storage';
@@ -26,11 +27,30 @@ import { chargesBySub, subscriptionBills, subState, suggestSubscriptions } from 
 import { CategoryDialog } from './components/CategoryDialog';
 import { computePortfolio, effectiveTrade } from './screens/invest/model';
 
-const Invest = lazy(() => import('./screens/invest/Invest').then(m => ({ default: m.Invest })));
-const Chat = lazy(() => import('./components/Chat').then(m => ({ default: m.Chat })));
-const SettingsDialog = lazy(() => import('./components/SettingsDialog').then(m => ({ default: m.SettingsDialog })));
-const GmailDialog = lazy(() => import('./components/GmailDialog').then(m => ({ default: m.GmailDialog })));
-const OnboardingWizard = lazy(() => import('./components/OnboardingWizard').then(m => ({ default: m.OnboardingWizard })));
+const loadInvest = () => import('./screens/invest/Invest');
+const loadChat = () => import('./components/Chat');
+const loadSettings = () => import('./components/SettingsDialog');
+const loadGmail = () => import('./components/GmailDialog');
+const loadOnboarding = () => import('./components/OnboardingWizard');
+
+const preloadInvest = () => {
+  void loadInvest();
+};
+const preloadChat = () => {
+  void loadChat();
+};
+const preloadSettings = () => {
+  void loadSettings();
+};
+const preloadGmail = () => {
+  void loadGmail();
+};
+
+const Invest = lazy(() => loadInvest().then(m => ({ default: m.Invest })));
+const Chat = lazy(() => loadChat().then(m => ({ default: m.Chat })));
+const SettingsDialog = lazy(() => loadSettings().then(m => ({ default: m.SettingsDialog })));
+const GmailDialog = lazy(() => loadGmail().then(m => ({ default: m.GmailDialog })));
+const OnboardingWizard = lazy(() => loadOnboarding().then(m => ({ default: m.OnboardingWizard })));
 import {
   computeImpulseSummary,
   computePayYourselfFirstStreak,
@@ -577,7 +597,7 @@ export default function App() {
   if (phone && chat) {
     return (
       <PlansProvider value={plansCtx}>
-        <Suspense fallback={null}>
+        <Suspense fallback={<LoadingPill overlay delayed label="Opening Maxie…" />}>
           <Chat
             cycle={cycle}
             budget={budget}
@@ -610,14 +630,22 @@ export default function App() {
         </div>
         <nav className={s.navList}>
           {TABS.map(t => (
-            <button key={t.key} type="button" className={tab === t.key ? s.navItemActive : s.navItem} aria-current={tab === t.key ? 'page' : undefined} onClick={() => setTab(t.key)}>
+            <button
+              key={t.key}
+              type="button"
+              className={tab === t.key ? s.navItemActive : s.navItem}
+              aria-current={tab === t.key ? 'page' : undefined}
+              onMouseEnter={t.key === 'invest' ? preloadInvest : undefined}
+              onFocus={t.key === 'invest' ? preloadInvest : undefined}
+              onClick={() => setTab(t.key)}
+            >
               <Icon d={t.icon} size={18} />
               <span>{t.label}</span>
             </button>
           ))}
         </nav>
         <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <button type="button" className={s.navItem} onClick={() => setSettingsOpen(true)}>
+          <button type="button" className={s.navItem} onMouseEnter={preloadSettings} onFocus={preloadSettings} onClick={() => setSettingsOpen(true)}>
             <Icon d={IC.settings} size={18} />
             <span>Settings</span>
           </button>
@@ -633,6 +661,8 @@ export default function App() {
               type="button"
               className={tab === t.key ? s.railBtnActive : s.railBtn}
               aria-current={tab === t.key ? 'page' : undefined}
+              onMouseEnter={t.key === 'invest' ? preloadInvest : undefined}
+              onFocus={t.key === 'invest' ? preloadInvest : undefined}
               onClick={() => setTab(t.key)}
               title={t.label}
               aria-label={t.label}
@@ -645,7 +675,7 @@ export default function App() {
           <button type="button" className={`${s.railBtn} ${s.expandOnly}`} onClick={() => setNav(false)} title="Expand sidebar" aria-label="Expand sidebar">
             <Icon d={IC.chevRight} size={20} />
           </button>
-          <button type="button" className={s.railBtn} onClick={() => setSettingsOpen(true)} title="Settings" aria-label="Settings">
+          <button type="button" className={s.railBtn} onMouseEnter={preloadSettings} onFocus={preloadSettings} onClick={() => setSettingsOpen(true)} title="Settings" aria-label="Settings">
             <Icon d={IC.settings} size={20} />
           </button>
         </div>
@@ -660,6 +690,8 @@ export default function App() {
             className={tab === t.key ? s.bottomBtnActive : s.bottomBtn}
             aria-label={t.label}
             aria-current={tab === t.key ? 'page' : undefined}
+            onMouseEnter={t.key === 'invest' ? preloadInvest : undefined}
+            onFocus={t.key === 'invest' ? preloadInvest : undefined}
             onClick={() => {
               if (tab !== t.key) haptic('tick', settings.quietMode);
               setTab(t.key);
@@ -708,7 +740,15 @@ export default function App() {
               {cycle.daysLeft <= 2 && budget.spent <= budget.budget ? ' — finishing strong' : ''}
             </span>
             <div className={s.headerActions}>
-              <button type="button" className={s.chip} onClick={() => setChat({})} aria-label="Ask Maxie" title="Ask Maxie about your spending (⌘K / Ctrl+K)">
+              <button
+                type="button"
+                className={s.chip}
+                onMouseEnter={preloadChat}
+                onFocus={preloadChat}
+                onClick={() => setChat({})}
+                aria-label="Ask Maxie"
+                title="Ask Maxie about your spending (⌘K / Ctrl+K)"
+              >
                 <span className={s.purrMark} aria-hidden="true">
                   <Logo size={18} />
                 </span>
@@ -719,6 +759,8 @@ export default function App() {
                 className={`${s.chip} ${s.syncChip}`}
                 data-sync-state={syncBtn.state}
                 data-sync-tone={syncBtn.tone}
+                onMouseEnter={preloadGmail}
+                onFocus={preloadGmail}
                 onClick={() => setGmailOpen(true)}
                 title={syncBtn.detail}
                 aria-label={syncBtn.label}
@@ -728,7 +770,15 @@ export default function App() {
                 </span>
                 <span className={s.desktopOnly}>{syncBtn.label}</span>
               </button>
-              <button type="button" className={`${s.chip} ${s.mobileOnly}`} onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings">
+              <button
+                type="button"
+                className={`${s.chip} ${s.mobileOnly}`}
+                onMouseEnter={preloadSettings}
+                onFocus={preloadSettings}
+                onClick={() => setSettingsOpen(true)}
+                aria-label="Settings"
+                title="Settings"
+              >
                 <Icon d={IC.settings} size={14} />
               </button>
             </div>
@@ -834,7 +884,7 @@ export default function App() {
               </SavingsPlan>
             )}
             {tab === 'invest' && (
-              <Suspense fallback={<div style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 13.5 }}>Loading portfolio…</div>}>
+              <Suspense fallback={<PortfolioSkeleton />}>
                 <Invest cycle={cycle} wealth={wealth} budget={budget} impulse={impulse} />
               </Suspense>
             )}
@@ -843,7 +893,7 @@ export default function App() {
       </main>
 
       {!isBooting && (onboardingReplay || resumeOnboarding || (!onboardingDismissed && !settings.onboardingDone && txRows.length === 0 && !gmail.label_name)) && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<LoadingPill overlay delayed label="Preparing setup…" />}>
           <OnboardingWizard
             initialStep={resumeOnboarding ? 2 : 1}
             googleNotice={googleNotice}
@@ -856,7 +906,7 @@ export default function App() {
         </Suspense>
       )}
       {gmailOpen && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<LoadingPill overlay delayed label="Opening email sync…" />}>
           <GmailDialog
             notice={googleNotice}
             onClose={() => setGmailOpen(false)}
@@ -877,7 +927,7 @@ export default function App() {
         />
       )}
       {chat && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<LoadingPill overlay delayed label="Opening Maxie…" />}>
           <Chat
             cycle={cycle}
             budget={budget}
@@ -894,7 +944,7 @@ export default function App() {
         </Suspense>
       )}
       {settingsOpen && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<LoadingPill overlay delayed label="Opening settings…" />}>
           <SettingsDialog
             email={email}
             onClose={() => setSettingsOpen(false)}

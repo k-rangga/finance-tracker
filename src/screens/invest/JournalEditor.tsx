@@ -5,6 +5,7 @@ import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
+import { StockPhotoGridSkeleton } from '../../components/LoadingPrimitives';
 import {
   bodyToEditorHtml,
   clearDraftBackup,
@@ -1195,9 +1196,9 @@ export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, 
                     ))}
                   </div>
                   {stockLoading ? (
-                    <span className={s.caption}>Searching photos…</span>
+                    <StockPhotoGridSkeleton />
                   ) : stockResults.length > 0 ? (
-                    <div className={s.subStockGrid}>
+                    <div className={`${s.subStockGrid} ${s.fadeReveal}`}>
                       {stockResults.map(photo => (
                         <button
                           key={photo.url}
