@@ -11,13 +11,13 @@ import { LoadingScreen } from './components/LoadingScreen';
 import { applyTheme, getTheme } from './lib/theme';
 import { onVercel } from './lib/supabase';
 import { AuthGate, type AuthGateStatus } from './components/SignIn';
-import { preloadCycleStory } from './screens/story3d/preload';
+import { preloadCycleStoryLazy } from './screens/story3d/lazyPreload';
 
 // Before the first paint, so the page never flashes the other theme.
 applyTheme(getTheme());
 
 const BOOT_AT = Date.now();
-const MIN_LOAD_MS = 2800;
+const MIN_LOAD_MS = 1200;
 
 function Centered({ children }: { children: ReactNode }) {
   return (
@@ -45,7 +45,9 @@ function BootShell() {
       backend={backend}
       minLoadMs={MIN_LOAD_MS}
       bootAt={BOOT_AT}
-      preload={preloadCycleStory}
+      preload={preloadCycleStoryLazy}
+      maxPreloadMs={1600}
+      maxSyncMs={3500}
       onBootState={setDataBoot}
       failed={(msg, retry) => (
         <Centered>

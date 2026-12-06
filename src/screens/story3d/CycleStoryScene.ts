@@ -13,6 +13,8 @@ import {
 } from './terrain';
 import { createStoryTextures, type StoryTextureSet } from './textures';
 import type { WeatherMood } from '../../lib/atmosphere';
+import { dayBackdropCss, resolveDayPhase, type DayPhase } from './dayPhase';
+export { dayBackdropCss, resolveDayPhase, type DayPhase };
 import {
   createAlpineDeer,
   createCampCat,
@@ -126,7 +128,6 @@ import {
   type WildflowerPlacement,
 } from './kinematics';
 
-export type DayPhase = 'morning' | 'afternoon' | 'sunset' | 'night';
 export type MaxieReactionType = 'happyHop' | 'playBow' | 'happySpin' | 'headTilt' | 'pawShake';
 export type StoryWorldTapKind =
   | 'campfire'
@@ -141,27 +142,6 @@ export type StoryWorldTapKind =
   | 'boat';
 
 const ALL_REACTIONS: MaxieReactionType[] = ['happyHop', 'playBow', 'happySpin', 'headTilt', 'pawShake'];
-
-export function resolveDayPhase(hour: number): DayPhase {
-  if (hour >= 5 && hour < 12) return 'morning';
-  if (hour >= 12 && hour < 17) return 'afternoon';
-  if (hour >= 17 && hour < 19) return 'sunset';
-  return 'night';
-}
-
-/** Matching warm CSS sky backdrop shown immediately for zero-flash instant modal open. */
-export function dayBackdropCss(phase: DayPhase): string {
-  switch (phase) {
-    case 'morning':
-      return 'linear-gradient(180deg, #bfa68f 0%, #9b8f7e 55%, #3d352d 100%)';
-    case 'afternoon':
-      return 'linear-gradient(180deg, #b8baa8 0%, #9ca28e 55%, #3c3a32 100%)';
-    case 'sunset':
-      return 'linear-gradient(180deg, #c98d68 0%, #9e6e54 55%, #32251e 100%)';
-    case 'night':
-      return 'linear-gradient(180deg, #060914 0%, #0e1629 55%, #0c0b0e 100%)';
-  }
-}
 
 export interface StorySceneConfig {
   zeroDays: number;
@@ -538,7 +518,7 @@ export class CycleStoryScene {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
-  private envRT!: THREE.WebGLRenderTarget;
+  private envRT: THREE.WebGLRenderTarget | null = null;
   private textures!: StoryTextureSet;
 
   // Lights & Atmosphere
@@ -811,7 +791,8 @@ export class CycleStoryScene {
     }
     this.scene.add(this.sunLight, this.sunLight.target);
 
-    const hemiLight = new THREE.HemisphereLight(day.hemiSky, day.hemiGround, day.hemiIntensity);
+    const hemiIntensity = (this.isCompactDevice || this.isSoftwareGl) ? day.hemiIntensity * 1.24 : day.hemiIntensity;
+    const hemiLight = new THREE.HemisphereLight(day.hemiSky, day.hemiGround, hemiIntensity);
     this.scene.add(hemiLight);
 
     // 5. Responsive ResizeObserver
@@ -831,7 +812,7 @@ export class CycleStoryScene {
     this.finalizeSync();
   }
 
-  /** Build the 3D valley progressively across idle/animation frames so the UI stays 100% clickable at all times. */
+  /** Build the 3D valley progressively using a 12ms frame budget so fast devices open rapidly while slower phones stay 100% clickable. */
   public static async createAsync(
     container: HTMLElement,
     config: StorySceneConfig,
@@ -843,58 +824,60 @@ export class CycleStoryScene {
       const aborted = () => Boolean(opts?.signal?.aborted || scene.disposed);
       const day = DAY_LIGHTING[config.dayPhase];
       const chCam = CHAPTER_CAMERAS[scene.chapter];
+      let sliceStart = performance.now();
+
+      const maybeYield = async (force = false): Promise<boolean> => {
+        if (force || performance.now() - sliceStart >= 12) {
+          await yieldToBrowser();
+          sliceStart = performance.now();
+        }
+        return aborted();
+      };
 
       opts?.onProgress?.(0.12);
-      await yieldToBrowser();
-      if (aborted()) {
+      if (await maybeYield(true)) {
         scene.dispose();
         return null;
       }
 
       scene.initEnvironmentAndTextures(day);
       opts?.onProgress?.(0.26);
-      await yieldToBrowser();
-      if (aborted()) {
+      if (await maybeYield()) {
         scene.dispose();
         return null;
       }
 
       scene.initTerrainAndAtmosphere(day);
       opts?.onProgress?.(0.42);
-      await yieldToBrowser();
-      if (aborted()) {
+      if (await maybeYield()) {
         scene.dispose();
         return null;
       }
 
       const { pinePlacements, flowerPlacements } = scene.initForestAndFoliage();
       opts?.onProgress?.(0.56);
-      await yieldToBrowser();
-      if (aborted()) {
+      if (await maybeYield()) {
         scene.dispose();
         return null;
       }
 
       scene.initGroundAndProps(pinePlacements, flowerPlacements);
       opts?.onProgress?.(0.7);
-      await yieldToBrowser();
-      if (aborted()) {
+      if (await maybeYield()) {
         scene.dispose();
         return null;
       }
 
       scene.initLandmarksAndWildlife(day, chCam);
       opts?.onProgress?.(0.82);
-      await yieldToBrowser();
-      if (aborted()) {
+      if (await maybeYield()) {
         scene.dispose();
         return null;
       }
 
       scene.initCharactersAndInteraction(day);
       opts?.onProgress?.(0.92);
-      await yieldToBrowser();
-      if (aborted()) {
+      if (await maybeYield(true)) {
         scene.dispose();
         return null;
       }
@@ -918,15 +901,22 @@ export class CycleStoryScene {
   }
 
   private initEnvironmentAndTextures(day: DayLighting) {
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRT = pmrem.fromScene(roomEnv, 0.04);
-    this.scene.environment = this.envRT.texture;
-    this.scene.environmentIntensity = day.envIntensity;
-    roomEnv.dispose();
-    pmrem.dispose();
+    if (!this.isCompactDevice && !this.isSoftwareGl) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const roomEnv = new RoomEnvironment();
+      this.envRT = pmrem.fromScene(roomEnv, 0.04);
+      this.scene.environment = this.envRT.texture;
+      this.scene.environmentIntensity = day.envIntensity;
+      roomEnv.dispose();
+      pmrem.dispose();
+    } else {
+      // Skip 6-face PMREM cubemap bake on compact/mobile & software GL; use a fast warm bounce fill light instead.
+      const fillLight = new THREE.DirectionalLight(day.hemiSky, day.envIntensity * 0.65);
+      fillLight.position.set(-day.sunPos.x * 0.6, 9, -day.sunPos.z * 0.6);
+      this.scene.add(fillLight);
+    }
 
-    this.textures = createStoryTextures(this.renderer);
+    this.textures = createStoryTextures(this.renderer, this.isCompactDevice);
   }
 
   private initTerrainAndAtmosphere(day: DayLighting) {
@@ -1140,19 +1130,29 @@ export class CycleStoryScene {
     terrainMesh.receiveShadow = true;
     this.scene.add(terrainMesh);
 
-    // Mirror Lake PBR water plane with multi-octave ripple normals, depth tint & soft shoreline foam
-    const lakeGeo = new THREE.CircleGeometry(7.6, 48);
+    // Mirror Lake PBR water plane with multi-octave ripple normals, depth tint & soft shoreline foam.
+    // Compact/mobile uses lighter MeshStandardMaterial while desktop gets full clearcoat MeshPhysicalMaterial.
+    const lakeGeo = new THREE.CircleGeometry(7.6, this.isCompactDevice ? 36 : 48);
     lakeGeo.rotateX(-Math.PI / 2);
-    const lakeMat = new THREE.MeshPhysicalMaterial({
-      color: day.waterColor,
-      roughness: 0.14,
-      metalness: 0.12,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.1,
-      reflectivity: 0.85,
-      transparent: true,
-      opacity: 0.9,
-    });
+    const lakeMat =
+      this.isCompactDevice || this.isSoftwareGl
+        ? new THREE.MeshStandardMaterial({
+            color: day.waterColor,
+            roughness: 0.16,
+            metalness: 0.18,
+            transparent: true,
+            opacity: 0.9,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: day.waterColor,
+            roughness: 0.14,
+            metalness: 0.12,
+            clearcoat: 0.85,
+            clearcoatRoughness: 0.1,
+            reflectivity: 0.85,
+            transparent: true,
+            opacity: 0.9,
+          });
     const uniforms = this.waterUniforms;
     uniforms.uAmp.value = this.config.weather === 'rain' || this.config.weather === 'storm' ? 0.028 : 0.018;
     uniforms.uFoamColor.value.set(

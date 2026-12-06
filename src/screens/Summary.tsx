@@ -97,22 +97,23 @@ export function Summary({
 }: SummaryProps) {
   const { ofIncome, settings } = useSettings();
   const isBooting = useIsBooting();
+  const phone = useIsPhone();
   const id = toISO(cycle.start);
   const todayISO = toISO(cycle.today);
   const storyKey = `moneyTracker.storySeen.${todayISO}`;
   const [storyOpen, setStoryOpen] = useState(false);
   const [chartScope, setChartScope] = useState<ChartScope>('all');
 
-  // Open the 4-card Cycle Story pop-up gently on first visit of the day (after boot overlay exits; skipped in Quiet mode or empty cycles).
+  // Open the 4-card Cycle Story pop-up gently on desktop first visit of the day (kept user-initiated on phones so boot stays instant).
   useEffect(() => {
-    if (isBooting || settings.quietMode || b.txs.length === 0) return;
+    if (phone || isBooting || settings.quietMode || b.txs.length === 0) return;
     if (storage.getRaw(storyKey)) return;
     const t = setTimeout(() => {
       storage.setRaw(storyKey, '1');
       setStoryOpen(true);
     }, 320);
     return () => clearTimeout(t);
-  }, [isBooting, storyKey, settings.quietMode, b.txs.length]);
+  }, [phone, isBooting, storyKey, settings.quietMode, b.txs.length]);
 
   const target = ofIncome(SAVINGS_TARGET_PCT);
   const scrollToBills = () => document.getElementById('summary-bills')?.scrollIntoView({ behavior: 'smooth', block: 'start' });

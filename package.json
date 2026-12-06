@@ -27,6 +27,7 @@
     "test:boot": "esbuild src/lib/bootHint.test.ts --bundle --platform=node --format=esm --packages=external --define:import.meta.env='{}' --outfile=node_modules/.cache/bootHint.test.mjs --log-level=warning && node node_modules/.cache/bootHint.test.mjs",
     "test:cal": "esbuild src/lib/calendar.test.ts --bundle --platform=node --format=esm --packages=external --define:import.meta.env='{}' --outfile=node_modules/.cache/calendar.test.mjs --log-level=warning && node node_modules/.cache/calendar.test.mjs",
     "build:web": "tsc -b && tsc -p tsconfig.server.json && vite build",
+    "build:gas": "SINGLEFILE=1 tsc -b && SINGLEFILE=1 vite build",
     "test:server": "esbuild server/engine.test.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/engine.test.mjs --log-level=warning && node node_modules/.cache/engine.test.mjs",
     "test:pace": "esbuild src/lib/pace.test.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/pace.test.mjs --log-level=warning && node node_modules/.cache/pace.test.mjs",
     "test:journal": "esbuild src/lib/journal.test.ts --bundle --platform=node --format=esm --packages=external --define:import.meta.env='{}' --outfile=node_modules/.cache/journal.test.mjs --log-level=warning && node node_modules/.cache/journal.test.mjs"

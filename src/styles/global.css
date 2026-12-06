@@ -346,6 +346,9 @@
 html,
 body {
   margin: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   background-color: var(--bg);
   background-image: var(--ambient-glow);
   background-attachment: fixed;
@@ -359,8 +362,18 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 
+#root {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 /* iPhones zoom in when you tap a field with text under 16px, and stay zoomed: phones get 16px fields. */
 @media (max-width: 759px) {
+  html,
+  body {
+    background-attachment: scroll;
+  }
   input,
   textarea,
   select {

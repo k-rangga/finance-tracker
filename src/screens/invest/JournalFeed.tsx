@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { Logo } from '../../components/Logo';
@@ -17,8 +17,9 @@ import type { Budget } from '../../lib/budget';
 import { useSettings } from '../../lib/settings';
 import type { ImpulseSummary, WealthSnapshot } from '../../lib/wealth';
 import { JournalImage, JournalReader } from './JournalArticle';
-import { JournalEditor } from './JournalEditor';
 import { needsReview, reviewStats, SOURCE_NAME, type AnyTrade, type Source } from './trades';
+
+const JournalEditor = lazy(() => import('./JournalEditor').then(m => ({ default: m.JournalEditor })));
 
 type Props = {
   account: 'all' | Source;
@@ -348,22 +349,24 @@ export function JournalFeed({ account, items, dS, wealth, budget, impulse, portf
   // ---- Editor View ----
   if (mode === 'edit' && draftEntry) {
     return (
-      <JournalEditor
-        initial={draftEntry}
-        trades={items}
-        tradesById={tradesById}
-        dS={dS}
-        onSaved={handleSaved}
-        onClose={latest => {
-          const exists = entries.some(x => x.id === latest.id);
-          if (exists) {
-            setActiveId(latest.id);
-            setMode('read');
-          } else {
-            setMode('feed');
-          }
-        }}
-      />
+      <Suspense fallback={<div style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 13.5 }}>Loading editor…</div>}>
+        <JournalEditor
+          initial={draftEntry}
+          trades={items}
+          tradesById={tradesById}
+          dS={dS}
+          onSaved={handleSaved}
+          onClose={latest => {
+            const exists = entries.some(x => x.id === latest.id);
+            if (exists) {
+              setActiveId(latest.id);
+              setMode('read');
+            } else {
+              setMode('feed');
+            }
+          }}
+        />
+      </Suspense>
     );
   }
 

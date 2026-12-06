@@ -20,9 +20,10 @@ import {
 import { DEFAULT_INCOME, useSettings } from '../lib/settings';
 import { fmtShort, type Currency } from '../lib/format';
 import { onVercel, supabase } from '../lib/supabase';
+import { ONBOARDING_STEP_KEY } from '../lib/storage';
 import { C } from '../lib/tokens';
 
-export const ONBOARDING_STEP_KEY = 'maxie.onboarding.step';
+export { ONBOARDING_STEP_KEY };
 
 const INCOME_PRESETS: Record<Currency, { label: string; value: number }[]> = {
   IDR: [

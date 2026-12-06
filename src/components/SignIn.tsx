@@ -6,6 +6,7 @@ import { reducedMotion } from './Delight';
 import { Logo } from './Logo';
 import { type ResolvedAtmosphere } from '../lib/atmosphere';
 import { useLiveAtmosphere } from '../lib/useAtmosphere';
+import { useIsPhone } from '../lib/media';
 import { supabase } from '../lib/supabase';
 import { storage } from '../lib/storage';
 
@@ -174,6 +175,7 @@ function AuthShell({
 /** Focused Change PIN screen shown right after logging in via a Forgot-PIN / Reset-PIN email link. */
 function ChangePinScreen({ email, onDone }: { email: string; onDone: () => void }) {
   const { atmosphere, cyclePreset } = useHomeAtmosphere();
+  const phone = useIsPhone();
   const [pin1, setPin1] = useState('');
   const [pin2, setPin2] = useState('');
   const [pinFocused, setPinFocused] = useState(false);
@@ -214,7 +216,7 @@ function ChangePinScreen({ email, onDone }: { email: string; onDone: () => void 
       >
         <input
           className={s.input}
-          autoFocus
+          autoFocus={!phone}
           type="password"
           inputMode="numeric"
           autoComplete="new-password"
@@ -261,6 +263,7 @@ function ChangePinScreen({ email, onDone }: { email: string; onDone: () => void 
 
 function SignIn() {
   const { atmosphere, cyclePreset } = useHomeAtmosphere();
+  const phone = useIsPhone();
   const [flow, setFlow] = useState<AuthFlow>('signin');
   const [signInMethod, setSignInMethodState] = useState<SignInMethod>(() =>
     storage.getRaw(METHOD_KEY) === 'link' ? 'link' : 'pin',
@@ -653,7 +656,7 @@ function SignIn() {
             >
               <input
                 className={s.input}
-                autoFocus
+                autoFocus={!phone}
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 placeholder="6-digit code"

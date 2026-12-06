@@ -32,9 +32,9 @@ function hash2(x: number, y: number): number {
   return n - Math.floor(n);
 }
 
-/** Organic soil & grass micro-grain bump + roughness canvases (128px for fast startup). */
-function buildTerrainCanvases(): { bump: HTMLCanvasElement; rough: HTMLCanvasElement } {
-  const size = 128;
+/** Organic soil & grass micro-grain bump + roughness canvases (128px desktop, 96px compact). */
+function buildTerrainCanvases(compact = false): { bump: HTMLCanvasElement; rough: HTMLCanvasElement } {
+  const size = compact ? 96 : 128;
   const [cB, ctxB] = makeCanvas(size, size);
   const [cR, ctxR] = makeCanvas(size, size);
   const imgB = ctxB.createImageData(size, size);
@@ -114,9 +114,9 @@ function buildFabricCanvas(): HTMLCanvasElement {
   return c;
 }
 
-/** Soft directional Siberian Husky fur fiber albedo + bump + roughness canvases (128px). */
-function buildFurCanvases(): { color: HTMLCanvasElement; bump: HTMLCanvasElement; rough: HTMLCanvasElement } {
-  const size = 128;
+/** Soft directional Siberian Husky fur fiber albedo + bump + roughness canvases (128px desktop, 96px/260-tuft compact). */
+function buildFurCanvases(compact = false): { color: HTMLCanvasElement; bump: HTMLCanvasElement; rough: HTMLCanvasElement } {
+  const size = compact ? 96 : 128;
   const [cCol, ctxCol] = makeCanvas(size, size);
   const [cBmp, ctxBmp] = makeCanvas(size, size);
   const [cRgh, ctxRgh] = makeCanvas(size, size);
@@ -129,8 +129,9 @@ function buildFurCanvases(): { color: HTMLCanvasElement; bump: HTMLCanvasElement
   ctxRgh.fillStyle = '#dedede';
   ctxRgh.fillRect(0, 0, size, size);
 
-  // Layer 720 soft directional hair tufts (wrapping seamlessly vertically & horizontally)
-  for (let i = 0; i < 720; i++) {
+  // Layer directional hair tufts (260 on phones vs 720 desktop — identical look at viewport scale, 3x faster CPU draw)
+  const tuftCount = compact ? 260 : 720;
+  for (let i = 0; i < tuftCount; i++) {
     const x = hash2(i, 3.1) * size;
     const y = hash2(i, 9.7) * size;
     const len = 7 + hash2(i, 17.3) * 11;
@@ -191,7 +192,7 @@ function buildSparkCanvas(): HTMLCanvasElement {
   return c;
 }
 
-let cachedSources: {
+type CachedTextureCanvases = {
   terrainBump: HTMLCanvasElement;
   terrainRough: HTMLCanvasElement;
   woodColor: HTMLCanvasElement;
@@ -202,38 +203,43 @@ let cachedSources: {
   furRough: HTMLCanvasElement;
   shadow: HTMLCanvasElement;
   spark: HTMLCanvasElement;
-} | null = null;
+};
 
-function getCachedSources() {
-  if (!cachedSources) {
-    const t = buildTerrainCanvases();
-    const w = buildWoodCanvases();
-    const f = buildFurCanvases();
-    cachedSources = {
-      terrainBump: t.bump,
-      terrainRough: t.rough,
-      woodColor: w.color,
-      woodRough: w.rough,
-      fabric: buildFabricCanvas(),
-      furColor: f.color,
-      furBump: f.bump,
-      furRough: f.rough,
-      shadow: buildShadowCanvas(),
-      spark: buildSparkCanvas(),
-    };
-  }
-  return cachedSources;
+let cachedFull: CachedTextureCanvases | null = null;
+let cachedCompact: CachedTextureCanvases | null = null;
+
+function getCachedSources(compact = false): CachedTextureCanvases {
+  if (compact && cachedCompact) return cachedCompact;
+  if (!compact && cachedFull) return cachedFull;
+  const t = buildTerrainCanvases(compact);
+  const w = buildWoodCanvases();
+  const f = buildFurCanvases(compact);
+  const built: CachedTextureCanvases = {
+    terrainBump: t.bump,
+    terrainRough: t.rough,
+    woodColor: w.color,
+    woodRough: w.rough,
+    fabric: buildFabricCanvas(),
+    furColor: f.color,
+    furBump: f.bump,
+    furRough: f.rough,
+    shadow: buildShadowCanvas(),
+    spark: buildSparkCanvas(),
+  };
+  if (compact) cachedCompact = built;
+  else cachedFull = built;
+  return built;
 }
 
 /** Pre-generate all 2D procedural canvas textures once during app boot so 3D startup has zero canvas lag. */
-export function preloadStoryTextures(): void {
+export function preloadStoryTextures(compact = false): void {
   if (typeof document === 'undefined') return;
-  getCachedSources();
+  getCachedSources(compact);
 }
 
-export function createStoryTextures(renderer: THREE.WebGLRenderer): StoryTextureSet {
-  const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  const src = getCachedSources();
+export function createStoryTextures(renderer: THREE.WebGLRenderer, compact = false): StoryTextureSet {
+  const maxAniso = Math.min(compact ? 2 : 4, renderer.capabilities.getMaxAnisotropy());
+  const src = getCachedSources(compact);
 
   const terrainBump = new THREE.CanvasTexture(src.terrainBump);
   terrainBump.wrapS = terrainBump.wrapT = THREE.RepeatWrapping;

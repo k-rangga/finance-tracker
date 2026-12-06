@@ -5,14 +5,12 @@ import { IC, Icon } from './Icon';
 import { getBootReflections, pickBootReflection, readBootHint } from '../lib/bootHint';
 import type { BootDestination, BootSyncState } from '../lib/data';
 import { useIsPhone } from '../lib/media';
-import { isCycleStoryPreloaded, preloadCycleStory } from '../screens/story3d/preload';
 
-const MIN_PROGRESS_MS = 1800;
 const MAX_PROGRESS_MS = 5500;
 const PORTAL_REVEAL_DELAY_MS = 240;
 const PORTAL_TOTAL_MS = 1040;
-const PORTAL_MOBILE_REVEAL_MS = 120;
-const PORTAL_MOBILE_TOTAL_MS = 560;
+const PORTAL_MOBILE_REVEAL_MS = 60;
+const PORTAL_MOBILE_TOTAL_MS = 320;
 const RING_RADIUS = 56;
 const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
@@ -49,14 +47,6 @@ const AMBIENT_MOTES: { left: string; top: string; size: number; dur: string; del
 ];
 
 type Spark = { id: number; dx: number; dy: number; rot: number; delay: number; kind: 'star' | 'heart' | 'dot' };
-
-function computeBootProgress(bootAt: number, ready: boolean, allReady: boolean, syncing: boolean): number {
-  const elapsed = Math.max(0, Date.now() - bootAt);
-  if (allReady) return 100;
-  if (ready && syncing) return 68 + Math.min(26, (elapsed / MAX_PROGRESS_MS) * 26);
-  if (elapsed < MIN_PROGRESS_MS) return 10 + (elapsed / MIN_PROGRESS_MS) * 66;
-  return 76 + Math.min(1, (elapsed - MIN_PROGRESS_MS) / (MAX_PROGRESS_MS - MIN_PROGRESS_MS)) * 16;
-}
 
 /**
  * Interactive, warm editorial loading screen:
@@ -106,31 +96,16 @@ export function LoadingScreen({
   const [tapWaves, setTapWaves] = useState<number[]>([]);
   const [slow, setSlow] = useState(false);
   const [enteringPortal, setEnteringPortal] = useState(false);
-  const [localStoryReady, setLocalStoryReady] = useState(() => isCycleStoryPreloaded());
+  const [mountStep, setMountStep] = useState(0);
   const whisperTimer = useRef<number | null>(null);
   const bloomTimer = useRef<number | null>(null);
   const wasReadyRef = useRef(false);
   const enterTimers = useRef<number[]>([]);
-  const ringArcRef = useRef<SVGCircleElement>(null);
-  const ringDotRef = useRef<SVGGElement>(null);
-  const [initialPct] = useState(() => computeBootProgress(bootAt, ready, false, bootSync.phase === 'syncing'));
-  const [initialRingOffset] = useState(() => RING_CIRC * (1 - initialPct / 100));
-  const progressRef = useRef(initialPct);
 
-  useEffect(() => {
-    if (preloadDone || localStoryReady) return;
-    let live = true;
-    preloadCycleStory().finally(() => {
-      if (live) setLocalStoryReady(true);
-    });
-    return () => {
-      live = false;
-    };
-  }, [preloadDone, localStoryReady]);
+  void preloadDone;
 
-  const storyReady = preloadDone || localStoryReady;
   const syncSettled = bootSync.phase !== 'syncing' && bootSync.phase !== 'idle';
-  const allReady = ready && storyReady && syncSettled;
+  const allReady = ready && syncSettled;
 
   // Trigger a soft golden bloom around Maxie's orbital ring + gentle happy nod the instant everything is ready.
   useEffect(() => {
@@ -142,41 +117,28 @@ export function LoadingScreen({
     }
   }, [allReady]);
 
-  // Smooth orbital progress glide driven directly via DOM refs so 3D shader preloading stays 60fps.
+  // Pure milestone-driven CSS transitions for 60fps ring progress with zero per-frame JS RAF loop.
   useEffect(() => {
-    let raf = 0;
-    let slowMarked = Date.now() - bootAt >= MAX_PROGRESS_MS;
-    if (slowMarked) setSlow(true);
-
-    const paint = (pct: number) => {
-      const clamped = Math.max(0, Math.min(100, pct));
-      if (ringArcRef.current) {
-        ringArcRef.current.style.strokeDashoffset = (RING_CIRC * (1 - clamped / 100)).toFixed(2);
-      }
-      if (ringDotRef.current) {
-        const deg = (clamped / 100) * 360;
-        ringDotRef.current.style.transform = `rotate(${deg.toFixed(2)}deg)`;
-        ringDotRef.current.style.opacity = clamped > 3 && !allReady ? '1' : '0';
-      }
+    const t1 = window.setTimeout(() => setMountStep(1), 60);
+    const rem = Math.max(0, MAX_PROGRESS_MS - (Date.now() - bootAt));
+    const t2 = window.setTimeout(() => setSlow(true), rem);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
     };
+  }, [bootAt]);
 
-    const tick = () => {
-      const elapsed = Date.now() - bootAt;
-      if (!slowMarked && elapsed >= MAX_PROGRESS_MS) {
-        slowMarked = true;
-        setSlow(true);
-      }
-      const target = computeBootProgress(bootAt, ready, allReady, bootSync.phase === 'syncing');
-      const cur = progressRef.current;
-      const next = allReady ? Math.min(100, cur + Math.max(1.1, (100 - cur) * 0.22)) : cur + (target - cur) * 0.14;
-      progressRef.current = next;
-      paint(next);
-      if (!allReady || next < 99.6) raf = requestAnimationFrame(tick);
-      else paint(100);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [allReady, ready, bootSync.phase, bootAt]);
+  const pct = allReady
+    ? 100
+    : ready && bootSync.phase === 'syncing'
+      ? 82
+      : ready
+        ? 74
+        : mountStep > 0
+          ? 48
+          : 18;
+  const ringOffset = Number((RING_CIRC * (1 - pct / 100)).toFixed(2));
+  const ringDeg = Number(((pct / 100) * 360).toFixed(2));
 
   const launchEnterAnimation = useCallback(
     (skip = false, dest: BootDestination = 'summary') => {
@@ -299,9 +261,6 @@ export function LoadingScreen({
     }
     if (slow) {
       return id ? 'Hampir siap — merapikan catatanmu…' : 'Almost ready — finishing up…';
-    }
-    if (ready && !storyReady) {
-      return id ? 'Menyiapkan perjalanan siklusmu…' : 'Warming up your cycle story…';
     }
     return id ? 'Menyiapkan siklusmu…' : 'Setting up your cycle…';
   })();
@@ -591,7 +550,6 @@ export function LoadingScreen({
             </defs>
             <circle cx={62} cy={62} r={RING_RADIUS} className={s.bootRingTrack} />
             <circle
-              ref={ringArcRef}
               cx={62}
               cy={62}
               r={RING_RADIUS}
@@ -599,10 +557,17 @@ export function LoadingScreen({
               data-ready={allReady || undefined}
               stroke={`url(#${ringGradId})`}
               strokeDasharray={RING_CIRC}
-              strokeDashoffset={initialRingOffset}
+              strokeDashoffset={ringOffset}
               transform="rotate(-90 62 62)"
             />
-            <g ref={ringDotRef} className={s.bootRingDotWrap} style={{ transformOrigin: '62px 62px', opacity: 1 }}>
+            <g
+              className={s.bootRingDotWrap}
+              style={{
+                transformOrigin: '62px 62px',
+                transform: `rotate(${ringDeg}deg)`,
+                opacity: pct > 3 && !allReady ? 1 : 0,
+              }}
+            >
               <circle cx={62} cy={62 - RING_RADIUS} r={6.2} className={s.bootRingDotGlow} data-aura={aura} />
               <circle cx={62} cy={62 - RING_RADIUS} r={3.2} className={s.bootRingDot} data-aura={aura} />
             </g>

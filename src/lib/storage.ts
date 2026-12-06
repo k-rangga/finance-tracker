@@ -5,6 +5,8 @@ export const KEYS = {
   txFilter: 'moneyTracker.txFilter',
 } as const;
 
+export const ONBOARDING_STEP_KEY = 'maxie.onboarding.step';
+
 export const storage = {
   getRaw(key: string): string | null {
     try {

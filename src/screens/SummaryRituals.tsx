@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type TouchEvent as ReactTouchEvent } from 'react';
 import s from '../styles/ui.module.css';
 import { IC, Icon } from '../components/Icon';
 import { Logo } from '../components/Logo';
@@ -18,9 +18,13 @@ import {
   type JoyVote,
   type WealthSnapshot,
 } from '../lib/wealth';
-import { CycleStoryCanvas } from './story3d/CycleStoryCanvas';
-import { resolveDayPhase, type MaxieReactionType, type StoryWorldTapKind } from './story3d/CycleStoryScene';
+import { dayBackdropCss, resolveDayPhase } from './story3d/dayPhase';
+import type { MaxieReactionType, StoryWorldTapKind } from './story3d/CycleStoryScene';
 import { ValleyAmbientAudio } from './story3d/ambientAudio';
+
+const LazyCycleStoryCanvas = lazy(() =>
+  import('./story3d/CycleStoryCanvas').then(m => ({ default: m.CycleStoryCanvas })),
+);
 
 export type VignetteScene = 'payday' | 'bloom' | 'cozy' | 'rain' | 'steady';
 export type PlantStage = 0 | 1 | 2 | 3 | 4;
@@ -1034,33 +1038,35 @@ export function CycleStoryModal({
         aria-label={isId ? 'Cerita siklusmu' : 'Story of your cycle'}
       >
         {/* Full-bleed interactive Three.js 3D viewport matching live daytime & weather */}
-        <CycleStoryCanvas
-          key={`${dayPhase}-${atmosphere.weather}-${vignetteMeta.isChristmas}`}
-          chapter={idx}
-          dayPhase={dayPhase}
-          weather={atmosphere.weather}
-          zeroDays={stats.zeroDays}
-          plantStage={vignetteMeta.plantStage}
-          plantWilted={vignetteMeta.plantWilted}
-          isChristmas={vignetteMeta.isChristmas}
-          savingsMet={savingsMet}
-          reactionSeq={reactionSeq}
-          treatSeq={treatSeq}
-          resetCamSeq={resetCamSeq}
-          loadingLabel={isId ? 'Menyiapkan lembah Maxie…' : 'Preparing Maxie’s valley…'}
-          onPetMaxie={triggerPetNote}
-          onWorldTap={handleWorldTap}
-          fallback={
-            <VignetteSvg
-              scene={vignetteMeta.scene}
-              weather={atmosphere.weather}
-              plantStage={vignetteMeta.plantStage}
-              plantWilted={vignetteMeta.plantWilted}
-              isChristmas={vignetteMeta.isChristmas}
-            />
-          }
-          className={s.storyCanvasStage}
-        />
+        <Suspense fallback={<div className={s.storyCanvasStage} style={{ background: dayBackdropCss(dayPhase) }} />}>
+          <LazyCycleStoryCanvas
+            key={`${dayPhase}-${atmosphere.weather}-${vignetteMeta.isChristmas}`}
+            chapter={idx}
+            dayPhase={dayPhase}
+            weather={atmosphere.weather}
+            zeroDays={stats.zeroDays}
+            plantStage={vignetteMeta.plantStage}
+            plantWilted={vignetteMeta.plantWilted}
+            isChristmas={vignetteMeta.isChristmas}
+            savingsMet={savingsMet}
+            reactionSeq={reactionSeq}
+            treatSeq={treatSeq}
+            resetCamSeq={resetCamSeq}
+            loadingLabel={isId ? 'Menyiapkan lembah Maxie…' : 'Preparing Maxie’s valley…'}
+            onPetMaxie={triggerPetNote}
+            onWorldTap={handleWorldTap}
+            fallback={
+              <VignetteSvg
+                scene={vignetteMeta.scene}
+                weather={atmosphere.weather}
+                plantStage={vignetteMeta.plantStage}
+                plantWilted={vignetteMeta.plantWilted}
+                isChristmas={vignetteMeta.isChristmas}
+              />
+            }
+            className={s.storyCanvasStage}
+          />
+        </Suspense>
 
         {/* Tidy top bar: 4 chapter progress segments + compact controls */}
         <div className={s.storyTop}>

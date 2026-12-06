@@ -1,13 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import s from './styles/ui.module.css';
 import { IC, Icon } from './components/Icon';
 import { Toast } from './components/ui';
 import { Logo } from './components/Logo';
-import { SettingsDialog } from './components/SettingsDialog';
-import { CategoryDialog } from './components/CategoryDialog';
-import { GmailDialog } from './components/GmailDialog';
-import { ONBOARDING_STEP_KEY, OnboardingWizard } from './components/OnboardingWizard';
-import { KEYS, storage } from './lib/storage';
+import { KEYS, ONBOARDING_STEP_KEY, storage } from './lib/storage';
 import { getCycle, paydayRule, paydayShiftInfo, type Cycle } from './lib/cycle';
 import { computeBudget, txViews } from './lib/budget';
 import { addDays, dayLabel, dayMonth, ordinal, startOfToday, sum, tidyName, toISO } from './lib/format';
@@ -27,9 +23,14 @@ import { Activity, type ActivityFilter } from './screens/Activity';
 import { SavingsPlan } from './screens/SavingsPlan';
 import { Subscriptions } from './screens/Subscriptions';
 import { chargesBySub, subscriptionBills, subState, suggestSubscriptions } from './lib/subscriptions';
-import { Invest } from './screens/invest/Invest';
+import { CategoryDialog } from './components/CategoryDialog';
 import { computePortfolio, effectiveTrade } from './screens/invest/model';
-import { Chat } from './components/Chat';
+
+const Invest = lazy(() => import('./screens/invest/Invest').then(m => ({ default: m.Invest })));
+const Chat = lazy(() => import('./components/Chat').then(m => ({ default: m.Chat })));
+const SettingsDialog = lazy(() => import('./components/SettingsDialog').then(m => ({ default: m.SettingsDialog })));
+const GmailDialog = lazy(() => import('./components/GmailDialog').then(m => ({ default: m.GmailDialog })));
+const OnboardingWizard = lazy(() => import('./components/OnboardingWizard').then(m => ({ default: m.OnboardingWizard })));
 import {
   computeImpulseSummary,
   computePayYourselfFirstStreak,
@@ -559,20 +560,22 @@ export default function App() {
   if (phone && chat) {
     return (
       <PlansProvider value={plansCtx}>
-        <Chat
-          cycle={cycle}
-          budget={budget}
-          allTxs={allTxs}
-          fixedBills={fixedBillStatuses}
-          wealth={wealth}
-          impulse={impulse}
-          fortDip={fortDip}
-          lifestyleCreep={lifestyleCreep}
-          pyfStreak={pyfStreak}
-          ask={chat.ask}
-          onClose={() => setChat(null)}
-          pageMode
-        />
+        <Suspense fallback={null}>
+          <Chat
+            cycle={cycle}
+            budget={budget}
+            allTxs={allTxs}
+            fixedBills={fixedBillStatuses}
+            wealth={wealth}
+            impulse={impulse}
+            fortDip={fortDip}
+            lifestyleCreep={lifestyleCreep}
+            pyfStreak={pyfStreak}
+            ask={chat.ask}
+            onClose={() => setChat(null)}
+            pageMode
+          />
+        </Suspense>
       </PlansProvider>
     );
   }
@@ -813,29 +816,37 @@ export default function App() {
                 <Subscriptions budget={budget} states={subStates} txs={all} catOf={catOf} fixedBillStatuses={fixedBillStatuses} />
               </SavingsPlan>
             )}
-            {tab === 'invest' && <Invest cycle={cycle} wealth={wealth} budget={budget} impulse={impulse} />}
+            {tab === 'invest' && (
+              <Suspense fallback={<div style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 13.5 }}>Loading portfolio…</div>}>
+                <Invest cycle={cycle} wealth={wealth} budget={budget} impulse={impulse} />
+              </Suspense>
+            )}
           </div>
         </div>
       </main>
 
       {!isBooting && (onboardingReplay || resumeOnboarding || (!onboardingDismissed && !settings.onboardingDone && txRows.length === 0 && !gmail.label_name)) && (
-        <OnboardingWizard
-          initialStep={resumeOnboarding ? 2 : 1}
-          googleNotice={googleNotice}
-          onDone={() => {
-            setOnboardingReplay(false);
-            setResumeOnboarding(false);
-            setOnboardingDismissed(true);
-          }}
-        />
+        <Suspense fallback={null}>
+          <OnboardingWizard
+            initialStep={resumeOnboarding ? 2 : 1}
+            googleNotice={googleNotice}
+            onDone={() => {
+              setOnboardingReplay(false);
+              setResumeOnboarding(false);
+              setOnboardingDismissed(true);
+            }}
+          />
+        </Suspense>
       )}
       {gmailOpen && (
-        <GmailDialog
-          notice={googleNotice}
-          onClose={() => setGmailOpen(false)}
-          onSyncBusy={setSyncingNow}
-          onSyncError={setLiveSyncError}
-        />
+        <Suspense fallback={null}>
+          <GmailDialog
+            notice={googleNotice}
+            onClose={() => setGmailOpen(false)}
+            onSyncBusy={setSyncingNow}
+            onSyncError={setLiveSyncError}
+          />
+        </Suspense>
       )}
       {billUndo && (
         <Toast
@@ -849,31 +860,35 @@ export default function App() {
         />
       )}
       {chat && (
-        <Chat
-          cycle={cycle}
-          budget={budget}
-          allTxs={allTxs}
-          fixedBills={fixedBillStatuses}
-          wealth={wealth}
-          impulse={impulse}
-          fortDip={fortDip}
-          lifestyleCreep={lifestyleCreep}
-          pyfStreak={pyfStreak}
-          ask={chat.ask}
-          onClose={() => setChat(null)}
-        />
+        <Suspense fallback={null}>
+          <Chat
+            cycle={cycle}
+            budget={budget}
+            allTxs={allTxs}
+            fixedBills={fixedBillStatuses}
+            wealth={wealth}
+            impulse={impulse}
+            fortDip={fortDip}
+            lifestyleCreep={lifestyleCreep}
+            pyfStreak={pyfStreak}
+            ask={chat.ask}
+            onClose={() => setChat(null)}
+          />
+        </Suspense>
       )}
       {settingsOpen && (
-        <SettingsDialog
-          email={email}
-          onClose={() => setSettingsOpen(false)}
-          onReplayOnboarding={() => setOnboardingReplay(true)}
-          onEditCategory={name => {
-            // Settings keeps its own copy of every setting, so close it rather than stacking dialogs.
-            setSettingsOpen(false);
-            setCatDialog({ editing: name });
-          }}
-        />
+        <Suspense fallback={null}>
+          <SettingsDialog
+            email={email}
+            onClose={() => setSettingsOpen(false)}
+            onReplayOnboarding={() => setOnboardingReplay(true)}
+            onEditCategory={name => {
+              // Settings keeps its own copy of every setting, so close it rather than stacking dialogs.
+              setSettingsOpen(false);
+              setCatDialog({ editing: name });
+            }}
+          />
+        </Suspense>
       )}
       {catDialog && <CategoryDialog editing={catDialog.editing} onClose={() => setCatDialog(null)} />}
       {scheduleKey && <ScheduleModal planKey={scheduleKey} onClose={() => setScheduleKey(null)} />}
