@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { Dot } from '../../components/ui';
@@ -377,7 +377,7 @@ function SessionEquitySparkline({
 }
 
 /** Embedded live trade snapshot card (shared by WYSIWYG Editor and Reader). */
-export function EmbeddedTradeCard({
+export const EmbeddedTradeCard = memo(function EmbeddedTradeCard({
   trade,
   dS,
   onManage,
@@ -448,10 +448,10 @@ export function EmbeddedTradeCard({
       {trade.lesson && <p className={s.subTradeEmbedLesson}>“{trade.lesson}”</p>}
     </div>
   );
-}
+});
 
 /** Grouped Session Summary card with cumulative equity curve & collapsible per-trade details when 2+ trades are linked. */
-export function GroupedLinkedTradesCard({
+export const GroupedLinkedTradesCard = memo(function GroupedLinkedTradesCard({
   tradeIds,
   tradesById,
   dS,
@@ -717,10 +717,10 @@ export function GroupedLinkedTradesCard({
       )}
     </section>
   );
-}
+});
 
 /** Renders a journal entry's Markdown body in Substack editorial style (shared by Reader and Editor preview). */
-export function JournalArticleBody({
+export const JournalArticleBody = memo(function JournalArticleBody({
   body,
   tradesById,
   dS,
@@ -733,10 +733,10 @@ export function JournalArticleBody({
   onZoom?: (url: string, caption: string) => void;
   onManageTrades?: () => void;
 }) {
-  const blocks = parseJournalBlocks(body);
+  const blocks = useMemo(() => parseJournalBlocks(body), [body]);
+  const linkedIds = useMemo(() => extractLinkedTradeIds(body), [body]);
   if (!blocks.length) return <p className={s.subEmptyBody}>Nothing written yet.</p>;
 
-  const linkedIds = extractLinkedTradeIds(body);
   const useGroupedTop = linkedIds.length > 1;
   let firstNonTradeIdx = blocks.findIndex(b => b.type !== 'trade');
   if (firstNonTradeIdx < 0) firstNonTradeIdx = blocks.length;
@@ -814,7 +814,7 @@ export function JournalArticleBody({
       })}
     </div>
   );
-}
+});
 
 /** Full Substack-style Article Reader with cover image, multi-trade linking, lightbox zoom, and bottom Comments/Reflections thread. */
 export function JournalReader({

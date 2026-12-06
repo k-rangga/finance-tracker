@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor } from '@tiptap/react';
 import { Node, mergeAttributes } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
@@ -106,6 +106,11 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
   const slashPopoverRef = useRef<HTMLDivElement>(null);
   const slashItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const saveTimer = useRef<ReturnType<typeof setTimeout>>();
+  const proseSyncTimer = useRef<ReturnType<typeof setTimeout>>();
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
+  const proseBodyRef = useRef(proseBody);
+  proseBodyRef.current = proseBody;
   const latestRef = useRef<JournalEntry>(initial);
   const dirtyRef = useRef(false);
   const tradesMapRef = useRef(tradesById);
@@ -324,11 +329,14 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     },
     onUpdate({ editor: ed }) {
       markDirty();
-      const nextProse = tiptapDocToMarkdown(ed.getJSON());
-      setProseBody(nextProse);
-      setBody(composeBodyWithLeadingTrades(sessionTradeIdsRef.current, nextProse));
       syncSlashRef.current(ed);
       syncBubbleRef.current(ed);
+      clearTimeout(proseSyncTimer.current);
+      proseSyncTimer.current = setTimeout(() => {
+        const nextProse = tiptapDocToMarkdown(ed.getJSON());
+        setProseBody(nextProse);
+        setBody(composeBodyWithLeadingTrades(sessionTradeIdsRef.current, nextProse));
+      }, 180);
     },
     onSelectionUpdate({ editor: ed }) {
       syncSlashRef.current(ed);
@@ -416,11 +424,25 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     }
   };
 
-  const buildEntry = (overrideStatus?: JournalStatus): JournalEntry => ({
+  const flushEditorProse = useCallback((): { nextProse: string; nextBody: string } => {
+    clearTimeout(proseSyncTimer.current);
+    if (!editor) return { nextProse: proseBodyRef.current, nextBody: bodyRef.current };
+    const nextProse = tiptapDocToMarkdown(editor.getJSON());
+    const nextBody = composeBodyWithLeadingTrades(sessionTradeIdsRef.current, nextProse);
+    proseBodyRef.current = nextProse;
+    bodyRef.current = nextBody;
+    setProseBody(nextProse);
+    setBody(nextBody);
+    return { nextProse, nextBody };
+  }, [editor]);
+
+  useEffect(() => () => clearTimeout(proseSyncTimer.current), []);
+
+  const buildEntry = (overrideStatus?: JournalStatus, bodyOverride?: string): JournalEntry => ({
     ...latestRef.current,
     title: title.trim(),
     subtitle: subtitle.trim(),
-    body,
+    body: bodyOverride ?? body,
     coverPath,
     tags,
     status: overrideStatus ?? status,
@@ -506,16 +528,18 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
 
   const handlePublishToggle = async (nextStatus: JournalStatus) => {
     clearTimeout(saveTimer.current);
+    const { nextBody } = flushEditorProse();
     setStatus(nextStatus);
-    const saved = await persist(buildEntry(nextStatus));
+    const saved = await persist(buildEntry(nextStatus, nextBody));
     if (nextStatus === 'published') onClose(saved);
   };
 
   const handleBack = async () => {
     clearTimeout(saveTimer.current);
-    const hasContent = !!(title.trim() || subtitle.trim() || body.trim() || coverPath);
+    const { nextBody } = flushEditorProse();
+    const hasContent = !!(title.trim() || subtitle.trim() || nextBody.trim() || coverPath);
     if (dirtyRef.current && hasContent) {
-      const saved = await persist(buildEntry());
+      const saved = await persist(buildEntry(undefined, nextBody));
       onClose(saved);
     } else {
       onClose(latestRef.current);
@@ -523,6 +547,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
   };
 
   const askMaxieDraft = async () => {
+    const { nextProse: curProse, nextBody: curBody } = flushEditorProse();
     setDrafting(true);
     setErr('');
     try {
@@ -533,7 +558,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
       const prompt = [
         title ? `Entry title: ${title}` : 'Write a thoughtful, calm Substack-style trading reflection in Markdown (use ## headings and a short > takeaway quote).',
         subtitle ? `Subtitle: ${subtitle}` : '',
-        body.trim() ? `Current draft notes:\n${body.trim()}` : '',
+        curBody.trim() ? `Current draft notes:\n${curBody.trim()}` : '',
         recent.length ? `Recent trades context:\n${recent.join('\n')}` : '',
       ]
         .filter(Boolean)
@@ -542,7 +567,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
       if (!r.text) {
         setErr(r.error === 'no_key' ? 'Maxie needs GEMINI_API_KEY configured first.' : "Maxie couldn't draft right now. Try again.");
       } else {
-        const nextProse = proseBody.trim() ? `${proseBody.trim()}\n\n${r.text}` : r.text;
+        const nextProse = curProse.trim() ? `${curProse.trim()}\n\n${r.text}` : r.text;
         markDirty();
         setProseBody(nextProse);
         setBody(composeBodyWithLeadingTrades(sessionTradeIdsRef.current, nextProse));
@@ -558,10 +583,11 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
   const linkedIds = useMemo(() => extractLinkedTradeIds(body), [body]);
 
   const applyLinkedTradeIds = (nextIds: string[]) => {
-    const inlineIds = extractLinkedTradeIds(proseBody);
+    const { nextProse: curProse } = flushEditorProse();
+    const inlineIds = extractLinkedTradeIds(curProse);
     const desiredSet = new Set(nextIds);
     const removedInline = inlineIds.filter(id => !desiredSet.has(id));
-    let nextProse = proseBody;
+    let nextProse = curProse;
     if (removedInline.length > 0) {
       for (const id of removedInline) {
         nextProse = removeTradeFromBody(nextProse, id);
@@ -577,13 +603,17 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     setBody(composeBodyWithLeadingTrades(nextSession, nextProse));
   };
 
-  const removeSessionTrade = (id: string) => {
+  const toggleTradePicker = useCallback(() => {
+    setTradePickerOpen(v => !v);
+  }, []);
+
+  const removeSessionTrade = useCallback((id: string) => {
     const nextSession = sessionTradeIdsRef.current.filter(x => x !== id);
     markDirty();
     sessionTradeIdsRef.current = nextSession;
     setSessionTradeIds(nextSession);
-    setBody(composeBodyWithLeadingTrades(nextSession, proseBody));
-  };
+    setBody(composeBodyWithLeadingTrades(nextSession, proseBodyRef.current));
+  }, []);
 
   const runSlashCommand = (item: SlashCommandItem) => {
     const menu = slashMenuRef.current;
@@ -704,6 +734,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
             onClick={() => {
               setSlashMenu(null);
               setBubbleMenu(null);
+              flushEditorProse();
               setMode(m => (m === 'write' ? 'preview' : 'write'));
             }}
           >
@@ -1129,7 +1160,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
                 <EmbeddedTradeCard
                   trade={tradesById.get(sessionTradeIds[0])}
                   dS={dS}
-                  onManage={trades.length > 0 ? () => setTradePickerOpen(v => !v) : undefined}
+                  onManage={trades.length > 0 ? toggleTradePicker : undefined}
                   onRemove={() => removeSessionTrade(sessionTradeIds[0])}
                 />
               )}
@@ -1140,7 +1171,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
                   tradesById={tradesById}
                   dS={dS}
                   defaultCollapsed={true}
-                  onManage={trades.length > 0 ? () => setTradePickerOpen(v => !v) : undefined}
+                  onManage={trades.length > 0 ? toggleTradePicker : undefined}
                   onRemoveTrade={removeSessionTrade}
                 />
               )}

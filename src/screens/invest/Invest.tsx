@@ -31,6 +31,7 @@ import { buildEntriesByTradeKey, summarizeLinkedTrades } from './tradeJournal';
 import { AttachToJournalModal } from './TradeLinkPicker';
 import { QuickReview } from './QuickReview';
 import { JournalFeed } from './JournalFeed';
+import { clearJournalHash, parseJournalHash, pushJournalHash } from './journalRoute';
 import { Select } from '../../components/Select';
 import { usd } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
@@ -73,7 +74,28 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
     storage.setRaw(WORLD_KEY, w);
     setWorldState(w);
   };
-  const [view, setView] = useState<View>('portfolio');
+  const [view, setViewState] = useState<View>(() =>
+    typeof location !== 'undefined' && parseJournalHash(location.hash).isJournal ? 'journal' : 'portfolio',
+  );
+  const setView = useCallback((next: View) => {
+    setViewState(next);
+    if (next === 'journal') {
+      if (!parseJournalHash(window.location.hash).isJournal) pushJournalHash('#journal');
+    } else {
+      clearJournalHash();
+    }
+  }, []);
+  useEffect(() => {
+    const onNav = () => {
+      if (parseJournalHash(window.location.hash).isJournal) setViewState('journal');
+    };
+    window.addEventListener('popstate', onNav);
+    window.addEventListener('hashchange', onNav);
+    return () => {
+      window.removeEventListener('popstate', onNav);
+      window.removeEventListener('hashchange', onNav);
+    };
+  }, []);
   const [status, setStatus] = useState<Status>('all');
   const [period, setPeriod] = useState<Period>('all');
   const [q, setQ] = useState('');

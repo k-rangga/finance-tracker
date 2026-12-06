@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { Logo } from '../../components/Logo';
@@ -21,13 +21,19 @@ import type { Budget } from '../../lib/budget';
 import { useSettings } from '../../lib/settings';
 import type { ImpulseSummary, WealthSnapshot } from '../../lib/wealth';
 import { JournalImage, JournalReader } from './JournalArticle';
-import { buildJournalHabitGrid, togglePaperDate, type HabitDay } from './journalHabit';
+import { JournalHabitCard } from './JournalHabitCard';
+import { buildJournalHabitGrid, togglePaperDate } from './journalHabit';
+import { journalHashOf, parseJournalHash, pushJournalHash } from './journalRoute';
 import { localIsoDate } from './tradeFilter';
 import { buildEntriesByTradeKey, buildPreTradeDraft, buildTradeJournalDraft, summarizeLinkedTrades } from './tradeJournal';
 import { TradeLinkPicker } from './TradeLinkPicker';
 import { reviewStats, SOURCE_NAME, type AnyTrade, type Source } from './trades';
 
-const JournalEditor = lazy(() => import('./JournalEditor').then(m => ({ default: m.JournalEditor })));
+const loadEditor = () => import('./JournalEditor');
+const JournalEditor = lazy(() => loadEditor().then(m => ({ default: m.JournalEditor })));
+const preloadEditor = () => {
+  void loadEditor();
+};
 
 type Props = {
   account: 'all' | Source;
@@ -101,7 +107,6 @@ export function JournalFeed({
   const [localEntries, setLocalEntries] = useState<JournalEntry[]>([]);
   const [localLoading, setLocalLoading] = useState(() => controlledEntries === undefined);
   const [localErr, setLocalErr] = useState('');
-  const [hoveredDay, setHoveredDay] = useState<HabitDay | null>(null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const templatesRef = useRef<HTMLDivElement>(null);
 
@@ -128,9 +133,14 @@ export function JournalFeed({
   const loading = controlledLoading ?? localLoading;
   const err = controlledErr ?? localErr;
 
-  const [mode, setMode] = useState<'feed' | 'read' | 'edit'>('feed');
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const initialRoute = useMemo(
+    () => (typeof location !== 'undefined' ? parseJournalHash(location.hash) : { isJournal: false, entryId: null, mode: 'feed' as const }),
+    [],
+  );
+  const [mode, setMode] = useState<'feed' | 'read' | 'edit'>(() => (initialRoute.entryId ? initialRoute.mode : 'feed'));
+  const [activeId, setActiveId] = useState<string | null>(() => initialRoute.entryId);
   const [draftEntry, setDraftEntry] = useState<JournalEntry | null>(null);
+  const pushedInSessionRef = useRef(false);
   const [linkingEntry, setLinkingEntry] = useState<JournalEntry | null>(null);
   const [savingLinks, setSavingLinks] = useState(false);
 
@@ -139,6 +149,51 @@ export function JournalFeed({
   const [query, setQuery] = useState('');
 
   const tradesById = useMemo(() => new Map(items.map(t => [t.key, t])), [items]);
+
+  // Sync browser Back / Forward navigation within #journal, #journal/<id>, and #journal/<id>/edit.
+  useEffect(() => {
+    const onHashNav = () => {
+      const r = parseJournalHash(window.location.hash);
+      if (!r.isJournal) return;
+      setActiveId(r.entryId);
+      setMode(r.entryId ? r.mode : 'feed');
+      if (!r.entryId) setDraftEntry(null);
+    };
+    window.addEventListener('popstate', onHashNav);
+    window.addEventListener('hashchange', onHashNav);
+    return () => {
+      window.removeEventListener('popstate', onHashNav);
+      window.removeEventListener('hashchange', onHashNav);
+    };
+  }, []);
+
+  const openReader = useCallback((id: string) => {
+    pushedInSessionRef.current = true;
+    setActiveId(id);
+    setMode('read');
+    pushJournalHash(journalHashOf(id, 'read'));
+  }, []);
+
+  const openEditorForEntry = useCallback((entry: JournalEntry) => {
+    preloadEditor();
+    pushedInSessionRef.current = true;
+    setActiveId(entry.id);
+    setDraftEntry(entry);
+    setMode('edit');
+    pushJournalHash(journalHashOf(entry.id, 'edit'));
+  }, []);
+
+  const openFeed = useCallback(() => {
+    if (pushedInSessionRef.current && typeof window !== 'undefined' && parseJournalHash(window.location.hash).entryId) {
+      pushedInSessionRef.current = false;
+      window.history.back();
+      return;
+    }
+    setMode('feed');
+    setActiveId(null);
+    setDraftEntry(null);
+    pushJournalHash('#journal', true);
+  }, []);
 
   // Load entries independently only if not already lifted in parent Invest screen.
   useEffect(() => {
@@ -164,10 +219,13 @@ export function JournalFeed({
   // Start a pre-filled entry when jumping from 1 or multiple selected trades.
   useEffect(() => {
     if (!draftFromTrades || draftFromTrades.length === 0) return;
+    preloadEditor();
     const now = new Date().toISOString();
     const draft = buildTradeJournalDraft(draftFromTrades, dS);
+    const id = newJournalId('je');
+    pushedInSessionRef.current = true;
     setDraftEntry({
-      id: newJournalId('je'),
+      id,
       account: draft.account,
       title: draft.title,
       subtitle: draft.subtitle,
@@ -181,6 +239,7 @@ export function JournalFeed({
     });
     setActiveId(null);
     setMode('edit');
+    pushJournalHash(journalHashOf(id, 'edit'));
     onConsumedDraftTrades?.();
   }, [draftFromTrades, dS, onConsumedDraftTrades]);
 
@@ -189,17 +248,22 @@ export function JournalFeed({
     if (!openTarget) return;
     const found = entries.find(e => e.id === openTarget.id);
     if (found) {
+      pushedInSessionRef.current = true;
       setActiveId(found.id);
       setDraftEntry(found);
       setMode(openTarget.mode);
+      pushJournalHash(journalHashOf(found.id, openTarget.mode));
     }
     onConsumedOpenTarget?.();
   }, [openTarget, entries, onConsumedOpenTarget]);
 
   const startNewEntry = (template?: { title?: string; subtitle?: string; body?: string; tags?: string[]; account?: 'all' | Source }) => {
+    preloadEditor();
     const now = new Date().toISOString();
+    const id = newJournalId('je');
+    pushedInSessionRef.current = true;
     setDraftEntry({
-      id: newJournalId('je'),
+      id,
       account: template?.account ?? account,
       title: template?.title ?? '',
       subtitle: template?.subtitle ?? '',
@@ -213,6 +277,7 @@ export function JournalFeed({
     });
     setActiveId(null);
     setMode('edit');
+    pushJournalHash(journalHashOf(id, 'edit'));
   };
 
   const handleSaved = (saved: JournalEntry) => {
@@ -231,6 +296,9 @@ export function JournalFeed({
     }
     setActiveId(saved.id);
     setDraftEntry(saved);
+    if (typeof window !== 'undefined' && mode === 'edit') {
+      pushJournalHash(journalHashOf(saved.id, 'edit'), true);
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -240,9 +308,11 @@ export function JournalFeed({
       await deleteJournalEntry(id);
       setLocalEntries(prev => prev.filter(x => x.id !== id));
     }
+    pushedInSessionRef.current = false;
     setActiveId(null);
     setDraftEntry(null);
     setMode('feed');
+    pushJournalHash('#journal', true);
   };
 
   const handleCommentCountChange = (entryId: string, count: number) => {
@@ -391,7 +461,7 @@ export function JournalFeed({
   const effectiveStatus = statusFilter === 'draft' && draftCount === 0 ? 'all' : statusFilter;
 
   const entriesByTrade = useMemo(() => buildEntriesByTradeKey(entries), [entries]);
-  const todayIso = localIsoDate(new Date());
+  const todayIso = useMemo(() => localIsoDate(new Date()), []);
   const todayUnjournaled = useMemo(
     () => items.filter(t => localIsoDate(t.closed ?? t.opened) === todayIso && !entriesByTrade.has(t.key)),
     [items, todayIso, entriesByTrade],
@@ -405,12 +475,82 @@ export function JournalFeed({
     if (names.length <= 2) return names.join(', ');
     return `${names.slice(0, 2).join(', ')} +${names.length - 2}`;
   }, [todayUnjournaled]);
+  const todayPnlText = useMemo(
+    () =>
+      todaySummary
+        ? todaySummary.hasPerp && !todaySummary.hasManual
+          ? usd(todaySummary.netPnlUsd, true)
+          : dS(todaySummary.netPnl, true)
+        : '',
+    [todaySummary, dS],
+  );
 
   const paperDates = settings.paperJournalDates ?? [];
   const habit = useMemo(() => buildJournalHabitGrid(entries, paperDates), [entries, paperDates]);
-  const togglePaperDay = (iso: string) => {
-    update({ paperJournalDates: togglePaperDate(paperDates, iso) });
-  };
+  const paperDatesRef = useRef(paperDates);
+  paperDatesRef.current = paperDates;
+  const togglePaperDay = useCallback(
+    (iso: string) => {
+      update({ paperJournalDates: togglePaperDate(paperDatesRef.current, iso) });
+    },
+    [update],
+  );
+
+  const handleJournalToday = useCallback(() => {
+    startNewEntry(buildTradeJournalDraft(todayUnjournaled, dS));
+  }, [todayUnjournaled, dS]);
+
+  // Precompute excerpt, reading time, lead image, linked trade summary, and search hay once per entry/trades update.
+  const entryMetaById = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        lead: ReturnType<typeof leadImageOf>;
+        excerpt: string;
+        mins: number;
+        linkedIds: string[];
+        linkedTrades: AnyTrade[];
+        linkedSummary: ReturnType<typeof summarizeLinkedTrades> | null;
+        awaitingTrade: boolean;
+        accent: 'pre' | 'good' | 'bad' | undefined;
+        pillPnl: string;
+        dateLabel: string;
+        searchHay: string;
+      }
+    >();
+    for (const entry of entries) {
+      const lead = leadImageOf(entry);
+      const excerpt = entry.subtitle || excerptOf(entry.body, 155);
+      const mins = readingTimeMinutes(entry.body);
+      const linkedIds = extractLinkedTradeIds(entry.body);
+      const linkedTrades = linkedIds.map(id => tradesById.get(id)).filter((t): t is AnyTrade => !!t);
+      const linkedSummary = linkedTrades.length > 0 ? summarizeLinkedTrades(linkedTrades) : null;
+      const awaitingTrade = isPreTradeEntry(entry) && linkedIds.length === 0;
+      const accent = awaitingTrade ? 'pre' : linkedSummary ? (linkedSummary.netPnl >= 0 ? 'good' : 'bad') : undefined;
+      const purePerp = !!linkedSummary && linkedSummary.hasPerp && !linkedSummary.hasManual;
+      const pillPnl = linkedSummary
+        ? purePerp
+          ? usd(linkedSummary.netPnlUsd, true)
+          : dS(linkedSummary.netPnl, true)
+        : '';
+      const dateLabel = fmtDate(entry.createdAt);
+      const searchHay = `${entry.title} ${entry.subtitle} ${entry.body} ${entry.tags.join(' ')}`.toLowerCase();
+      map.set(entry.id, {
+        lead,
+        excerpt,
+        mins,
+        linkedIds,
+        linkedTrades,
+        linkedSummary,
+        awaitingTrade,
+        accent,
+        pillPnl,
+        dateLabel,
+        searchHay,
+      });
+    }
+    return map;
+  }, [entries, tradesById, dS]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -418,12 +558,12 @@ export function JournalFeed({
       if (effectiveStatus !== 'all' && e.status !== effectiveStatus) return false;
       if (tagFilter && !e.tags.includes(tagFilter)) return false;
       if (q) {
-        const hay = `${e.title} ${e.subtitle} ${e.body} ${e.tags.join(' ')}`.toLowerCase();
+        const hay = entryMetaById.get(e.id)?.searchHay ?? '';
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [entries, effectiveStatus, tagFilter, query]);
+  }, [entries, entryMetaById, effectiveStatus, tagFilter, query]);
 
   // ---- Reader View ----
   if (mode === 'read' && activeEntry) {
@@ -433,11 +573,8 @@ export function JournalFeed({
         allTrades={items}
         tradesById={tradesById}
         dS={dS}
-        onBack={() => setMode('feed')}
-        onEdit={() => {
-          setDraftEntry(activeEntry);
-          setMode('edit');
-        }}
+        onBack={openFeed}
+        onEdit={() => openEditorForEntry(activeEntry)}
         onDelete={() => handleDelete(activeEntry.id)}
         onUpdateEntry={handleSaved}
         onCommentCountChange={handleCommentCountChange}
@@ -446,11 +583,12 @@ export function JournalFeed({
   }
 
   // ---- Editor View ----
-  if (mode === 'edit' && draftEntry) {
+  const editTarget = draftEntry ?? activeEntry;
+  if (mode === 'edit' && editTarget) {
     return (
       <Suspense fallback={<div style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 13.5 }}>Loading editor…</div>}>
         <JournalEditor
-          initial={draftEntry}
+          initial={editTarget}
           trades={items}
           tradesById={tradesById}
           dS={dS}
@@ -459,9 +597,11 @@ export function JournalFeed({
             const exists = entries.some(x => x.id === latest.id);
             if (exists) {
               setActiveId(latest.id);
+              setDraftEntry(latest);
               setMode('read');
+              pushJournalHash(journalHashOf(latest.id, 'read'), true);
             } else {
-              setMode('feed');
+              openFeed();
             }
           }}
         />
@@ -565,137 +705,28 @@ export function JournalFeed({
               </div>
             )}
           </div>
-          <button type="button" className={s.btnPrimarySm} onClick={() => startNewEntry()}>
+          <button
+            type="button"
+            className={s.btnPrimarySm}
+            onMouseEnter={preloadEditor}
+            onFocus={preloadEditor}
+            onClick={() => startNewEntry()}
+          >
             <Icon d={IC.plus} size={14} /> New entry
           </button>
         </div>
       </header>
 
-      {/* Unified Habit Grid + Today's Unjournaled Trades Nudge */}
-      <section className={s.subHabitCard} aria-label="Daily investing journal habit">
-        <div className={s.subHabitHead}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: 13.5 }}>Daily journal habit</strong>
-            <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {habit.currentStreak > 0 ? `${habit.currentStreak}d streak · ` : ''}
-              {habit.totalActiveDays} {habit.totalActiveDays === 1 ? 'day' : 'days'} logged
-            </span>
-          </div>
-          <button
-            type="button"
-            className={s.subPaperBtn}
-            data-on={habit.todayLoggedPaper || undefined}
-            aria-pressed={habit.todayLoggedPaper}
-            onClick={() => togglePaperDay(habit.todayIso)}
-          >
-            {habit.todayLoggedPaper && <Icon d={IC.check} size={12} strokeWidth={2.3} />}
-            <span>{habit.todayLoggedPaper ? 'Paper logged today' : 'Logged on paper'}</span>
-          </button>
-        </div>
-
-        <div className={s.subHabitScroll}>
-          <div className={s.subHabitInner}>
-            <div className={s.subHabitMonths} style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(11px, 1fr))` }}>
-              {habit.months.map(m => (
-                <span key={`${m.label}-${m.col}`} className={s.subHabitMonthLbl} style={{ gridColumnStart: m.col + 1 }}>
-                  {m.label}
-                </span>
-              ))}
-            </div>
-            <div
-              className={s.subHabitGrid}
-              style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(11px, 1fr))` }}
-              role="grid"
-              aria-label="Journal activity heatmap"
-            >
-              {habit.weeks.map((week, wi) => (
-                <div key={wi} className={s.subHabitCol}>
-                  {week.map(day => {
-                    const summaryText = day.future
-                      ? `${day.label} (upcoming)`
-                      : day.digitalCount > 0 && day.paper
-                        ? `${day.label}: ${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'} + paper`
-                        : day.digitalCount > 0
-                          ? `${day.label}: ${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'}`
-                          : day.paper
-                            ? `${day.label}: Logged on paper`
-                            : `${day.label}: No log`;
-                    return (
-                      <button
-                        key={day.iso}
-                        type="button"
-                        disabled={day.future}
-                        aria-label={summaryText}
-                        title={day.future ? undefined : `${summaryText} (click to toggle paper)`}
-                        className={s.subHabitCell}
-                        data-level={day.level}
-                        data-today={day.iso === habit.todayIso || undefined}
-                        onMouseEnter={() => setHoveredDay(day)}
-                        onMouseLeave={() => setHoveredDay(cur => (cur?.iso === day.iso ? null : cur))}
-                        onFocus={() => setHoveredDay(day)}
-                        onBlur={() => setHoveredDay(cur => (cur?.iso === day.iso ? null : cur))}
-                        onClick={() => togglePaperDay(day.iso)}
-                      />
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className={s.subHabitFoot}>
-          {hoveredDay && !hoveredDay.future ? (
-            <span>
-              <strong style={{ color: C.text }}>{hoveredDay.label}</strong>
-              {' · '}
-              {hoveredDay.digitalCount > 0 && hoveredDay.paper
-                ? `${hoveredDay.digitalCount} ${hoveredDay.digitalCount === 1 ? 'entry' : 'entries'} + paper`
-                : hoveredDay.digitalCount > 0
-                  ? `${hoveredDay.digitalCount} ${hoveredDay.digitalCount === 1 ? 'entry' : 'entries'}`
-                  : hoveredDay.paper
-                    ? 'Logged on paper'
-                    : 'No log — click to mark paper'}
-            </span>
-          ) : (
-            <>
-              <span className={s.subHabitLegend}>
-                <span>Less</span>
-                <span className={s.subHabitLegendSq} data-level={0} />
-                <span className={s.subHabitLegendSq} data-level={1} />
-                <span className={s.subHabitLegendSq} data-level={2} />
-                <span className={s.subHabitLegendSq} data-level={3} />
-                <span>More</span>
-              </span>
-              <span>Click any square for paper check-in</span>
-            </>
-          )}
-        </div>
-
-        {todayUnjournaled.length > 0 && todaySummary && (
-          <div className={s.subHabitTodayRow}>
-            <span className={s.subTodayMeta}>
-              <strong>
-                {todayUnjournaled.length} unjournaled {todayUnjournaled.length === 1 ? 'trade' : 'trades'} today
-              </strong>
-              <span className={s.caption}>
-                {todayTickers}
-                {' · '}
-                <strong style={{ color: plInk(todaySummary.netPnl), fontVariantNumeric: 'tabular-nums' }}>
-                  {todaySummary.hasPerp && !todaySummary.hasManual ? usd(todaySummary.netPnlUsd, true) : dS(todaySummary.netPnl, true)}
-                </strong>
-              </span>
-            </span>
-            <button
-              type="button"
-              className={s.btnPrimarySm}
-              onClick={() => startNewEntry(buildTradeJournalDraft(todayUnjournaled, dS))}
-            >
-              <Icon d={IC.edit} size={13} /> Journal today
-            </button>
-          </div>
-        )}
-      </section>
+      <JournalHabitCard
+        habit={habit}
+        todayUnjournaledCount={todayUnjournaled.length}
+        todayTickers={todayTickers}
+        todayPnlText={todayPnlText}
+        todayPnlValue={todaySummary?.netPnl ?? 0}
+        onTogglePaper={togglePaperDay}
+        onJournalToday={handleJournalToday}
+        onPreloadEditor={preloadEditor}
+      />
 
       {/* Search & Filter Bar */}
       {entries.length > 0 && (
@@ -811,30 +842,11 @@ export function JournalFeed({
       ) : (
         <div className={s.subFeedList}>
           {filtered.map(entry => {
-            const lead = leadImageOf(entry);
-            const excerpt = entry.subtitle || excerptOf(entry.body, 155);
-            const mins = readingTimeMinutes(entry.body);
-            const linkedIds = extractLinkedTradeIds(entry.body);
-            const linkedTrades = linkedIds.map(id => tradesById.get(id)).filter((t): t is AnyTrade => !!t);
-            const linkedSummary = linkedTrades.length > 0 ? summarizeLinkedTrades(linkedTrades) : null;
-            const awaitingTrade = isPreTradeEntry(entry) && linkedIds.length === 0;
-            const accent = awaitingTrade ? 'pre' : linkedSummary ? (linkedSummary.netPnl >= 0 ? 'good' : 'bad') : undefined;
-            const purePerp = !!linkedSummary && linkedSummary.hasPerp && !linkedSummary.hasManual;
-            const pillPnl = linkedSummary
-              ? purePerp
-                ? usd(linkedSummary.netPnlUsd, true)
-                : dS(linkedSummary.netPnl, true)
-              : '';
+            const meta = entryMetaById.get(entry.id);
+            if (!meta) return null;
+            const { lead, excerpt, mins, linkedIds, linkedTrades, linkedSummary, awaitingTrade, accent, pillPnl, dateLabel } = meta;
             return (
-              <article
-                key={entry.id}
-                className={s.subFeedCard}
-                data-accent={accent}
-                onClick={() => {
-                  setActiveId(entry.id);
-                  setMode('read');
-                }}
-              >
+              <article key={entry.id} className={s.subFeedCard} data-accent={accent}>
                 <div className={s.subFeedMain}>
                   <div className={s.subFeedTopMeta}>
                     {entry.status === 'draft' && <span className={s.subDraftBadge}>Draft</span>}
@@ -853,7 +865,7 @@ export function JournalFeed({
                         </span>
                       </span>
                     )}
-                    <span>{fmtDate(entry.createdAt)}</span>
+                    <span>{dateLabel}</span>
                     <span aria-hidden="true">·</span>
                     <span>{mins} min read</span>
                     {entry.tags.slice(0, 3).map(t => (
@@ -862,7 +874,19 @@ export function JournalFeed({
                       </span>
                     ))}
                   </div>
-                  <h3 className={s.subFeedTitle}>{entry.title || 'Untitled entry'}</h3>
+                  <h3 className={s.subFeedTitle}>
+                    <a
+                      href={journalHashOf(entry.id, 'read')}
+                      className={s.subFeedTitleLink}
+                      onClick={e => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                        e.preventDefault();
+                        openReader(entry.id);
+                      }}
+                    >
+                      {entry.title || 'Untitled entry'}
+                    </a>
+                  </h3>
                   {excerpt && <p className={s.subFeedExcerpt}>{excerpt}</p>}
                   <div className={s.subFeedFoot}>
                     <span className={s.subFeedStat}>
@@ -873,10 +897,7 @@ export function JournalFeed({
                       <button
                         type="button"
                         className={s.textBtnSm}
-                        onClick={e => {
-                          e.stopPropagation();
-                          setLinkingEntry(entry);
-                        }}
+                        onClick={() => setLinkingEntry(entry)}
                       >
                         {awaitingTrade || linkedIds.length === 0 ? 'Link trades' : `Linked (${linkedIds.length})`}
                       </button>
@@ -884,12 +905,9 @@ export function JournalFeed({
                     <button
                       type="button"
                       className={s.textBtnSm}
-                      onClick={e => {
-                        e.stopPropagation();
-                        setActiveId(entry.id);
-                        setDraftEntry(entry);
-                        setMode('edit');
-                      }}
+                      onMouseEnter={preloadEditor}
+                      onFocus={preloadEditor}
+                      onClick={() => openEditorForEntry(entry)}
                     >
                       Edit
                     </button>

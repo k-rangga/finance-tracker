@@ -17,6 +17,7 @@ import {
 } from './journal';
 import { filterSlashCommands, matchSlashQuery, SLASH_COMMANDS } from '../screens/invest/slashCommands';
 import { buildJournalHabitGrid, togglePaperDate } from '../screens/invest/journalHabit';
+import { journalHashOf, parseJournalHash } from '../screens/invest/journalRoute';
 import {
   distinctTickers,
   distinctTradeDates,
@@ -439,4 +440,29 @@ test('togglePaperDate and buildJournalHabitGrid combine digital entries and pape
   assert.equal(lastCol[4].level, 2); // Fri Dec 4: 1 digital
   assert.equal(lastCol[5].level, 1); // Sat Dec 5: paper only
   assert.equal(lastCol[6].level, 3); // Sun Dec 6: 2 digital
+});
+
+test('parseJournalHash and journalHashOf handle per-entry URL links cleanly', () => {
+  assert.deepEqual(parseJournalHash(''), { isJournal: false, entryId: null, mode: 'feed' });
+  assert.deepEqual(parseJournalHash('#access_token=abc&token_type=bearer'), {
+    isJournal: false,
+    entryId: null,
+    mode: 'feed',
+  });
+  assert.deepEqual(parseJournalHash('#journal'), { isJournal: true, entryId: null, mode: 'feed' });
+  assert.deepEqual(parseJournalHash('#journal/je_123'), {
+    isJournal: true,
+    entryId: 'je_123',
+    mode: 'read',
+  });
+  assert.deepEqual(parseJournalHash('#journal/je_123/edit'), {
+    isJournal: true,
+    entryId: 'je_123',
+    mode: 'edit',
+  });
+
+  const roundTrip = parseJournalHash(journalHashOf('je abc/1', 'edit'));
+  assert.deepEqual(roundTrip, { isJournal: true, entryId: 'je abc/1', mode: 'edit' });
+  assert.equal(journalHashOf(null), '#journal');
+  assert.equal(journalHashOf('je_9', 'read'), '#journal/je_9');
 });

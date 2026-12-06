@@ -45,6 +45,7 @@ import { syncNow } from './lib/gmail';
 import { classifyClientSyncError, formatSyncSummary, getSyncButtonState, type SyncApiError } from './lib/syncState';
 import { buildBootHint, writeBootHint } from './lib/bootHint';
 import { useLiveAtmosphere } from './lib/useAtmosphere';
+import { clearJournalHash, parseJournalHash } from './screens/invest/journalRoute';
 
 export type Tab = 'summary' | 'categories' | 'tx' | 'plan' | 'invest';
 
@@ -59,9 +60,24 @@ const TABS: { key: Tab; label: string; short: string; icon: string }[] = [
 export default function App() {
   const [collapsed, setCollapsed] = useState(() => storage.getRaw(KEYS.nav) === 'mini');
   const [tab, setTabState] = useState<Tab>(() => {
+    if (typeof location !== 'undefined' && parseJournalHash(location.hash).isJournal) return 'invest';
     const t = storage.getRaw(KEYS.tab) as Tab | null;
     return t && TABS.some(x => x.key === t) ? t : 'summary';
   });
+  useEffect(() => {
+    const syncFromHash = () => {
+      if (parseJournalHash(window.location.hash).isJournal) {
+        storage.setRaw(KEYS.tab, 'invest');
+        setTabState('invest');
+      }
+    };
+    window.addEventListener('popstate', syncFromHash);
+    window.addEventListener('hashchange', syncFromHash);
+    return () => {
+      window.removeEventListener('popstate', syncFromHash);
+      window.removeEventListener('hashchange', syncFromHash);
+    };
+  }, []);
   const { recat: fixed, links, shares, removed, installments, rules, ruleSubs, subs: picked, setOverride, setLink, setShare, setRemoved, saveError, dismissError, txRows, gmail, email, refreshImports, subscriptions, notes, journal, updates, prices, snaps, saveSnapshot, bootDestination, clearBootDestination } = useData();
   const isBooting = useIsBooting();
   // Transactions opens on "This cycle" by default while remembering display preferences on this device.
@@ -500,6 +516,7 @@ export default function App() {
 
   const setTab = useCallback((t: Tab) => {
     storage.setRaw(KEYS.tab, t);
+    if (t !== 'invest') clearJournalHash();
     setTabState(prev => {
       const a = TABS.findIndex(x => x.key === prev);
       const b = TABS.findIndex(x => x.key === t);

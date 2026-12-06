@@ -10993,6 +10993,23 @@ button.sxTile:active:not(:disabled),
   letter-spacing: -0.01em;
   color: var(--ink);
 }
+.subFeedTitleLink {
+  color: inherit;
+  text-decoration: none;
+}
+.subFeedTitleLink::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.subFeedCard:hover .subFeedTitleLink {
+  color: var(--clay-ink);
+}
+.subFeedTitleLink:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 .subFeedExcerpt {
   margin: 0;
   font-size: 15px;
@@ -11009,6 +11026,10 @@ button.sxTile:active:not(:disabled),
   justify-content: space-between;
   gap: 12px;
   margin-top: 4px;
+}
+.subFeedFoot button {
+  position: relative;
+  z-index: 1;
 }
 .subFeedStat {
   display: inline-flex;
