@@ -1,4 +1,5 @@
 import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { ReflectionsSkeleton } from '../../components/LoadingPrimitives';
@@ -958,7 +959,7 @@ export function JournalReader({
 
   const canManageTrades = !!onUpdateEntry && allTrades.length > 0;
 
-  return (
+  const readerOverlay = (
     <div className={s.subFullScreen} role="dialog" aria-modal="true" aria-label={entry.title || 'Journal entry'}>
       <header className={s.subFsBar}>
         <div className={s.subReaderBarInner}>
@@ -1210,4 +1211,6 @@ export function JournalReader({
       )}
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(readerOverlay, document.body) : readerOverlay;
 }

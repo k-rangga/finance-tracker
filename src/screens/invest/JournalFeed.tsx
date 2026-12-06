@@ -22,7 +22,6 @@ import { C, plInk } from '../../lib/tokens';
 import { usd } from '../../lib/perps';
 import type { Budget } from '../../lib/budget';
 import { useSettings } from '../../lib/settings';
-import { storage } from '../../lib/storage';
 import type { ImpulseSummary, WealthSnapshot } from '../../lib/wealth';
 import { JournalImage, JournalReader } from './JournalArticle';
 import { JournalHabitCard } from './JournalHabitCard';
@@ -167,9 +166,6 @@ export function JournalFeed({
   const [tagFilter, setTagFilter] = useState('');
   const [dateFilter, setDateFilter] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<'created' | 'updated'>('created');
-  const [habitWeeks, setHabitWeeks] = useState<20 | 34>(() =>
-    storage.getRaw('maxie.journalHabitWeeks') === '34' ? 34 : 20,
-  );
   const [query, setQuery] = useState('');
 
   const tradesById = useMemo(() => new Map(items.map(t => [t.key, t])), [items]);
@@ -540,11 +536,7 @@ export function JournalFeed({
   );
 
   const paperDates = settings.paperJournalDates ?? [];
-  const habit = useMemo(() => buildJournalHabitGrid(entries, paperDates, { weeks: habitWeeks }), [entries, paperDates, habitWeeks]);
-  const handleRangeWeeksChange = useCallback((weeks: 20 | 34) => {
-    storage.setRaw('maxie.journalHabitWeeks', String(weeks));
-    setHabitWeeks(weeks);
-  }, []);
+  const habit = useMemo(() => buildJournalHabitGrid(entries, paperDates), [entries, paperDates]);
   const paperDatesRef = useRef(paperDates);
   paperDatesRef.current = paperDates;
   const togglePaperDay = useCallback(
@@ -821,8 +813,6 @@ export function JournalFeed({
         todayPnlText={todayPnlText}
         todayPnlValue={todaySummary?.netPnl ?? 0}
         todayPnlNeutral={todayAllOpen}
-        rangeWeeks={habitWeeks}
-        onRangeWeeksChange={handleRangeWeeksChange}
         selectedDate={dateFilter}
         onSelectDate={setDateFilter}
         onTogglePaper={togglePaperDay}

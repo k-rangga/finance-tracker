@@ -147,3 +147,33 @@ export function filterHistoryByRange(rows: DailySnapRow[], range: HistoryRange, 
   const filtered = rows.filter(r => r.d >= cutoff);
   return filtered.length > 0 ? filtered : rows.slice(-1);
 }
+
+const niceStep = (target: number): number => {
+  const safe = Math.max(target, 1e-6);
+  const mag = Math.pow(10, Math.floor(Math.log10(safe)));
+  return [1, 2, 2.5, 5, 10, 20].map(k => k * mag).find(x => x >= safe) || safe;
+};
+
+/** Compute a rounded 4-interval Y-axis domain; tightens floor when series sits well above zero. */
+export function computeChartScale(minVal: number, maxVal: number): { ymin: number; ymax: number; step: number } {
+  if (!(maxVal > 0)) return { ymin: 0, ymax: 1, step: 0.25 };
+  const tighten = minVal > 0 && minVal >= maxVal * 0.45 && maxVal > minVal;
+  if (!tighten) {
+    const step = niceStep((maxVal * 1.06) / 4);
+    return { ymin: 0, ymax: step * 4, step };
+  }
+  const lo = Math.max(0, minVal * 0.96);
+  const hi = maxVal * 1.04;
+  let step = niceStep(Math.max((hi - lo) / 4, maxVal * 0.01));
+  let ymin = Math.max(0, Math.floor(lo / step) * step);
+  if (ymin + step * 4 < maxVal) {
+    step = niceStep((hi - ymin) / 4);
+    ymin = Math.max(0, Math.floor(lo / step) * step);
+  }
+  let ymax = ymin + step * 4;
+  while (ymax < maxVal) {
+    step *= 2;
+    ymax = ymin + step * 4;
+  }
+  return { ymin, ymax, step };
+}

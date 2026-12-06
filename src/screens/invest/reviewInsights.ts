@@ -175,3 +175,139 @@ export function breakdownJournaledVsUnjournaled(
   if (journaled.trades === 0) return [];
   return unjournaled.trades > 0 ? [journaled, unjournaled] : [journaled];
 }
+
+export type TickerTreemapTile = {
+  key: string;
+  pnl: number;
+  trades: number;
+  wins: number;
+  winRate: number;
+  share: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  isOther?: boolean;
+};
+
+/** Squarified 0..100 treemap layout for closed-trade groups, sized by P/L impact (or trades if flat). */
+export function buildTickerTreemap(groups: readonly Group[], maxTiles = 14): TickerTreemapTile[] {
+  const valid = groups.filter(g => g.trades > 0);
+  if (valid.length === 0) return [];
+
+  const limit = Math.max(2, maxTiles);
+  const sorted = valid
+    .slice()
+    .sort((a, b) => Math.abs(b.pnl) - Math.abs(a.pnl) || b.trades - a.trades || a.key.localeCompare(b.key));
+
+  type RawItem = Group & { isOther?: boolean };
+  const condensed: RawItem[] =
+    sorted.length > limit
+      ? [
+          ...sorted.slice(0, limit - 1),
+          sorted.slice(limit - 1).reduce<RawItem>(
+            (acc, g) => ({
+              key: `Other (${sorted.length - (limit - 1)})`,
+              trades: acc.trades + g.trades,
+              wins: acc.wins + g.wins,
+              pnl: acc.pnl + g.pnl,
+              isOther: true,
+            }),
+            { key: '', trades: 0, wins: 0, pnl: 0, isOther: true },
+          ),
+        ]
+      : sorted;
+
+  const totalAbsPnl = condensed.reduce((a, g) => a + Math.abs(g.pnl), 0);
+  const weighted = condensed
+    .map(g => ({
+      item: g,
+      weight: totalAbsPnl > 0 ? Math.abs(g.pnl) : g.trades,
+    }))
+    .filter(x => x.weight > 0)
+    .sort((a, b) => b.weight - a.weight);
+
+  const totalWeight = weighted.reduce((a, x) => a + x.weight, 0);
+  if (!(totalWeight > 0)) return [];
+
+  const W = 100;
+  const H = 100;
+  const rest = weighted.map(x => ({
+    ...x,
+    area: (x.weight / totalWeight) * W * H,
+  }));
+
+  const worstAspect = (row: readonly { area: number }[], side: number): number => {
+    const t = row.reduce((a, r) => a + r.area, 0);
+    if (!(t > 0) || !(side > 0)) return Number.POSITIVE_INFINITY;
+    let mx = 0;
+    let mn = Number.POSITIVE_INFINITY;
+    for (const r of row) {
+      if (r.area > mx) mx = r.area;
+      if (r.area < mn) mn = r.area;
+    }
+    return Math.max((side * side * mx) / (t * t), (t * t) / (side * side * mn));
+  };
+
+  const out: TickerTreemapTile[] = [];
+  let x = 0;
+  let y = 0;
+  let w = W;
+  let h = H;
+
+  while (rest.length > 0 && w > 0.01 && h > 0.01) {
+    const side = Math.min(w, h);
+    const row = [rest.shift()!];
+    while (rest.length > 0 && worstAspect([...row, rest[0]], side) <= worstAspect(row, side)) {
+      row.push(rest.shift()!);
+    }
+    const rowArea = row.reduce((a, r) => a + r.area, 0);
+    if (w >= h) {
+      const cw = rowArea / h;
+      let yy = y;
+      for (const r of row) {
+        const rh = cw > 0 ? r.area / cw : 0;
+        out.push({
+          key: r.item.key,
+          pnl: r.item.pnl,
+          trades: r.item.trades,
+          wins: r.item.wins,
+          winRate: r.item.trades > 0 ? (r.item.wins / r.item.trades) * 100 : 0,
+          share: (r.weight / totalWeight) * 100,
+          x,
+          y: yy,
+          w: cw,
+          h: rh,
+          isOther: r.item.isOther,
+        });
+        yy += rh;
+      }
+      x += cw;
+      w -= cw;
+    } else {
+      const rh = rowArea / w;
+      let xx = x;
+      for (const r of row) {
+        const rw = rh > 0 ? r.area / rh : 0;
+        out.push({
+          key: r.item.key,
+          pnl: r.item.pnl,
+          trades: r.item.trades,
+          wins: r.item.wins,
+          winRate: r.item.trades > 0 ? (r.item.wins / r.item.trades) * 100 : 0,
+          share: (r.weight / totalWeight) * 100,
+          x: xx,
+          y,
+          w: rw,
+          h: rh,
+          isOther: r.item.isOther,
+        });
+        xx += rw;
+      }
+      y += rh;
+      h -= rh;
+    }
+  }
+
+  return out;
+}

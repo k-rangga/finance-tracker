@@ -13,6 +13,7 @@ import {
   breakdownByHoldDuration,
   breakdownJournaledVsUnjournaled,
   buildReviewEquityCurve,
+  buildTickerTreemap,
   type ReviewEquityPoint,
 } from './reviewInsights';
 import { reviewStats, type AnyTrade, type Group } from './trades';
@@ -165,6 +166,8 @@ export function Review({
   const closed = useMemo(() => items.filter(t => t.closed && t.closed.getTime() >= from), [items, from]);
   const st = useMemo(() => reviewStats(closed), [closed]);
   const eq = useMemo(() => buildReviewEquityCurve(closed), [closed]);
+  const tickerTiles = useMemo(() => buildTickerTreemap(st.byName), [st.byName]);
+  const [activeTickerKey, setActiveTickerKey] = useState<string | null>(null);
   const byHold = useMemo(() => breakdownByHoldDuration(closed), [closed]);
   const byDow = useMemo(() => breakdownByDayOfWeek(closed), [closed]);
   const byJournaled = useMemo(
@@ -208,8 +211,10 @@ export function Review({
     });
   if (!st.answered && st.count) findings.push({ ink: C.textMuted, text: 'Review a few trades (followed plan, mistakes) to see what your habits cost.' });
 
-  // The names that moved the result most, either way, best first.
-  const topNames = [...st.byName].sort((a, b) => Math.abs(b.pnl) - Math.abs(a.pnl)).slice(0, 6).sort((a, b) => b.pnl - a.pnl);
+  const activeTile =
+    (activeTickerKey ? tickerTiles.find(t => t.key === activeTickerKey) : undefined) ?? tickerTiles[0] ?? null;
+  const winnerCount = st.byName.filter(g => g.pnl > 0).length;
+  const loserCount = st.byName.filter(g => g.pnl < 0).length;
 
   return (
     <div className={s.stack}>
@@ -300,68 +305,151 @@ export function Review({
       </Card>
 
       {st.count > 0 && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 16, alignItems: 'start' }}>
-          <Card style={{ gap: 12 }}>
-            <h3 className={s.sideTitle}>By ticker or coin</h3>
-            <Breakdown rows={topNames} fmt={v => dS(v, true)} />
-            <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
-              Long vs short
-            </h3>
-            <Breakdown rows={[...st.bySide].reverse()} fmt={v => dS(v, true)} />
-            {byHold.length >= 2 && (
-              <>
-                <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
-                  By hold duration
-                </h3>
-                <Breakdown rows={byHold} fmt={v => dS(v, true)} />
-              </>
-            )}
-          </Card>
-          <Card style={{ gap: 12 }}>
-            <h3 className={s.sideTitle}>Mistakes, by what they cost</h3>
-            {st.byMistake.length ? (
-              <Breakdown rows={st.byMistake} fmt={v => dS(v, true)} />
-            ) : (
-              <span style={{ fontSize: 14, color: C.textMuted }}>Tag mistakes when you review a trade, and their cost shows here.</span>
-            )}
-            {byDow.length >= 2 && (
-              <>
-                <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
-                  By day of week
-                </h3>
-                <Breakdown rows={byDow} fmt={v => dS(v, true)} />
-              </>
-            )}
-            {byJournaled.length > 0 && (
-              <>
-                <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
-                  Journaled vs. unjournaled
-                </h3>
-                <Breakdown rows={byJournaled} fmt={v => dS(v, true)} />
-              </>
-            )}
-            {st.bySetup.length > 0 && (
-              <>
-                <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
-                  By setup
-                </h3>
-                <Breakdown rows={[...st.bySetup].reverse()} fmt={v => dS(v, true)} />
-              </>
-            )}
-            {noiseRows.length > 0 && (
-              <>
-                <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
-                  Noise vs. analysis
-                </h3>
-                <Breakdown
-                  rows={noiseRows.map(r => ({ key: r.group, trades: r.trades, wins: r.wins, pnl: r.pnl }))}
-                  fmt={v => dS(v, true)}
-                />
-              </>
-            )}
-            {st.liquidated > 0 && <span style={{ fontSize: 13, color: C.redInk }}>{n(st.liquidated)} liquidated.</span>}
-          </Card>
-        </div>
+        <>
+          {tickerTiles.length > 0 && (
+            <Card style={{ gap: 12 }}>
+              <div className={s.revTreemapHead}>
+                <h3 className={s.sideTitle}>By ticker or coin</h3>
+                <div className={s.revTreemapReadout} aria-live="polite">
+                  {activeTickerKey && activeTile ? (
+                    <>
+                      <strong>{activeTile.key}</strong>
+                      <span className={s.caption}>
+                        {n(activeTile.trades)} · {Math.round(activeTile.winRate)}% wins
+                      </span>
+                      <strong style={{ color: plInk(activeTile.pnl), fontVariantNumeric: 'tabular-nums' }}>
+                        {dS(activeTile.pnl, true)}
+                      </strong>
+                    </>
+                  ) : (
+                    <span className={s.caption}>
+                      {st.byName.length} {st.byName.length === 1 ? 'ticker' : 'tickers'} · {winnerCount} green · {loserCount} red · sized by P/L impact
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div
+                className={s.revTreemap}
+                role="list"
+                aria-label="P/L impact treemap by ticker or coin"
+                onMouseLeave={() => setActiveTickerKey(null)}
+              >
+                {tickerTiles.map(tile => {
+                  const tone = tile.pnl > 0 ? 'pos' : tile.pnl < 0 ? 'neg' : 'flat';
+                  const strength = Math.min(34, Math.max(12, Math.round(12 + tile.share * 0.45)));
+                  const fillBg =
+                    tone === 'pos'
+                      ? `color-mix(in srgb, var(--good) ${strength}%, var(--surface))`
+                      : tone === 'neg'
+                        ? `color-mix(in srgb, var(--red) ${strength}%, var(--surface))`
+                        : 'var(--surface-200)';
+                  const showFull = tile.w >= 14 && tile.h >= 24;
+                  const showMeta = tile.w >= 21 && tile.h >= 34;
+                  const showName = tile.w >= 8 && tile.h >= 13;
+                  return (
+                    <div
+                      key={tile.key}
+                      role="listitem"
+                      className={s.revTreemapSlot}
+                      style={{
+                        left: `${tile.x}%`,
+                        top: `${tile.y}%`,
+                        width: `${tile.w}%`,
+                        height: `${tile.h}%`,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className={s.revTreemapTile}
+                        data-tone={tone}
+                        data-active={activeTickerKey === tile.key || undefined}
+                        style={{ background: fillBg }}
+                        aria-label={`${tile.key}: ${dS(tile.pnl, true)}, ${n(tile.trades)}, ${Math.round(tile.winRate)}% wins`}
+                        title={`${tile.key} · ${dS(tile.pnl, true)} · ${n(tile.trades)} · ${Math.round(tile.winRate)}% wins`}
+                        onMouseEnter={() => setActiveTickerKey(tile.key)}
+                        onFocus={() => setActiveTickerKey(tile.key)}
+                        onClick={() => setActiveTickerKey(cur => (cur === tile.key ? null : tile.key))}
+                      >
+                        {showName && (
+                          <span className={`${s.revTreemapTicker} ${s.ellipsis}`}>{tile.key}</span>
+                        )}
+                        {showFull && (
+                          <span className={s.revTreemapPnl} style={{ color: plInk(tile.pnl) }}>
+                            {dS(tile.pnl, true)}
+                          </span>
+                        )}
+                        {showMeta && (
+                          <span className={s.revTreemapSub}>
+                            {tile.trades}t · {Math.round(tile.winRate)}%
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 16, alignItems: 'start' }}>
+            <Card style={{ gap: 12 }}>
+              <h3 className={s.sideTitle}>Long vs short</h3>
+              <Breakdown rows={[...st.bySide].reverse()} fmt={v => dS(v, true)} />
+              {byHold.length >= 2 && (
+                <>
+                  <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
+                    By hold duration
+                  </h3>
+                  <Breakdown rows={byHold} fmt={v => dS(v, true)} />
+                </>
+              )}
+              {st.bySetup.length > 0 && (
+                <>
+                  <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
+                    By setup
+                  </h3>
+                  <Breakdown rows={[...st.bySetup].reverse()} fmt={v => dS(v, true)} />
+                </>
+              )}
+            </Card>
+            <Card style={{ gap: 12 }}>
+              <h3 className={s.sideTitle}>Mistakes, by what they cost</h3>
+              {st.byMistake.length ? (
+                <Breakdown rows={st.byMistake} fmt={v => dS(v, true)} />
+              ) : (
+                <span style={{ fontSize: 14, color: C.textMuted }}>Tag mistakes when you review a trade, and their cost shows here.</span>
+              )}
+              {byDow.length >= 2 && (
+                <>
+                  <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
+                    By day of week
+                  </h3>
+                  <Breakdown rows={byDow} fmt={v => dS(v, true)} />
+                </>
+              )}
+              {byJournaled.length > 0 && (
+                <>
+                  <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
+                    Journaled vs. unjournaled
+                  </h3>
+                  <Breakdown rows={byJournaled} fmt={v => dS(v, true)} />
+                </>
+              )}
+              {noiseRows.length > 0 && (
+                <>
+                  <h3 className={s.sideTitle} style={{ marginTop: 6 }}>
+                    Noise vs. analysis
+                  </h3>
+                  <Breakdown
+                    rows={noiseRows.map(r => ({ key: r.group, trades: r.trades, wins: r.wins, pnl: r.pnl }))}
+                    fmt={v => dS(v, true)}
+                  />
+                </>
+              )}
+              {st.liquidated > 0 && <span style={{ fontSize: 13, color: C.redInk }}>{n(st.liquidated)} liquidated.</span>}
+            </Card>
+          </div>
+        </>
       )}
     </div>
   );

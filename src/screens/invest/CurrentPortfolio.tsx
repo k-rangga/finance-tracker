@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { Card, CardHead, Dot, Stat } from '../../components/ui';
 import { IC, Icon } from '../../components/Icon';
@@ -8,7 +8,7 @@ import { C, plInk } from '../../lib/tokens';
 import { HL_COLOR } from './Journal';
 import { px, type Perps } from './Perps';
 import { MARKETS, MK_COLOR, MK_NAME, nat, qtyLabel, type Portfolio as PortfolioModel } from './model';
-import { filterHistoryByRange, type DailySnapRow, type HistoryRange } from './history';
+import { computeChartScale, filterHistoryByRange, type DailySnapRow, type HistoryRange } from './history';
 
 const RANGES: HistoryRange[] = ['7D', '30D', '90D', 'YTD', '1Y', 'All'];
 
@@ -199,6 +199,7 @@ export function DailyHistoryCard({
   const [range, setRange] = useState<HistoryRange>('30D');
   const [hov, setHov] = useState<number | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const gradId = useId();
 
   const visible = useMemo(() => filterHistoryByRange(rows, range, todayISO), [rows, range, todayISO]);
   const chartSer = useMemo(() => (visible.length >= 2 ? visible : rows.slice(-2)), [visible, rows]);
@@ -223,24 +224,24 @@ export function DailyHistoryCard({
   const hi = hov != null && hov < chartSer.length ? hov : chartSer.length - 1;
   const hp = chartSer[hi];
 
+  let ymin = 0;
   let ymax = 1;
-  let step = 1;
+  let step = 0.25;
   let vPath = '';
   let cPath = '';
-  let gainArea = '';
-  const xTicks: { label: string; left: string }[] = [];
+  let vArea = '';
+  const xTicks: { label: string; left: string; align: 'left' | 'center' | 'right' }[] = [];
   const X = (i: number) => (chartSer.length > 1 ? (i / (chartSer.length - 1)) * 1000 : 500);
-  const Y = (val: number) => 220 - (val / ymax) * 220;
+  const Y = (val: number) => 220 - ((val - ymin) / Math.max(1e-6, ymax - ymin)) * 220;
 
   if (hasChart) {
-    const raw = (Math.max(...chartSer.map(p => Math.max(p.v, p.c)), 1) * 1.06) / 4;
-    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
-    step = [1, 2, 2.5, 5, 10].map(k => k * mag).find(x => x >= raw) || raw;
-    ymax = step * 4;
+    const minVal = Math.min(...chartSer.map(p => Math.min(p.v, p.c)));
+    const maxVal = Math.max(...chartSer.map(p => Math.max(p.v, p.c)), 1);
+    ({ ymin, ymax, step } = computeChartScale(minVal, maxVal));
     const f1 = (n: number) => n.toFixed(1);
     vPath = chartSer.map((p, i) => (i ? 'L' : 'M') + f1(X(i)) + ' ' + f1(Y(p.v))).join(' ');
     cPath = chartSer.map((p, i) => (i ? 'L' : 'M') + f1(X(i)) + ' ' + f1(Y(p.c))).join(' ');
-    gainArea = vPath + ' ' + [...chartSer].reverse().map((p, idx) => 'L' + f1(X(chartSer.length - 1 - idx)) + ' ' + f1(Y(p.c))).join(' ') + ' Z';
+    vArea = `${vPath} L${f1(X(chartSer.length - 1))} 220 L${f1(X(0))} 220 Z`;
 
     const tickCount = Math.min(5, chartSer.length);
     for (let k = 0; k < tickCount; k++) {
@@ -249,9 +250,16 @@ export function DailyHistoryCard({
       xTicks.push({
         label: dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
         left: pc(X(idx) / 10),
+        align: k === 0 ? 'left' : k === tickCount - 1 ? 'right' : 'center',
       });
     }
   }
+  const areaInk = latest.pl >= 0 ? C.good : C.redInk;
+  const pickNearestX = (clientX: number, rect: DOMRect) => {
+    const ratio = (clientX - rect.left) / Math.max(1, rect.width);
+    const idx = Math.max(0, Math.min(chartSer.length - 1, Math.round(ratio * (chartSer.length - 1))));
+    setHov(idx);
+  };
 
   const newestFirst = [...visible].reverse();
   const tableRows = showAll ? newestFirst : newestFirst.slice(0, 10);
@@ -318,22 +326,31 @@ export function DailyHistoryCard({
 
           <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0,1fr)', gap: '8px 12px' }}>
             <div style={{ position: 'relative', height: 220, minWidth: 52 }} aria-hidden="true">
-              {[4, 3, 2, 1, 0].map(k => (
-                <span key={k} style={{ position: 'absolute', right: 0, top: pc(100 - k * 25), transform: 'translateY(-50%)', fontSize: 12, color: C.textMuted, whiteSpace: 'nowrap' }}>
-                  {k ? dS(step * k) : '0'}
-                </span>
-              ))}
+              {[4, 3, 2, 1, 0].map(k => {
+                const val = ymin + step * k;
+                return (
+                  <span key={k} style={{ position: 'absolute', right: 0, top: pc(100 - k * 25), transform: 'translateY(-50%)', fontSize: 12, color: C.textMuted, whiteSpace: 'nowrap' }}>
+                    {val > 0 ? dS(val) : '0'}
+                  </span>
+                );
+              })}
             </div>
             <div style={{ position: 'relative', height: 220 }} role="img" aria-label={`Daily portfolio value ending at ${dF(latest.v)}`}>
               {[4, 3, 2, 1, 0].map(k => (
                 <div key={k} style={{ position: 'absolute', left: 0, right: 0, top: pc(100 - k * 25), borderTop: `1px solid ${C.divider}` }} />
               ))}
               <svg viewBox="0 0 1000 220" preserveAspectRatio="none" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible' }}>
-                <path d={gainArea} fill="var(--clay-soft)" opacity={0.62} />
+                <defs>
+                  <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={areaInk} stopOpacity="0.18" />
+                    <stop offset="100%" stopColor={areaInk} stopOpacity="0.02" />
+                  </linearGradient>
+                </defs>
+                <path d={vArea} fill={`url(#${gradId})`} />
                 <path d={cPath} fill="none" style={{ stroke: C.textMuted }} strokeWidth={1.75} strokeDasharray="5 5" vectorEffect="non-scaling-stroke" />
-                <path d={vPath} fill="none" style={{ stroke: C.accent700 }} strokeWidth={2.75} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                <path d={vPath} fill="none" style={{ stroke: C.accent700 }} strokeWidth={2.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
               </svg>
-              <div style={{ position: 'absolute', top: 0, bottom: 0, width: 1, background: C.text, opacity: 0.2, left: pc(X(hi) / 10) }} />
+              <div style={{ position: 'absolute', top: 0, bottom: 0, width: 1, background: C.text, opacity: 0.2, left: pc(X(hi) / 10), pointerEvents: 'none' }} />
               <div
                 style={{
                   position: 'absolute',
@@ -345,27 +362,30 @@ export function DailyHistoryCard({
                   transform: 'translate(-50%,-50%)',
                   left: pc(X(hi) / 10),
                   top: pc((Y(hp.v) / 220) * 100),
+                  pointerEvents: 'none',
                 }}
               />
-              <div onMouseLeave={() => setHov(null)} style={{ position: 'absolute', inset: 0 }}>
-                {chartSer.map((p, i) => {
-                  const l = i ? (X(i - 1) + X(i)) / 2 : 0;
-                  const r = i < chartSer.length - 1 ? (X(i) + X(i + 1)) / 2 : 1000;
-                  return (
-                    <div
-                      key={p.d}
-                      onMouseEnter={() => setHov(i)}
-                      onClick={() => setHov(i)}
-                      style={{ position: 'absolute', top: 0, bottom: 0, left: pc(l / 10), width: pc((r - l) / 10) }}
-                    />
-                  );
-                })}
-              </div>
+              <div
+                onPointerMove={e => pickNearestX(e.clientX, e.currentTarget.getBoundingClientRect())}
+                onPointerDown={e => pickNearestX(e.clientX, e.currentTarget.getBoundingClientRect())}
+                onPointerLeave={() => setHov(null)}
+                style={{ position: 'absolute', inset: 0, touchAction: 'pan-y', cursor: 'crosshair' }}
+              />
             </div>
             <div />
             <div style={{ position: 'relative', height: 18 }} aria-hidden="true">
               {xTicks.map((t, i) => (
-                <span key={`${t.label}-${i}`} style={{ position: 'absolute', left: t.left, transform: 'translateX(-50%)', fontSize: 12, color: C.textMuted, whiteSpace: 'nowrap' }}>
+                <span
+                  key={`${t.label}-${i}`}
+                  style={{
+                    position: 'absolute',
+                    left: t.left,
+                    transform: t.align === 'left' ? 'translateX(0)' : t.align === 'right' ? 'translateX(-100%)' : 'translateX(-50%)',
+                    fontSize: 12,
+                    color: C.textMuted,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
                   {t.label}
                 </span>
               ))}

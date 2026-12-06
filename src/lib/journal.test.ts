@@ -44,7 +44,9 @@ import {
   breakdownByHoldDuration,
   breakdownJournaledVsUnjournaled,
   buildReviewEquityCurve,
+  buildTickerTreemap,
 } from '../screens/invest/reviewInsights';
+import { computeChartScale } from '../screens/invest/history';
 import type { AnyTrade } from '../screens/invest/trades';
 
 function test(name: string, fn: () => void) {
@@ -664,16 +666,22 @@ test('getCachedJournalEntries, primeJournalEntriesCache, and clearJournalEntries
   assert.equal(getCachedJournalEntries(), null);
 });
 
-test('buildJournalHabitGrid defaults to 20 weeks, emits mid-week Dec label, and tracks last7Days', () => {
+test('buildJournalHabitGrid defaults to 52 weeks (all 12 months), emits Dec label, and tracks last14Days', () => {
   // Sun 6 Dec 2026: final column spans Mon 30 Nov – Sun 6 Dec (Dec 1 falls on Tuesday).
   const now = new Date(2026, 11, 6, 20, 0);
   const grid = buildJournalHabitGrid([], ['2026-12-06'], { now });
 
-  assert.equal(grid.weeks.length, 20);
-  assert.ok(grid.months.some(m => m.label === 'Dec' && m.col === 19));
+  assert.equal(grid.weeks.length, 52);
+  assert.ok(grid.months.length >= 12);
+  assert.ok(grid.months.some(m => m.label === 'Dec' && m.col === 51));
+  // Ensure consecutive month labels never overlap (at least 3 columns apart)
+  for (let i = 1; i < grid.months.length; i++) {
+    assert.ok(grid.months[i].col - grid.months[i - 1].col >= 3);
+  }
+  assert.equal(grid.last14Days.length, 14);
+  assert.equal(grid.last14Days[13].iso, '2026-12-06');
+  assert.equal(grid.last14Days[13].paper, true);
   assert.equal(grid.last7Days.length, 7);
-  assert.equal(grid.last7Days[6].iso, '2026-12-06');
-  assert.equal(grid.last7Days[6].paper, true);
 });
 
 test('reviewInsights builds equity curve, max drawdown, cost breakdown, hold duration, weekday, and journaled splits', () => {
@@ -755,4 +763,44 @@ test('reviewInsights builds equity curve, max drawdown, cost breakdown, hold dur
     { key: 'Journaled', trades: 2, wins: 2, pnl: 140 },
     { key: 'Unjournaled', trades: 1, wins: 0, pnl: -60 },
   ]);
+});
+
+test('buildTickerTreemap produces valid 0..100 squarified tiles, folds tail into Other, and handles flat P/L', () => {
+  assert.deepEqual(buildTickerTreemap([]), []);
+
+  const tiles = buildTickerTreemap(
+    [
+      { key: 'BTC', trades: 10, wins: 6, pnl: 500 },
+      { key: 'ETH', trades: 5, wins: 2, pnl: -300 },
+      { key: 'SOL', trades: 4, wins: 3, pnl: 150 },
+      { key: 'NVDA', trades: 2, wins: 1, pnl: -50 },
+    ],
+    3,
+  );
+  assert.equal(tiles.length, 3);
+  const totalArea = tiles.reduce((a, t) => a + t.w * t.h, 0);
+  assert.ok(Math.abs(totalArea - 10_000) < 0.05);
+  assert.ok(tiles.every(t => t.x >= -1e-6 && t.y >= -1e-6 && t.x + t.w <= 100.01 && t.y + t.h <= 100.01));
+  const other = tiles.find(t => t.isOther);
+  assert.ok(other && other.key === 'Other (2)' && other.trades === 6 && other.pnl === 100);
+
+  // Zero-PnL trades still get laid out proportionally by trade count
+  const flat = buildTickerTreemap([
+    { key: 'BBCA', trades: 3, wins: 0, pnl: 0 },
+    { key: 'BBRI', trades: 1, wins: 0, pnl: 0 },
+  ]);
+  assert.equal(flat.length, 2);
+  assert.equal(flat[0].key, 'BBCA');
+  assert.ok(flat[0].share > flat[1].share);
+});
+
+test('computeChartScale anchors low-floor series to 0 and tightens high-floor ranges cleanly', () => {
+  const zeroFloor = computeChartScale(100, 500);
+  assert.equal(zeroFloor.ymin, 0);
+  assert.ok(zeroFloor.ymax >= 500);
+
+  const tightened = computeChartScale(9_500_000, 10_400_000);
+  assert.ok(tightened.ymin > 0);
+  assert.ok(tightened.ymin <= 9_500_000);
+  assert.ok(tightened.ymax >= 10_400_000);
 });

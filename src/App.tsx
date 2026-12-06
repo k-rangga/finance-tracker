@@ -93,6 +93,9 @@ const TABS: { key: Tab; label: string; short: string; icon: string }[] = [
 
 export default function App() {
   const [collapsed, setCollapsed] = useState(() => storage.getRaw(KEYS.nav) === 'mini');
+  const [journalFocused, setJournalFocused] = useState(() =>
+    typeof location !== 'undefined' ? parseJournalHash(location.hash).isJournal : false,
+  );
   const [tab, setTabState] = useState<Tab>(() => {
     if (typeof location !== 'undefined' && parseJournalHash(location.hash).isJournal) return 'invest';
     const t = storage.getRaw(KEYS.tab) as Tab | null;
@@ -550,7 +553,10 @@ export default function App() {
 
   const setTab = useCallback((t: Tab) => {
     storage.setRaw(KEYS.tab, t);
-    if (t !== 'invest') clearJournalHash();
+    if (t !== 'invest') {
+      clearJournalHash();
+      setJournalFocused(false);
+    }
     setTabState(prev => {
       const a = TABS.findIndex(x => x.key === prev);
       const b = TABS.findIndex(x => x.key === t);
@@ -732,6 +738,7 @@ export default function App() {
           </div>
         )}
         <div className={s.content}>
+          {!(tab === 'invest' && journalFocused) && (
           <header ref={headerRef} className={s.header}>
             <div className={s.headerTitle}>
               <div className={s.headerLine}>
@@ -797,6 +804,7 @@ export default function App() {
               </button>
             </div>
           </header>
+          )}
 
           {saveError && (
             <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 12, background: 'var(--red-tint)', color: 'var(--red-ink)', borderRadius: 10, padding: '12px 16px', fontSize: 14 }}>
@@ -907,7 +915,7 @@ export default function App() {
             )}
             {tab === 'invest' && (
               <Suspense fallback={<PortfolioSkeleton />}>
-                <Invest cycle={cycle} wealth={wealth} budget={budget} impulse={impulse} />
+                <Invest cycle={cycle} wealth={wealth} budget={budget} impulse={impulse} onJournalFocusChange={setJournalFocused} />
               </Suspense>
             )}
           </div>

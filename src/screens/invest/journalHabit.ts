@@ -22,6 +22,7 @@ export type JournalHabitGrid = {
   todayLoggedDigital: boolean;
   todayLoggedPaper: boolean;
   last7Days: HabitDay[];
+  last14Days: HabitDay[];
 };
 
 /** Toggle a YYYY-MM-DD date in the synced paper-journal list, keeping sorted unique order. */
@@ -58,7 +59,7 @@ export function buildJournalHabitGrid(
   paperDates: readonly string[],
   opts?: { weeks?: number; now?: Date },
 ): JournalHabitGrid {
-  const numWeeks = Math.max(4, opts?.weeks ?? 20);
+  const numWeeks = Math.max(4, opts?.weeks ?? 52);
   const now = opts?.now ?? new Date();
   const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const todayIso = localIsoDate(todayMid);
@@ -121,8 +122,12 @@ export function buildJournalHabitGrid(
         const m = day.getMonth();
         if (m !== prevMonth) {
           prevMonth = m;
-          if (w - lastMonthCol >= 2) {
-            months.push({ label: fmtMonthShort(day), col: w });
+          const label = fmtMonthShort(day);
+          if (months.length === 1 && months[0].col === 0 && w <= 2) {
+            months[0] = { label, col: w };
+            lastMonthCol = w;
+          } else if (w - lastMonthCol >= 2) {
+            months.push({ label, col: w });
             lastMonthCol = w;
           }
           break;
@@ -168,5 +173,6 @@ export function buildJournalHabitGrid(
     todayLoggedDigital: (todayCell?.digitalCount ?? 0) > 0,
     todayLoggedPaper: !!todayCell?.paper,
     last7Days: flatActive.slice(-7),
+    last14Days: flatActive.slice(-14),
   };
 }

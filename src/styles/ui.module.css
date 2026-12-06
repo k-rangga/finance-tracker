@@ -16865,34 +16865,87 @@ button.sumPulsePill:hover {
 .subHabitMiniDot[data-today] {
   box-shadow: 0 0 0 1.25px var(--ink);
 }
-.subHabitBody {
+.subHabitStripWrap {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 5px;
+}
+.subHabitStrip14 {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 5px;
+  width: 100%;
+}
+.subHabitStripCell {
+  width: 100%;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: var(--surface-100);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent) inset;
+  cursor: pointer;
+  transition: transform 90ms ease, box-shadow 90ms ease;
+}
+.subHabitStripCell:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.subHabitStripCell:not(:disabled):hover {
+  transform: translateY(-1px);
+  box-shadow: 0 0 0 1px var(--line-strong) inset;
+}
+.subHabitStripCell[data-level='1'] {
+  background: color-mix(in srgb, var(--clay) 34%, var(--surface));
+}
+.subHabitStripCell[data-level='2'] {
+  background: color-mix(in srgb, var(--clay) 68%, var(--surface));
+}
+.subHabitStripCell[data-level='3'] {
+  background: var(--clay);
+}
+.subHabitStripCell[data-today] {
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+.subHabitStripCell[data-selected] {
+  box-shadow: 0 0 0 2px var(--clay);
+}
+.subHabitStripMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  min-height: 15px;
+}
+.subHabitBodyGrid {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 4px;
+  align-items: stretch;
+  width: 100%;
 }
 .subHabitWeekdays {
   display: grid;
-  grid-template-rows: repeat(7, 12px);
-  gap: 3px;
-  margin-top: 18px;
-  width: 12px;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  gap: 2.5px;
   font-size: 9.5px;
-  line-height: 12px;
+  line-height: 1;
+  align-items: center;
   color: var(--text-muted);
   user-select: none;
-  flex: none;
 }
 .subHabitScroll {
-  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   overflow-x: auto;
   padding-bottom: 2px;
 }
 .subHabitInner {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: fit-content;
+  width: 100%;
+  min-width: 580px;
 }
 .subHabitMiniDotBtn {
   width: 10px;
@@ -16929,7 +16982,7 @@ button.sumPulsePill:hover {
 }
 .subHabitMonths {
   display: grid;
-  gap: 3px;
+  gap: 2.5px;
   font-size: 10.5px;
   color: var(--text-muted);
   min-height: 14px;
@@ -16939,18 +16992,18 @@ button.sumPulsePill:hover {
 }
 .subHabitGrid {
   display: grid;
-  gap: 3px;
+  gap: 2.5px;
   width: 100%;
 }
 .subHabitCol {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2.5px;
   min-width: 0;
 }
 .subHabitCell {
-  width: 12px;
-  height: 12px;
+  width: 100%;
+  aspect-ratio: 1;
   padding: 0;
   border: none;
   border-radius: 2.5px;
@@ -17155,11 +17208,9 @@ button.sumPulsePill:hover {
 @keyframes maxieFadeIn {
   from {
     opacity: 0;
-    transform: translateY(3px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 @keyframes maxieSpin {
@@ -17506,6 +17557,86 @@ button.sumPulsePill:hover {
   height: 100%;
   border-radius: 999px;
   opacity: 0.72;
+}
+.revTreemapHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+.revTreemapReadout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.revTreemap {
+  position: relative;
+  width: 100%;
+  height: 240px;
+  border-radius: 12px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.revTreemapSlot {
+  position: absolute;
+  padding: 2px;
+  box-sizing: border-box;
+}
+.revTreemapTile {
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 2px;
+  overflow: hidden;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  transition: transform 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+.revTreemapTile[data-tone='pos'] {
+  border-color: color-mix(in srgb, var(--good) 28%, transparent);
+}
+.revTreemapTile[data-tone='neg'] {
+  border-color: color-mix(in srgb, var(--red) 28%, transparent);
+}
+.revTreemapTile:hover,
+.revTreemapTile[data-active] {
+  border-color: var(--line-strong);
+  box-shadow: 0 0 0 1px var(--line-strong) inset;
+  z-index: 2;
+}
+.revTreemapTicker {
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.revTreemapPnl {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.revTreemapSub {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+@media (max-width: 759px) {
+  .revTreemap {
+    height: 210px;
+  }
 }
 
 

@@ -8,8 +8,8 @@ import type { HabitDay, JournalHabitGrid } from './journalHabit';
 const HABIT_EXPANDED_KEY = 'maxie.journalHabitExpanded';
 
 /**
- * Isolated, memoized Daily Journal Habit Strip + Expandable Heatmap + Today's Unjournaled Nudge.
- * Defaults to a sleek 1-line strip above the Substack feed and expands into a crisp 12px GitHub grid.
+ * Isolated, memoized Daily Journal Habit Strip + Expandable Full-Year Heatmap + Today's Unjournaled Nudge.
+ * Collapsed shows a consistent 14-day horizontal strip; expanded fills left-to-right across all 12 months.
  */
 export const JournalHabitCard = memo(function JournalHabitCard({
   habit,
@@ -18,8 +18,6 @@ export const JournalHabitCard = memo(function JournalHabitCard({
   todayPnlText,
   todayPnlValue,
   todayPnlNeutral = false,
-  rangeWeeks,
-  onRangeWeeksChange,
   selectedDate,
   onSelectDate,
   onTogglePaper,
@@ -32,8 +30,6 @@ export const JournalHabitCard = memo(function JournalHabitCard({
   todayPnlText: string;
   todayPnlValue: number;
   todayPnlNeutral?: boolean;
-  rangeWeeks: 20 | 34;
-  onRangeWeeksChange: (weeks: 20 | 34) => void;
   selectedDate: string | null;
   onSelectDate: (iso: string | null) => void;
   onTogglePaper: (iso: string) => void;
@@ -51,6 +47,20 @@ export const JournalHabitCard = memo(function JournalHabitCard({
     });
   };
 
+  const renderHoveredSummary = (day: HabitDay) => (
+    <span>
+      <strong style={{ color: C.text }}>{day.label}</strong>
+      {' · '}
+      {day.digitalCount > 0 && day.paper
+        ? `${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'} + paper`
+        : day.digitalCount > 0
+          ? `${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'} · click to ${selectedDate === day.iso ? 'clear' : 'filter'}`
+          : day.paper
+            ? 'Logged on paper · click to unmark'
+            : 'No log · click to mark paper'}
+    </span>
+  );
+
   return (
     <section className={s.subHabitCard} aria-label="Daily investing journal habit">
       <div className={s.subHabitHead}>
@@ -61,7 +71,7 @@ export const JournalHabitCard = memo(function JournalHabitCard({
             aria-expanded={expanded}
             onClick={toggleExpanded}
           >
-            <strong>Daily habit</strong>
+            <strong>Daily journal habit</strong>
             <Icon
               d={IC.chevDown}
               size={13}
@@ -71,54 +81,11 @@ export const JournalHabitCard = memo(function JournalHabitCard({
           </button>
           <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>
             {habit.currentStreak > 0 ? `${habit.currentStreak}d streak · ` : ''}
-            {habit.totalActiveDays} {habit.totalActiveDays === 1 ? 'day' : 'days'}
+            {habit.totalActiveDays} {habit.totalActiveDays === 1 ? 'day' : 'days'} logged
           </span>
-          {!expanded && habit.last7Days.length > 0 && (
-            <span className={s.subHabitMiniDots} aria-label="Last 7 days journal activity">
-              {habit.last7Days.map(day => (
-                <button
-                  key={day.iso}
-                  type="button"
-                  disabled={day.future}
-                  className={s.subHabitMiniDotBtn}
-                  data-level={day.level}
-                  data-today={day.iso === habit.todayIso || undefined}
-                  data-selected={selectedDate === day.iso || undefined}
-                  aria-label={`${day.label}: ${
-                    day.digitalCount > 0
-                      ? `${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'}`
-                      : day.paper
-                        ? 'Logged on paper'
-                        : 'No log'
-                  }`}
-                  title={`${day.label}: ${
-                    day.digitalCount > 0
-                      ? `${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'} (click to filter)`
-                      : day.paper
-                        ? 'Logged on paper (click to unmark)'
-                        : 'No log (click to mark paper)'
-                  }`}
-                  onClick={() => {
-                    if (day.digitalCount > 0) onSelectDate(selectedDate === day.iso ? null : day.iso);
-                    else onTogglePaper(day.iso);
-                  }}
-                />
-              ))}
-            </span>
-          )}
         </div>
 
         <div className={s.subHabitControls}>
-          {expanded && (
-            <div className={s.sxMiniSeg} role="group" aria-label="Habit history range">
-              <button type="button" aria-pressed={rangeWeeks === 20} onClick={() => onRangeWeeksChange(20)}>
-                4M
-              </button>
-              <button type="button" aria-pressed={rangeWeeks === 34} onClick={() => onRangeWeeksChange(34)}>
-                8M
-              </button>
-            </div>
-          )}
           <button
             type="button"
             className={s.subPaperBtn}
@@ -132,19 +99,62 @@ export const JournalHabitCard = memo(function JournalHabitCard({
         </div>
       </div>
 
+      {!expanded && habit.last14Days.length > 0 && (
+        <div className={s.subHabitStripWrap}>
+          <div className={s.subHabitStrip14} role="group" aria-label="Last 14 days journal activity">
+            {habit.last14Days.map(day => {
+              const isDigital = day.digitalCount > 0;
+              const isSelected = selectedDate === day.iso;
+              const label = isDigital
+                ? `${day.label}: ${day.digitalCount} ${day.digitalCount === 1 ? 'entry' : 'entries'}`
+                : day.paper
+                  ? `${day.label}: Logged on paper`
+                  : `${day.label}: No log`;
+              return (
+                <button
+                  key={day.iso}
+                  type="button"
+                  disabled={day.future}
+                  className={s.subHabitStripCell}
+                  data-level={day.level}
+                  data-today={day.iso === habit.todayIso || undefined}
+                  data-selected={isSelected || undefined}
+                  aria-label={label}
+                  aria-pressed={isDigital ? isSelected : day.paper}
+                  title={label}
+                  onMouseEnter={() => setHoveredDay(day)}
+                  onMouseLeave={() => setHoveredDay(cur => (cur?.iso === day.iso ? null : cur))}
+                  onFocus={() => setHoveredDay(day)}
+                  onBlur={() => setHoveredDay(cur => (cur?.iso === day.iso ? null : cur))}
+                  onClick={() => {
+                    if (isDigital) onSelectDate(isSelected ? null : day.iso);
+                    else onTogglePaper(day.iso);
+                  }}
+                />
+              );
+            })}
+          </div>
+          <div className={s.subHabitStripMeta}>
+            <span>{habit.last14Days[0]?.label}</span>
+            <span>
+              {hoveredDay && !hoveredDay.future
+                ? renderHoveredSummary(hoveredDay)
+                : `Last ${habit.last14Days.length} days`}
+            </span>
+            <span>Today</span>
+          </div>
+        </div>
+      )}
+
       {expanded && (
         <>
-          <div className={s.subHabitBody}>
-            <div className={s.subHabitWeekdays} aria-hidden="true">
-              <span style={{ gridRow: 1 }}>M</span>
-              <span style={{ gridRow: 3 }}>W</span>
-              <span style={{ gridRow: 5 }}>F</span>
-            </div>
-            <div className={s.subHabitScroll}>
-              <div className={s.subHabitInner}>
+          <div className={s.subHabitScroll}>
+            <div className={s.subHabitInner}>
+              <div className={s.subHabitBodyGrid}>
+                <div aria-hidden="true" />
                 <div
                   className={s.subHabitMonths}
-                  style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, 12px)` }}
+                  style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(0, 1fr))` }}
                 >
                   {habit.months.map(m => (
                     <span
@@ -156,9 +166,14 @@ export const JournalHabitCard = memo(function JournalHabitCard({
                     </span>
                   ))}
                 </div>
+                <div className={s.subHabitWeekdays} aria-hidden="true">
+                  <span style={{ gridRow: 1 }}>M</span>
+                  <span style={{ gridRow: 3 }}>W</span>
+                  <span style={{ gridRow: 5 }}>F</span>
+                </div>
                 <div
                   className={s.subHabitGrid}
-                  style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, 12px)` }}
+                  style={{ gridTemplateColumns: `repeat(${habit.weeks.length}, minmax(0, 1fr))` }}
                   role="grid"
                   aria-label="Journal activity heatmap"
                 >
@@ -213,17 +228,7 @@ export const JournalHabitCard = memo(function JournalHabitCard({
 
           <div className={s.subHabitFoot}>
             {hoveredDay && !hoveredDay.future ? (
-              <span>
-                <strong style={{ color: C.text }}>{hoveredDay.label}</strong>
-                {' · '}
-                {hoveredDay.digitalCount > 0 && hoveredDay.paper
-                  ? `${hoveredDay.digitalCount} ${hoveredDay.digitalCount === 1 ? 'entry' : 'entries'} + paper · click to ${selectedDate === hoveredDay.iso ? 'clear filter' : 'filter'}`
-                  : hoveredDay.digitalCount > 0
-                    ? `${hoveredDay.digitalCount} ${hoveredDay.digitalCount === 1 ? 'entry' : 'entries'} · click to ${selectedDate === hoveredDay.iso ? 'clear filter' : 'filter'}`
-                    : hoveredDay.paper
-                      ? 'Logged on paper · click to unmark'
-                      : 'No log · click to mark paper'}
-              </span>
+              renderHoveredSummary(hoveredDay)
             ) : (
               <span className={s.subHabitLegend}>
                 <span>Less</span>

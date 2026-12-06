@@ -112,7 +112,7 @@ export function Portfolio({ cycle, P }: { cycle: Cycle; P: PortfolioModel }) {
           Plan: {full(ofIncome(settings.investPct))} of each payday's {full(ofIncome(settings.savingsPct))} savings goes to your brokers. This cycle you've put{' '}
           {full(ofIncome(hist[5]))} into new positions since {dayLabel(cycle.start)}; {full(ofIncome(sum(hist)))} over the last six cycles, from your journal entries.
         </p>
-        <div style={{ position: 'relative', height: 160, display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0,1fr))', gap: 16 }}>
+        <div style={{ position: 'relative', height: 160, display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0,1fr))', gap: 16, borderBottom: `1px solid ${C.divider}` }}>
           <div
             style={{
               position: 'absolute',
@@ -129,7 +129,14 @@ export function Portfolio({ cycle, P }: { cycle: Cycle; P: PortfolioModel }) {
             <div key={i} style={{ height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center' }}>
               <div
                 title={`${labels[i]}: ${p.toFixed(1)}%, ${full(ofIncome(p))}`}
-                style={{ width: '100%', maxWidth: 64, borderRadius: 12, height: pc((p / cmax) * 100), background: i === 5 ? C.accent700 : C.series[1] }}
+                style={{
+                  width: '100%',
+                  maxWidth: 64,
+                  minHeight: p > 0 ? 6 : 3,
+                  borderRadius: p > 0 ? '10px 10px 3px 3px' : 999,
+                  height: p > 0 ? pc((p / cmax) * 100) : 3,
+                  background: p <= 0 ? C.divider : i === 5 ? C.accent700 : C.series[1],
+                }}
               />
             </div>
           ))}

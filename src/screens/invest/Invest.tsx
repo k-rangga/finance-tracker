@@ -24,7 +24,7 @@ import { buildDailyHistory } from './history';
 import { CurrentPortfolioCard, DailyHistoryCard } from './CurrentPortfolio';
 import { Portfolio, priceNote } from './Portfolio';
 import { Progress } from './Progress';
-import { HL_COLOR, Journal } from './Journal';
+import { Journal } from './Journal';
 import { Review } from './Review';
 import { PriceModal } from './PriceModal';
 import { EntryModal } from './EntryModal';
@@ -46,9 +46,9 @@ type Status = 'all' | 'open' | 'closed';
 type Period = 'all' | 'year' | '30' | '7';
 type InsightsScope = 'all' | Source;
 const WORLD_KEY = 'moneyTracker.investWorld';
-const WORLDS: [Source, string, string][] = [
-  ['manual', 'Stocks & crypto', 'var(--category-1)'],
-  ['perp', 'Perps', HL_COLOR],
+const WORLDS: [Source, string][] = [
+  ['manual', 'Stocks & crypto'],
+  ['perp', 'Perps'],
 ];
 
 /** Google Finance prices are refreshed on open when older than this. */
@@ -66,7 +66,19 @@ export function useInvestFmt() {
   }, [settings.currency, settings.fxRate]);
 }
 
-export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealth?: WealthSnapshot; budget?: Budget; impulse?: ImpulseSummary }) {
+export function Invest({
+  cycle,
+  wealth,
+  budget,
+  impulse,
+  onJournalFocusChange,
+}: {
+  cycle: Cycle;
+  wealth?: WealthSnapshot;
+  budget?: Budget;
+  impulse?: ImpulseSummary;
+  onJournalFocusChange?: (focused: boolean) => void;
+}) {
   const { settings } = useSettings();
   const todayISO = toISO(cycle.today);
   const { journal: stored, updates, prices, snaps, saveTrade, saveUpdate, deleteUpdate, savePrices, saveSnapshot } = useData();
@@ -125,6 +137,10 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
       window.removeEventListener('hashchange', onNav);
     };
   }, []);
+  useEffect(() => {
+    onJournalFocusChange?.(view === 'journal');
+    return () => onJournalFocusChange?.(false);
+  }, [view, onJournalFocusChange]);
   const [status, setStatus] = useState<Status>('all');
   const [period, setPeriod] = useState<Period>('all');
   const [q, setQ] = useState('');
@@ -384,57 +400,6 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
     <div className={s.fadeReveal} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Current portfolio & daily history, account trades, editorial journal, and insights. */}
       <div className={s.invHead}>
-        {view === 'trades' && (
-          <div className={s.pills} role="group" aria-label="Account">
-            {WORLDS.map(([k, label, ink]) => (
-              <button
-                key={k}
-                type="button"
-                aria-pressed={world === k}
-                className={world === k ? s.optOn : s.opt}
-                onClick={() => {
-                  setWorld(k);
-                  setQ('');
-                }}
-              >
-                <span
-                  className={s.badgeDot}
-                  style={{ background: world === k ? 'rgba(255, 250, 242, 0.92)' : ink, display: 'inline-block', marginRight: 7, verticalAlign: 'middle' }}
-                  aria-hidden="true"
-                />
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
-        {view === 'insights' && (
-          <div className={s.pills} role="group" aria-label="Account scope">
-            <button
-              type="button"
-              aria-pressed={insightsScope === 'all'}
-              className={insightsScope === 'all' ? s.optOn : s.opt}
-              onClick={() => setInsightsScope('all')}
-            >
-              All accounts
-            </button>
-            {WORLDS.map(([k, label, ink]) => (
-              <button
-                key={k}
-                type="button"
-                aria-pressed={insightsScope === k}
-                className={insightsScope === k ? s.optOn : s.opt}
-                onClick={() => setInsightsScope(k)}
-              >
-                <span
-                  className={s.badgeDot}
-                  style={{ background: insightsScope === k ? 'rgba(255, 250, 242, 0.92)' : ink, display: 'inline-block', marginRight: 7, verticalAlign: 'middle' }}
-                  aria-hidden="true"
-                />
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
         <div className={s.subTabList} role="tablist" aria-label="View">
           {(['portfolio', 'trades', 'journal', 'insights'] as const).map(k => (
             <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? s.subTabActive : s.subTab} onClick={() => setView(k)}>
@@ -595,8 +560,37 @@ export function Invest({ cycle, wealth, budget, impulse }: { cycle: Cycle; wealt
             </span>
           </div>
 
-          {/* One filter bar: open or closed, when, which name, and what still needs a review. */}
+          {/* One filter bar: account scope, open or closed, period, search, and review. */}
           <div className={s.invFilters} data-own-gestures>
+            {view === 'insights' && (
+              <div className={s.sxMiniSeg} role="group" aria-label="Account scope">
+                <button type="button" aria-pressed={insightsScope === 'all'} onClick={() => setInsightsScope('all')}>
+                  All accounts
+                </button>
+                {WORLDS.map(([k, label]) => (
+                  <button key={k} type="button" aria-pressed={insightsScope === k} onClick={() => setInsightsScope(k)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {view === 'trades' && (
+              <div className={s.sxMiniSeg} role="group" aria-label="Account">
+                {WORLDS.map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={world === k}
+                    onClick={() => {
+                      setWorld(k);
+                      setQ('');
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
             {view === 'trades' && (
               <Select
                 ariaLabel="Open or closed"

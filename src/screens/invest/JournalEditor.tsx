@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor } from '@tiptap/react';
 import { Node, mergeAttributes } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
@@ -806,7 +807,7 @@ export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, 
 
   const vp = useVisualViewport(true);
 
-  return (
+  const editorOverlay = (
     <div
       className={s.subFullScreen}
       data-kb={vp.keyboardOpen ? '1' : undefined}
@@ -1490,4 +1491,6 @@ export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, 
       </footer>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(editorOverlay, document.body) : editorOverlay;
 }
