@@ -16,6 +16,7 @@ import {
   type CommentKind,
   type JournalComment,
   type JournalEntry,
+  type JournalListItem,
 } from '../../lib/journal';
 import { usd } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
@@ -92,12 +93,13 @@ export function JournalImage({
   );
 }
 
-/** Inline Markdown formatting: **bold**, *italic*, `code`, and [label](https://...). */
+/** Inline Markdown formatting: **bold**, *italic*, ~~strike~~, `code`, and [label](https://...). */
 function renderInline(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)]+\))/g);
+  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)]+\))/g);
   return parts.map((p, i) => {
     if (p.startsWith('**') && p.endsWith('**') && p.length > 4) return <strong key={i}>{p.slice(2, -2)}</strong>;
     if (p.startsWith('*') && p.endsWith('*') && p.length > 2) return <em key={i}>{p.slice(1, -1)}</em>;
+    if (p.startsWith('~~') && p.endsWith('~~') && p.length > 4) return <s key={i}>{p.slice(2, -2)}</s>;
     if (p.startsWith('`') && p.endsWith('`') && p.length > 2)
       return (
         <code key={i} className={s.subInlineCode}>
@@ -113,6 +115,20 @@ function renderInline(text: string): ReactNode[] {
       );
     return p;
   });
+}
+
+function renderJournalList(type: 'list' | 'ol', items: JournalListItem[], key: string): ReactNode {
+  const Tag = type === 'ol' ? 'ol' : 'ul';
+  return (
+    <Tag key={key} className={s.subArticleList}>
+      {items.map((item, ii) => (
+        <li key={ii}>
+          {item.text && <span>{renderInline(item.text)}</span>}
+          {(item.children ?? []).map((ch, ci) => renderJournalList(ch.type, ch.items, `${key}-${ii}-${ci}`))}
+        </li>
+      ))}
+    </Tag>
+  );
 }
 
 const fmtPx = (v: number) =>
@@ -770,22 +786,8 @@ export const JournalArticleBody = memo(function JournalArticleBody({
               ))}
             </blockquote>
           );
-        if (b.type === 'list')
-          return (
-            <ul key={idx} className={s.subArticleList}>
-              {b.items.map((it, ii) => (
-                <li key={ii}>{renderInline(it)}</li>
-              ))}
-            </ul>
-          );
-        if (b.type === 'ol')
-          return (
-            <ol key={idx} className={s.subArticleList}>
-              {b.items.map((it, ii) => (
-                <li key={ii}>{renderInline(it)}</li>
-              ))}
-            </ol>
-          );
+        if (b.type === 'list' || b.type === 'ol')
+          return renderJournalList(b.type, b.tree ?? b.items.map(text => ({ text })), String(idx));
         if (b.type === 'trade')
           return <EmbeddedTradeCard key={idx} trade={tradesById.get(b.tradeId)} dS={dS} onManage={onManageTrades} />;
         if (b.type === 'image')

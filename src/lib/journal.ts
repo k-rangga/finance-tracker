@@ -32,11 +32,16 @@ export type JournalComment = {
   updatedAt: string;
 };
 
+export type JournalListItem = {
+  text: string;
+  children?: { type: 'list' | 'ol'; items: JournalListItem[] }[];
+};
+
 export type JournalBlock =
   | { type: 'h1' | 'h2' | 'h3'; text: string }
   | { type: 'quote'; text: string }
-  | { type: 'list'; items: string[] }
-  | { type: 'ol'; items: string[] }
+  | { type: 'list'; items: string[]; tree?: JournalListItem[] }
+  | { type: 'ol'; items: string[]; tree?: JournalListItem[] }
   | { type: 'hr' }
   | { type: 'image'; caption: string; src: string; storagePath?: string }
   | { type: 'trade'; tradeId: string }
@@ -52,7 +57,45 @@ const LOCAL_DRAFT_BACKUPS_KEY = 'journal_draft_backups_v1';
 export const newJournalId = (prefix = 'je') =>
   `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
-/** Parse Markdown body into structured editorial blocks (headings, quotes, lists, images, trade embeds, paragraphs). */
+function parseListLine(
+  rawLine: string,
+  nextLine?: string,
+): { indent: number; type: 'list' | 'ol'; text: string } | null {
+  const expanded = rawLine.replace(/^\t+/, tabs => '  '.repeat(tabs.length));
+  const trimmed = expanded.trim();
+  if (!trimmed || /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) return null;
+  const indent = expanded.length - expanded.trimStart().length;
+
+  const ulMatch = trimmed.match(/^[-*]\s+(.*)$/);
+  if (ulMatch) return { indent, type: 'list', text: ulMatch[1].trim() };
+
+  const olMatch = trimmed.match(/^\d+\.\s+(.*)$/);
+  if (olMatch) return { indent, type: 'ol', text: olMatch[1].trim() };
+
+  if ((trimmed === '-' || trimmed === '*' || /^\d+\.$/.test(trimmed)) && nextLine) {
+    const nextExpanded = nextLine.replace(/^\t+/, tabs => '  '.repeat(tabs.length));
+    const nextTrimmed = nextExpanded.trim();
+    const nextIndent = nextExpanded.length - nextExpanded.trimStart().length;
+    if (nextIndent > indent && (/^[-*](?:\s|$)/.test(nextTrimmed) || /^\d+\.(?:\s|$)/.test(nextTrimmed))) {
+      return { indent, type: /^\d+\.$/.test(trimmed) ? 'ol' : 'list', text: '' };
+    }
+  }
+  return null;
+}
+
+function flattenListTree(items: JournalListItem[]): string[] {
+  const out: string[] = [];
+  const walk = (nodes: JournalListItem[]) => {
+    for (const item of nodes) {
+      if (item.text) out.push(item.text);
+      for (const ch of item.children ?? []) walk(ch.items);
+    }
+  };
+  walk(items);
+  return out;
+}
+
+/** Parse Markdown body into structured editorial blocks (headings, quotes, nested lists, images, trade embeds, paragraphs). */
 export function parseJournalBlocks(body: string): JournalBlock[] {
   const lines = body.replace(/\r\n?/g, '\n').split('\n');
   const blocks: JournalBlock[] = [];
@@ -112,25 +155,51 @@ export function parseJournalBlocks(body: string): JournalBlock[] {
       continue;
     }
 
-    // Bullet list (consecutive lines starting with "- " or "* ")
-    if (/^[-*]\s+/.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^[-*]\s+/, ''));
+    // Nested or flat bullet/numbered lists (indented with spaces or tabs)
+    const firstList = parseListLine(lines[i], lines[i + 1]);
+    if (firstList) {
+      const rootItems: JournalListItem[] = [];
+      const stack: { indent: number; type: 'list' | 'ol'; items: JournalListItem[] }[] = [
+        { indent: firstList.indent, type: firstList.type, items: rootItems },
+      ];
+      while (i < lines.length) {
+        const parsed = parseListLine(lines[i], lines[i + 1]);
+        if (!parsed) break;
+        if (parsed.indent <= stack[0].indent && parsed.type !== stack[0].type) break;
+        while (stack.length > 1 && parsed.indent < stack[stack.length - 1].indent) {
+          stack.pop();
+        }
+        const top = stack[stack.length - 1];
+        if (parsed.indent > top.indent && top.items.length > 0) {
+          const parentItem = top.items[top.items.length - 1];
+          const childList: { type: 'list' | 'ol'; items: JournalListItem[] } = {
+            type: parsed.type,
+            items: [{ text: parsed.text }],
+          };
+          if (!parentItem.children) parentItem.children = [];
+          parentItem.children.push(childList);
+          stack.push({ indent: parsed.indent, type: parsed.type, items: childList.items });
+        } else if (parsed.indent === top.indent && parsed.type !== top.type && stack.length > 1) {
+          stack.pop();
+          const parentTop = stack[stack.length - 1];
+          const parentItem = parentTop.items[parentTop.items.length - 1];
+          if (parentItem) {
+            const childList: { type: 'list' | 'ol'; items: JournalListItem[] } = {
+              type: parsed.type,
+              items: [{ text: parsed.text }],
+            };
+            if (!parentItem.children) parentItem.children = [];
+            parentItem.children.push(childList);
+            stack.push({ indent: parsed.indent, type: parsed.type, items: childList.items });
+          } else {
+            parentTop.items.push({ text: parsed.text });
+          }
+        } else {
+          top.items.push({ text: parsed.text });
+        }
         i++;
       }
-      blocks.push({ type: 'list', items });
-      continue;
-    }
-
-    // Numbered list (consecutive lines starting with "1. ", "2. ", ...)
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
-        i++;
-      }
-      blocks.push({ type: 'ol', items });
+      blocks.push({ type: firstList.type, items: flattenListTree(rootItems), tree: rootItems });
       continue;
     }
 
@@ -145,8 +214,7 @@ export function parseJournalBlocks(body: string): JournalBlock[] {
         /^\[\[trade:[^\]]+\]\]$/.test(t) ||
         /^!\[[^\]]*\]\([^)]+\)$/.test(t) ||
         t.startsWith('>') ||
-        /^[-*]\s+/.test(t) ||
-        /^\d+\.\s+/.test(t)
+        parseListLine(lines[i], lines[i + 1]) !== null
       ) {
         break;
       }
@@ -175,6 +243,18 @@ function inlineMdToHtml(text: string): string {
     .join('');
 }
 
+function listTreeToHtml(type: 'list' | 'ol', items: JournalListItem[]): string {
+  const tag = type === 'ol' ? 'ol' : 'ul';
+  return `<${tag}>${items
+    .map(
+      item =>
+        `<li><p>${inlineMdToHtml(item.text)}</p>${(item.children ?? [])
+          .map(ch => listTreeToHtml(ch.type, ch.items))
+          .join('')}</li>`,
+    )
+    .join('')}</${tag}>`;
+}
+
 /** Convert stored Markdown body into clean TipTap HTML so the WYSIWYG editor renders rich nodes immediately. */
 export function bodyToEditorHtml(body: string): string {
   const blocks = parseJournalBlocks(body);
@@ -186,8 +266,7 @@ export function bodyToEditorHtml(body: string): string {
       if (b.type === 'h3') return `<h3>${inlineMdToHtml(b.text)}</h3>`;
       if (b.type === 'hr') return '<hr>';
       if (b.type === 'quote') return `<blockquote><p>${b.text.split('\n').map(inlineMdToHtml).join('<br>')}</p></blockquote>`;
-      if (b.type === 'list') return `<ul>${b.items.map(it => `<li><p>${inlineMdToHtml(it)}</p></li>`).join('')}</ul>`;
-      if (b.type === 'ol') return `<ol>${b.items.map(it => `<li><p>${inlineMdToHtml(it)}</p></li>`).join('')}</ol>`;
+      if (b.type === 'list' || b.type === 'ol') return listTreeToHtml(b.type, b.tree ?? b.items.map(text => ({ text })));
       if (b.type === 'trade') return `<div data-journal-trade="${escHtml(b.tradeId)}"></div>`;
       if (b.type === 'image') return `<div data-journal-image="${escHtml(b.src)}" data-caption="${escHtml(b.caption)}"></div>`;
       return `<p>${b.text.split('\n').map(inlineMdToHtml).join('<br>')}</p>`;
@@ -221,7 +300,33 @@ function inlineNodesToMd(nodes?: TipTapNode[]): string {
     .join('');
 }
 
-/** Serialize a TipTap document JSON back into clean portable Markdown (with `[[trade:key]]` and `![caption](src)`). */
+function serializeListNode(listNode: TipTapNode, depth = 0): string[] {
+  const indent = '  '.repeat(depth);
+  const isOrdered = listNode.type === 'orderedList';
+  let num = 1;
+  const lines: string[] = [];
+
+  for (const li of listNode.content ?? []) {
+    const textParts: string[] = [];
+    const childLines: string[] = [];
+    for (const c of li.content ?? []) {
+      if (c.type === 'bulletList' || c.type === 'orderedList') {
+        childLines.push(...serializeListNode(c, depth + 1));
+      } else {
+        const txt = inlineNodesToMd(c.content).trim();
+        if (txt) textParts.push(txt);
+      }
+    }
+    const lineText = textParts.join(' ').trim();
+    if (!lineText && childLines.length === 0) continue;
+    const marker = isOrdered ? `${num++}.` : '-';
+    lines.push(lineText ? `${indent}${marker} ${lineText}` : `${indent}${marker}`);
+    lines.push(...childLines);
+  }
+  return lines;
+}
+
+/** Serialize a TipTap document JSON back into clean portable Markdown (with `[[trade:key]]`, `![caption](src)`, and nested lists). */
 export function tiptapDocToMarkdown(doc: TipTapNode): string {
   const out: string[] = [];
   for (const node of doc.content ?? []) {
@@ -240,17 +345,8 @@ export function tiptapDocToMarkdown(doc: TipTapNode): string {
         .map(l => `> ${l}`)
         .join('\n');
       if (inner.trim()) out.push(inner);
-    } else if (node.type === 'bulletList') {
-      const items = (node.content ?? [])
-        .map(li => (li.content ?? []).map(c => inlineNodesToMd(c.content)).join(' ').trim())
-        .filter(Boolean)
-        .map(t => `- ${t}`);
-      if (items.length) out.push(items.join('\n'));
-    } else if (node.type === 'orderedList') {
-      const items = (node.content ?? [])
-        .map(li => (li.content ?? []).map(c => inlineNodesToMd(c.content)).join(' ').trim())
-        .filter(Boolean)
-        .map((t, idx) => `${idx + 1}. ${t}`);
+    } else if (node.type === 'bulletList' || node.type === 'orderedList') {
+      const items = serializeListNode(node, 0);
       if (items.length) out.push(items.join('\n'));
     } else if (node.type === 'horizontalRule') {
       out.push('---');

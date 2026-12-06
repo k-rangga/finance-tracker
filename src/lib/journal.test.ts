@@ -525,3 +525,106 @@ test('mergeEntriesWithDraftBackups recovers unsynced drafts, prefers newer backu
   assert.deepEqual(res.pendingBackups.map(e => e.id).sort(), ['e_new_local', 'e_stale_remote']);
   assert.deepEqual(res.staleBackupIds.sort(), ['e_empty_local', 'e_equal_remote', 'e_newer_remote']);
 });
+
+test('nested bullet and ordered lists round-trip cleanly between TipTap JSON, Markdown, and HTML', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      {
+        type: 'bulletList',
+        content: [
+          {
+            type: 'listItem',
+            content: [
+              { type: 'paragraph', content: [{ type: 'text', text: 'Fibbonaci', marks: [{ type: 'bold' }] }] },
+              {
+                type: 'bulletList',
+                content: [
+                  {
+                    type: 'listItem',
+                    content: [
+                      { type: 'paragraph', content: [{ type: 'text', text: '0.618 - 0.65' }] },
+                      {
+                        type: 'bulletList',
+                        content: [
+                          {
+                            type: 'listItem',
+                            content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Mark as pivot point' }] }],
+                          },
+                          {
+                            type: 'listItem',
+                            content: [{ type: 'paragraph', content: [{ type: 'text', text: 'lost around $80 on golden pocket' }] }],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                  {
+                    type: 'listItem',
+                    content: [
+                      { type: 'paragraph', content: [{ type: 'text', text: '0.5' }] },
+                      {
+                        type: 'bulletList',
+                        content: [
+                          { type: 'listItem', content: [{ type: 'paragraph' }] },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const md = tiptapDocToMarkdown(doc);
+  assert.equal(
+    md,
+    [
+      '- **Fibbonaci**',
+      '  - 0.618 - 0.65',
+      '    - Mark as pivot point',
+      '    - lost around $80 on golden pocket',
+      '  - 0.5',
+    ].join('\n'),
+  );
+
+  const blocks = parseJournalBlocks(md);
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].type, 'list');
+  if (blocks[0].type === 'list') {
+    assert.deepEqual(blocks[0].items, [
+      '**Fibbonaci**',
+      '0.618 - 0.65',
+      'Mark as pivot point',
+      'lost around $80 on golden pocket',
+      '0.5',
+    ]);
+    assert.equal(blocks[0].tree?.[0].children?.[0].items[0].children?.[0].items[1].text, 'lost around $80 on golden pocket');
+  }
+
+  const html = bodyToEditorHtml(md);
+  assert.ok(html.includes('<strong>Fibbonaci</strong>'));
+  assert.ok(html.includes('<ul><li><p>0.618 - 0.65</p><ul><li><p>Mark as pivot point</p></li>'));
+
+  // Mixed nested ordered list inside bullet list, and separate top-level bullet -> ordered blocks
+  const mixedMd = [
+    '- Thesis',
+    '  1. First confirmation',
+    '  2. Second confirmation',
+    '',
+    '1. Standalone step',
+  ].join('\n');
+  const mixedBlocks = parseJournalBlocks(mixedMd);
+  assert.deepEqual(mixedBlocks.map(b => b.type), ['list', 'ol']);
+  if (mixedBlocks[0].type === 'list') {
+    assert.equal(mixedBlocks[0].tree?.[0].children?.[0].type, 'ol');
+    assert.deepEqual(mixedBlocks[0].tree?.[0].children?.[0].items.map(i => i.text), [
+      'First confirmation',
+      'Second confirmation',
+    ]);
+  }
+});

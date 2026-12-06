@@ -11223,6 +11223,20 @@ button.sxTile:active:not(:disabled),
   flex-direction: column;
   gap: 6px;
 }
+.subArticleList ul,
+.subArticleList ol {
+  margin: 6px 0 2px;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.subArticleList ul {
+  list-style-type: circle;
+}
+.subArticleList ul ul {
+  list-style-type: square;
+}
 .subArticleList li::marker {
   color: var(--clay);
 }
@@ -12112,6 +12126,12 @@ button.sxTile:active:not(:disabled),
 .subProse ol {
   margin: 8px 0 16px;
   padding-left: 24px;
+}
+.subProse ul ul,
+.subProse ul ol,
+.subProse ol ul,
+.subProse ol ol {
+  margin: 4px 0 4px;
 }
 .subProse li {
   margin: 5px 0;
