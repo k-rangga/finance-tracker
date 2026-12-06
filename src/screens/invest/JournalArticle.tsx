@@ -21,7 +21,7 @@ import { usd } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
 import { MK_COLOR } from './model';
 import { FP_COLORS } from './Journal';
-import { summarizeLinkedTrades } from './tradeJournal';
+import { formatTradeWhen, summarizeLinkedTrades } from './tradeJournal';
 import { TradeLinkPicker } from './TradeLinkPicker';
 import { SOURCE_NAME, type AnyTrade } from './trades';
 
@@ -238,16 +238,14 @@ export function EmbeddedTradeCard({
       </div>
     );
   }
-  const dateStr = trade.closed
-    ? trade.closed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-    : 'Open';
+  const dateStr = formatTradeWhen(trade, { includeYear: true });
   return (
     <div className={s.subTradeEmbed} contentEditable={false}>
       <div className={s.subTradeEmbedTop}>
         <span className={s.subTradeEmbedTitle}>
           <strong>{trade.name}</strong>
           <span className={s.tradeTag}>{trade.side}</span>
-          <span className={s.caption}>{dateStr}</span>
+          <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>{dateStr}</span>
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           <strong style={{ color: plInk(trade.pnl), fontSize: 15.5, fontVariantNumeric: 'tabular-nums' }}>
@@ -354,7 +352,7 @@ function GroupedLinkedTradesCard({
               </div>
             );
           }
-          const dateLabel = (trade.closed ?? trade.opened).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+          const whenLabel = formatTradeWhen(trade);
           const pnlText = trade.perp
             ? trade.closed
               ? usd(trade.perp.pnl, true)
@@ -375,7 +373,7 @@ function GroupedLinkedTradesCard({
                   <Dot color={dotColor} size={8} />
                   <strong>{trade.name}</strong>
                   <span className={s.tradeTag}>{trade.side}</span>
-                  <span className={s.caption}>{trade.closed ? dateLabel : `Open · ${dateLabel}`}</span>
+                  <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>{whenLabel}</span>
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, marginLeft: 'auto', flex: 'none' }}>
                   <strong style={{ color: trade.closed ? plInk(trade.pnl) : C.textMuted, fontVariantNumeric: 'tabular-nums', fontSize: 13.5 }}>

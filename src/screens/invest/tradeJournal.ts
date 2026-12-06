@@ -80,7 +80,64 @@ export function summarizeLinkedTrades(trades: readonly AnyTrade[]): LinkedTrades
   };
 }
 
-const fmtShortDate = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const fmtDay = (d: Date, includeYear = false) =>
+  d.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    ...(includeYear ? { year: 'numeric' } : {}),
+  });
+
+const fmtTime = (d: Date) =>
+  d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+const sameCalendarDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() &&
+  a.getMonth() === b.getMonth() &&
+  a.getDate() === b.getDate();
+
+/**
+ * Formats a trade's execution window.
+ * - Hyperliquid perps carry exact fill timestamps (`6 Dec, 14:05 → 14:32` or `6 Dec, 14:32` when compact).
+ * - Manual stock/crypto logs only store calendar dates (`YYYY-MM-DD`), so no fake `00:00` time is shown.
+ */
+export function formatTradeWhen(
+  trade: AnyTrade,
+  opts?: { compact?: boolean; includeYear?: boolean; showRange?: boolean },
+): string {
+  const includeYear = !!opts?.includeYear;
+  const compact = !!opts?.compact;
+  const showRange = opts?.showRange !== false;
+
+  if (trade.source === 'perp') {
+    if (!trade.closed) {
+      return compact
+        ? `Open · ${fmtTime(trade.opened)}`
+        : `Open · ${fmtDay(trade.opened, includeYear)}, ${fmtTime(trade.opened)}`;
+    }
+    if (compact || !showRange) {
+      return `${fmtDay(trade.closed, includeYear)}, ${fmtTime(trade.closed)}`;
+    }
+    const openClock = fmtTime(trade.opened);
+    const closeClock = fmtTime(trade.closed);
+    if (sameCalendarDay(trade.opened, trade.closed)) {
+      return openClock === closeClock
+        ? `${fmtDay(trade.closed, includeYear)}, ${closeClock}`
+        : `${fmtDay(trade.closed, includeYear)}, ${openClock} → ${closeClock}`;
+    }
+    return `${fmtDay(trade.opened, includeYear)} ${openClock} → ${fmtDay(trade.closed, includeYear)} ${closeClock}`;
+  }
+
+  if (!trade.closed) {
+    return `Open · ${fmtDay(trade.opened, includeYear)}`;
+  }
+  return fmtDay(trade.closed, includeYear);
+}
+
+/** Compact `HH:mm` clock string for intraday Hyperliquid perps, or `null` for date-only manual trades. */
+export function formatTradeClock(trade: AnyTrade): string | null {
+  if (trade.source !== 'perp') return null;
+  return fmtTime(trade.closed ?? trade.opened);
+}
 
 /** Pre-populated Journal draft from 1 or multiple selected trades across Hyperliquid & Stocks/crypto. */
 export function buildTradeJournalDraft(
@@ -89,7 +146,7 @@ export function buildTradeJournalDraft(
 ): { title: string; subtitle: string; tags: string[]; body: string; account: 'all' | Source } {
   if (trades.length === 1) {
     const t = trades[0];
-    const when = t.closed ? fmtShortDate(t.closed) : fmtShortDate(t.opened);
+    const when = formatTradeWhen(t, { compact: true });
     const statusLabel = t.closed ? 'Post-trade' : 'In-trade';
     const tags = Array.from(
       new Set([t.name, SOURCE_NAME[t.source], ...(t.setup ? [t.setup] : []), statusLabel]),
@@ -128,7 +185,7 @@ export function buildTradeJournalDraft(
     (best, t) => Math.max(best, (t.closed ?? t.opened).getTime()),
     0,
   );
-  const when = latestDate ? fmtShortDate(new Date(latestDate)) : fmtShortDate(new Date());
+  const when = latestDate ? fmtDay(new Date(latestDate)) : fmtDay(new Date());
 
   const parts: string[] = [`${summary.count} trades`];
   if (summary.closedCount > 0) {
@@ -182,7 +239,7 @@ export function buildPreTradeDraft(account: 'all' | Source): {
   body: string;
   account: 'all' | Source;
 } {
-  const when = fmtShortDate(new Date());
+  const when = fmtDay(new Date());
   return {
     account,
     title: `Pre-trade plan (${when})`,

@@ -13,6 +13,9 @@ import {
   syncTradesInBody,
   tiptapDocToMarkdown,
 } from './journal';
+import { filterSlashCommands, matchSlashQuery, SLASH_COMMANDS } from '../screens/invest/slashCommands';
+import { formatTradeClock, formatTradeWhen } from '../screens/invest/tradeJournal';
+import type { AnyTrade } from '../screens/invest/trades';
 
 function test(name: string, fn: () => void) {
   fn();
@@ -135,4 +138,81 @@ test('extractLinkedTradeIds, attachTradesToBody, removeTradeFromBody, syncTrades
   const synced = syncTradesInBody(removed, ['m:bbca-1', 'p:sol-3']);
   assert.deepEqual(extractLinkedTradeIds(synced), ['m:bbca-1', 'p:sol-3']);
   assert.ok(synced.includes('## Thesis'));
+});
+
+function makeTrade(partial: Partial<AnyTrade>): AnyTrade {
+  return {
+    key: 'p:1',
+    source: 'perp',
+    name: 'BTC',
+    side: 'Short',
+    opened: new Date(2026, 11, 6, 14, 5),
+    closed: new Date(2026, 11, 6, 14, 32),
+    pnl: 0,
+    ret: null,
+    r: null,
+    fees: 0,
+    funding: 0,
+    liquidated: false,
+    mistakes: [],
+    ...partial,
+  };
+}
+
+test('formatTradeWhen and formatTradeClock show intraday times for perps and clean dates for manual', () => {
+  const sameDay = makeTrade({});
+  assert.equal(formatTradeWhen(sameDay), '6 Dec, 14:05 → 14:32');
+  assert.equal(formatTradeWhen(sameDay, { compact: true }), '6 Dec, 14:32');
+  assert.equal(formatTradeWhen(sameDay, { includeYear: true, showRange: false }), '6 Dec 2026, 14:32');
+  assert.equal(formatTradeClock(sameDay), '14:32');
+
+  const sameMin = makeTrade({ closed: new Date(2026, 11, 6, 14, 5) });
+  assert.equal(formatTradeWhen(sameMin), '6 Dec, 14:05');
+
+  const crossDay = makeTrade({
+    opened: new Date(2026, 11, 5, 22, 10),
+    closed: new Date(2026, 11, 6, 8, 15),
+  });
+  assert.equal(formatTradeWhen(crossDay), '5 Dec 22:10 → 6 Dec 08:15');
+
+  const openPerp = makeTrade({ closed: null });
+  assert.equal(formatTradeWhen(openPerp), 'Open · 6 Dec, 14:05');
+  assert.equal(formatTradeWhen(openPerp, { compact: true }), 'Open · 14:05');
+  assert.equal(formatTradeClock(openPerp), '14:05');
+
+  const closedManual = makeTrade({
+    key: 'm:1',
+    source: 'manual',
+    name: 'BBCA',
+    side: 'Long',
+    opened: new Date(2026, 11, 1, 0, 0),
+    closed: new Date(2026, 11, 6, 0, 0),
+  });
+  assert.equal(formatTradeWhen(closedManual), '6 Dec');
+  assert.equal(formatTradeWhen(closedManual, { includeYear: true }), '6 Dec 2026');
+  assert.equal(formatTradeClock(closedManual), null);
+
+  const openManual = makeTrade({
+    key: 'm:2',
+    source: 'manual',
+    opened: new Date(2026, 11, 6, 0, 0),
+    closed: null,
+  });
+  assert.equal(formatTradeWhen(openManual), 'Open · 6 Dec');
+});
+
+test('matchSlashQuery detects /commands cleanly while ignoring URLs and pairs', () => {
+  assert.deepEqual(matchSlashQuery('/'), { query: '', startOffset: 0, endOffset: 1 });
+  assert.deepEqual(matchSlashQuery('Notes /tr'), { query: 'tr', startOffset: 6, endOffset: 9 });
+  assert.equal(matchSlashQuery('https://example.com'), null);
+  assert.equal(matchSlashQuery('BTC/USD'), null);
+  assert.equal(matchSlashQuery('/ '), null);
+});
+
+test('filterSlashCommands ranks exact and prefix matches first', () => {
+  assert.equal(filterSlashCommands('').length, SLASH_COMMANDS.length);
+  assert.equal(filterSlashCommands('trade')[0]?.id, 'trade');
+  assert.equal(filterSlashCommands('h2')[0]?.id, 'h2');
+  assert.equal(filterSlashCommands('maxie')[0]?.id, 'maxie');
+  assert.deepEqual(filterSlashCommands('zzzunknown'), []);
 });

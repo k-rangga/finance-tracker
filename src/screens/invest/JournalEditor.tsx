@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor } from '@tiptap/react';
+import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor } from '@tiptap/react';
 import { Node, mergeAttributes } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -22,6 +22,15 @@ import { draftJournalMonth } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
 import { useVisualViewport } from '../../lib/useVisualViewport';
 import { EmbeddedTradeCard, JournalArticleBody, JournalImage } from './JournalArticle';
+import {
+  filterSlashCommands,
+  matchSlashQuery,
+  SLASH_DEBRIEF_MD,
+  SLASH_GROUPS,
+  SLASH_PRETRADE_MD,
+  type SlashCommandItem,
+} from './slashCommands';
+import { formatTradeClock, formatTradeWhen } from './tradeJournal';
 import { TradeLinkPicker } from './TradeLinkPicker';
 import type { AnyTrade } from './trades';
 
@@ -32,6 +41,15 @@ type Props = {
   dS: (idr: number, signed?: boolean) => string;
   onSaved: (entry: JournalEntry) => void;
   onClose: (latest: JournalEntry) => void;
+};
+
+type SlashMenuState = {
+  query: string;
+  from: number;
+  to: number;
+  top: number;
+  left: number;
+  placement: 'below' | 'above';
 };
 
 const STOCK_PRESETS = ['Minimal desk', 'Coffee', 'Architecture', 'Mountains', 'Ocean', 'Books'];
@@ -58,6 +76,8 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
   const [uploading, setUploading] = useState(false);
   const [tradePickerOpen, setTradePickerOpen] = useState(false);
   const [drafting, setDrafting] = useState(false);
+  const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
 
   // Substack-style Cover Image Picker (Upload or Search stock photos)
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
@@ -67,6 +87,8 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
 
   const coverFileRef = useRef<HTMLInputElement>(null);
   const inlineFileRef = useRef<HTMLInputElement>(null);
+  const slashPopoverRef = useRef<HTMLDivElement>(null);
+  const slashItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const saveTimer = useRef<ReturnType<typeof setTimeout>>();
   const latestRef = useRef<JournalEntry>(initial);
   const dirtyRef = useRef(false);
@@ -193,13 +215,28 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
 
   const handleUploadInlineRef = useRef<(file: File) => Promise<void>>(async () => {});
 
+  const slashItems = useMemo(() => {
+    if (!slashMenu) return [];
+    return filterSlashCommands(slashMenu.query).filter(item => item.id !== 'trade' || trades.length > 0);
+  }, [slashMenu, trades.length]);
+  const safeSlashIndex = slashItems.length > 0 ? Math.min(slashIndex, slashItems.length - 1) : 0;
+
+  const slashMenuRef = useRef<SlashMenuState | null>(null);
+  slashMenuRef.current = slashMenu;
+  const slashItemsRef = useRef<SlashCommandItem[]>([]);
+  slashItemsRef.current = slashItems;
+  const slashIndexRef = useRef(0);
+  slashIndexRef.current = safeSlashIndex;
+  const runSlashRef = useRef<(item: SlashCommandItem) => void>(() => {});
+  const syncSlashRef = useRef<(ed: Editor) => void>(() => {});
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
         heading: { levels: [2, 3] },
       }),
       Placeholder.configure({
-        placeholder: 'Start writing…',
+        placeholder: "Start writing, or type '/' for commands…",
       }),
       JournalTradeNode,
       JournalImageNode,
@@ -208,6 +245,37 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     editorProps: {
       attributes: {
         class: s.subProse,
+      },
+      handleKeyDown(_view, event) {
+        const menu = slashMenuRef.current;
+        if (!menu) return false;
+        const items = slashItemsRef.current;
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          if (items.length > 0) setSlashIndex(i => (i + 1) % items.length);
+          return true;
+        }
+        if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          if (items.length > 0) setSlashIndex(i => (i - 1 + items.length) % items.length);
+          return true;
+        }
+        if (event.key === 'Enter' || event.key === 'Tab') {
+          const picked = items[slashIndexRef.current];
+          if (picked) {
+            event.preventDefault();
+            runSlashRef.current(picked);
+            return true;
+          }
+          return false;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setSlashMenu(null);
+          setSlashIndex(0);
+          return true;
+        }
+        return false;
       },
       handlePaste(_view, event) {
         const items = event.clipboardData?.items;
@@ -237,8 +305,43 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     onUpdate({ editor: ed }) {
       markDirty();
       setBody(tiptapDocToMarkdown(ed.getJSON()));
+      syncSlashRef.current(ed);
+    },
+    onSelectionUpdate({ editor: ed }) {
+      syncSlashRef.current(ed);
     },
   });
+
+  syncSlashRef.current = (ed: Editor) => {
+    const sel = ed.state.selection;
+    if (!sel.empty || !sel.$from.parent.isTextblock || sel.$from.parent.type.name === 'codeBlock') {
+      if (slashMenuRef.current) setSlashMenu(null);
+      return;
+    }
+    const { $from } = sel;
+    const textBefore = $from.parent.textBetween(0, $from.parentOffset, '\n', '\0');
+    const match = matchSlashQuery(textBefore);
+    if (!match) {
+      if (slashMenuRef.current) setSlashMenu(null);
+      return;
+    }
+    const from = $from.start() + match.startOffset;
+    const to = $from.start() + match.endOffset;
+    try {
+      const coords = ed.view.coordsAtPos(to);
+      const maxLeft = Math.max(12, window.innerWidth - 312);
+      const left = Math.min(Math.max(12, Math.round(coords.left)), maxLeft);
+      const spaceBelow = window.innerHeight - coords.bottom;
+      const placement: 'below' | 'above' = spaceBelow < 300 && coords.top > 260 ? 'above' : 'below';
+      const top = placement === 'below' ? Math.round(coords.bottom + 8) : Math.round(coords.top - 8);
+      if (slashMenuRef.current?.query !== match.query) {
+        setSlashIndex(0);
+      }
+      setSlashMenu({ query: match.query, from, to, top, left, placement });
+    } catch {
+      setSlashMenu(null);
+    }
+  };
 
   handleUploadInlineRef.current = async (file: File) => {
     setUploading(true);
@@ -373,7 +476,7 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     setErr('');
     try {
       const recent = trades.slice(0, 8).map(t => {
-        const when = t.closed ? t.closed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : 'Open';
+        const when = formatTradeWhen(t, { compact: true });
         return `- ${when}: ${t.name} ${t.side}, ${dS(t.pnl, true)}${t.setup ? `, setup: ${t.setup}` : ''}${t.mistakes.length ? `, mistakes: ${t.mistakes.join('/')}` : ''}${t.lesson ? ` — "${t.lesson}"` : ''}`;
       });
       const prompt = [
@@ -408,6 +511,72 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
     setBody(nextBody);
     editor?.commands.setContent(bodyToEditorHtml(nextBody));
   };
+
+  const runSlashCommand = (item: SlashCommandItem) => {
+    const menu = slashMenuRef.current;
+    setSlashMenu(null);
+    setSlashIndex(0);
+    if (!editor || !menu) return;
+
+    const chain = editor.chain().focus().deleteRange({ from: menu.from, to: menu.to });
+    switch (item.id) {
+      case 'h2':
+        chain.toggleHeading({ level: 2 }).run();
+        break;
+      case 'h3':
+        chain.toggleHeading({ level: 3 }).run();
+        break;
+      case 'bullet':
+        chain.toggleBulletList().run();
+        break;
+      case 'numbered':
+        chain.toggleOrderedList().run();
+        break;
+      case 'quote':
+        chain.toggleBlockquote().run();
+        break;
+      case 'divider':
+        chain.setHorizontalRule().run();
+        break;
+      case 'trade':
+        chain.run();
+        setTradePickerOpen(true);
+        break;
+      case 'image':
+        chain.run();
+        inlineFileRef.current?.click();
+        break;
+      case 'maxie':
+        chain.run();
+        void askMaxieDraft();
+        break;
+      case 'pretrade':
+        chain.insertContent(bodyToEditorHtml(SLASH_PRETRADE_MD)).run();
+        break;
+      case 'debrief':
+        chain.insertContent(bodyToEditorHtml(SLASH_DEBRIEF_MD)).run();
+        break;
+    }
+  };
+  runSlashRef.current = runSlashCommand;
+
+  useEffect(() => {
+    if (!slashMenu) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (slashPopoverRef.current && !slashPopoverRef.current.contains(e.target as globalThis.Node)) {
+        setSlashMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, [slashMenu !== null]);
+
+  useEffect(() => {
+    if (!slashMenu) return;
+    const active = slashItems[safeSlashIndex];
+    if (!active) return;
+    slashItemRefs.current[active.id]?.scrollIntoView({ block: 'nearest' });
+  }, [slashMenu, slashItems, safeSlashIndex]);
 
   const coverStorage =
     coverPath && !coverPath.startsWith('data:') && !coverPath.startsWith('http') ? coverPath : undefined;
@@ -459,7 +628,10 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
           <button
             type="button"
             className={s.subFsPillBtn}
-            onClick={() => setMode(m => (m === 'write' ? 'preview' : 'write'))}
+            onClick={() => {
+              setSlashMenu(null);
+              setMode(m => (m === 'write' ? 'preview' : 'write'));
+            }}
           >
             {mode === 'write' ? 'Preview' : 'Write'}
           </button>
@@ -610,7 +782,12 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
       )}
 
       {/* Scrollable full-screen writing / preview body */}
-      <div className={s.subFsScroll}>
+      <div
+        className={s.subFsScroll}
+        onScroll={() => {
+          if (slashMenu) setSlashMenu(null);
+        }}
+      >
         <div className={s.subFsInner}>
           {err && (
             <div className={s.subErrBanner} role="alert">
@@ -815,10 +992,16 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
                   </span>
                   {linkedIds.map(id => {
                     const tr = tradesById.get(id);
+                    const clock = tr ? formatTradeClock(tr) : null;
                     return (
-                      <span key={id} className={s.subLinkedChip}>
+                      <span
+                        key={id}
+                        className={s.subLinkedChip}
+                        title={tr ? formatTradeWhen(tr, { includeYear: true }) : undefined}
+                      >
                         <span>
                           {tr ? `${tr.name} ${tr.side}` : id}
+                          {clock && <span className={s.subLinkedTime}>{clock}</span>}
                           {tr && (
                             <strong style={{ color: tr.closed ? plInk(tr.pnl) : C.textMuted, marginLeft: 5 }}>
                               {dS(tr.pnl, true)}
@@ -872,11 +1055,83 @@ export function JournalEditor({ initial, trades, tradesById, dS, onSaved, onClos
         </div>
       </div>
 
+      {/* Notion / ClickUp-style floating slash command palette */}
+      {mode === 'write' && slashMenu && (
+        <div
+          ref={slashPopoverRef}
+          className={s.subSlashMenu}
+          role="listbox"
+          aria-label="Insert block or command"
+          style={{
+            top: slashMenu.top,
+            left: slashMenu.left,
+            transform: slashMenu.placement === 'above' ? 'translateY(-100%)' : undefined,
+          }}
+        >
+          <div className={s.subSlashList}>
+            {slashItems.length === 0 ? (
+              <div className={s.subSlashEmpty}>
+                No matching command for “/{slashMenu.query}”
+              </div>
+            ) : (
+              (() => {
+                let flatIdx = 0;
+                return SLASH_GROUPS.map(group => {
+                  const groupItems = slashItems.filter(it => it.group === group);
+                  if (groupItems.length === 0) return null;
+                  return (
+                    <div key={group}>
+                      <div className={s.subSlashGroup}>{group}</div>
+                      {groupItems.map(item => {
+                        const idx = flatIdx++;
+                        const active = idx === safeSlashIndex;
+                        return (
+                          <button
+                            key={item.id}
+                            ref={el => {
+                              slashItemRefs.current[item.id] = el;
+                            }}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            className={s.subSlashItem}
+                            data-active={active || undefined}
+                            onMouseDown={e => e.preventDefault()}
+                            onMouseEnter={() => setSlashIndex(idx)}
+                            onClick={() => runSlashCommand(item)}
+                          >
+                            <span className={s.subSlashIcon} aria-hidden="true">
+                              <Icon d={IC[item.icon]} size={15} />
+                            </span>
+                            <span className={s.subSlashMeta}>
+                              <span className={s.subSlashTitle}>{item.title}</span>
+                              <span className={s.subSlashDesc}>{item.description}</span>
+                            </span>
+                            {item.shortcut && <kbd className={s.subSlashShortcut}>{item.shortcut}</kbd>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                });
+              })()
+            )}
+          </div>
+          <div className={s.subSlashFoot}>
+            <span>↑↓ navigate</span>
+            <span aria-hidden="true">·</span>
+            <span>↵ select</span>
+            <span aria-hidden="true">·</span>
+            <span>esc close</span>
+          </div>
+        </div>
+      )}
+
       {/* Subtle desktop word-count footer */}
       <footer className={s.subFsFoot}>
         <span>{words} {words === 1 ? 'word' : 'words'}</span>
         <span aria-hidden="true">·</span>
-        <span>Paste or drop images directly into the canvas</span>
+        <span>Type / for commands · Paste or drop images directly into the canvas</span>
       </footer>
     </div>
   );

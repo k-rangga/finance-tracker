@@ -6,18 +6,24 @@ import { extractLinkedTradeIds, isPreTradeEntry, type JournalEntry } from '../..
 import { usd } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
 import { MK_COLOR } from './model';
-import { summarizeLinkedTrades } from './tradeJournal';
+import { formatTradeWhen, summarizeLinkedTrades } from './tradeJournal';
 import { SOURCE_NAME, type AnyTrade, type Source } from './trades';
 
 const PERP_DOT = 'var(--category-3)';
-
-const fmtTradeDate = (t: AnyTrade) =>
-  (t.closed ?? t.opened).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 const tradeDotColor = (t: AnyTrade) => (t.manual ? MK_COLOR[t.manual.mk] : PERP_DOT);
 
 const tradePnlLabel = (t: AnyTrade, dS: (idr: number, signed?: boolean) => string) =>
   t.perp ? (t.closed ? usd(t.perp.pnl, true) : 'Open') : (t.closed ? dS(t.pnl, true) : `Open ${dS(t.pnl, true)}`);
+
+const fmtEntryCreated = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${d.toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })}`;
+};
 
 /**
  * Reusable cross-account multi-select trade picker (Hyperliquid + Stocks & crypto).
@@ -55,7 +61,7 @@ export function TradeLinkPicker({
     return trades.filter(t => {
       if (sourceFilter !== 'all' && t.source !== sourceFilter) return false;
       if (!q) return true;
-      const hay = `${t.name} ${t.side} ${t.setup ?? ''} ${SOURCE_NAME[t.source]}`.toLowerCase();
+      const hay = `${t.name} ${t.side} ${t.setup ?? ''} ${SOURCE_NAME[t.source]} ${formatTradeWhen(t)}`.toLowerCase();
       return hay.includes(q);
     });
   }, [trades, sourceFilter, query]);
@@ -130,8 +136,8 @@ export function TradeLinkPicker({
                   <Dot color={tradeDotColor(t)} size={8} />
                   <span style={{ minWidth: 0 }}>
                     <strong>{t.name}</strong> <span className={s.tradeTag}>{t.side}</span>
-                    <span className={s.caption} style={{ marginLeft: 8 }}>
-                      {t.closed ? fmtTradeDate(t) : `Open · ${fmtTradeDate(t)}`}
+                    <span className={s.caption} style={{ marginLeft: 8, fontVariantNumeric: 'tabular-nums' }}>
+                      {formatTradeWhen(t)}
                     </span>
                   </span>
                 </span>
@@ -233,7 +239,7 @@ export function AttachToJournalModal({
             <strong style={{ fontSize: 15 }}>Link to journal entry</strong>
             <div className={s.caption} style={{ marginTop: 2 }}>
               {summary.count === 1
-                ? `${trades[0].name} ${trades[0].side} · ${tradePnlLabel(trades[0], dS)}`
+                ? `${trades[0].name} ${trades[0].side} · ${formatTradeWhen(trades[0], { compact: true })} · ${tradePnlLabel(trades[0], dS)}`
                 : `${summary.count} trades (${summary.sourceLabel}) · ${dS(summary.netPnl, true)}`}
             </div>
           </div>
@@ -262,7 +268,7 @@ export function AttachToJournalModal({
             ordered.map(e => {
               const count = extractLinkedTradeIds(e.body).length;
               const pre = isPreTradeEntry(e);
-              const dateLabel = new Date(e.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+              const dateLabel = fmtEntryCreated(e.createdAt);
               const busy = savingId === e.id;
               return (
                 <button
