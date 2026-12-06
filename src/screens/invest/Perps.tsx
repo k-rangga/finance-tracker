@@ -151,7 +151,7 @@ export function PerpDetail({ t, note, onSave }: { t: PerpTrade; note?: PerpNote;
   const { draft, change, label } = useAutosave(perpDraft(note), d => onSave(perpNoteOf(d)));
 
   return (
-    <div className="fade-in" style={{ padding: '4px 24px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="fade-in" style={{ padding: '8px 20px 12px', display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
         {[
           { k: 'Avg entry', v: px(t.entry), sub: `biggest size ${px(t.maxSize)}` },

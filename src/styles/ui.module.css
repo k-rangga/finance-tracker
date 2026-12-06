@@ -683,6 +683,31 @@ textarea.input {
   background: var(--surface-000);
   cursor: pointer;
 }
+.selectSm {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 9px 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  width: auto;
+  min-width: 0;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.select:hover,
+.selectSm:hover {
+  border-color: var(--line-strong);
+}
+.select:focus-visible,
+.selectSm:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--focus-ring) 65%, var(--line-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 12%, transparent);
+}
 .error {
   font-size: 13px;
   font-weight: 600;
@@ -944,16 +969,16 @@ textarea.input {
   top: 100%;
   left: 0;
   z-index: 30;
-  margin-top: 6px;
-  width: min(400px, 100vw - 48px);
+  margin-top: 4px;
+  width: min(360px, 100vw - 48px);
   background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 5px;
   box-shadow: var(--shadow-md);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .sheetBackdrop {
   position: fixed;
@@ -1001,15 +1026,15 @@ textarea.input {
 .pickSearch {
   display: flex;
   align-items: center;
-  gap: 8px;
-  border: 1.5px solid var(--border-strong);
-  border-radius: 10px;
-  padding: 0 10px;
+  gap: 7px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 9px;
 }
 .pickSearch:focus-within {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  border-color: var(--line-strong);
+  outline: none;
+  border-color: color-mix(in srgb, var(--focus-ring) 65%, var(--line-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 12%, transparent);
 }
 .pickSearch input {
   flex: 1;
@@ -1018,8 +1043,8 @@ textarea.input {
   outline: none;
   background: none;
   font: inherit;
-  font-size: 14px;
-  padding: 9px 0;
+  font-size: 13px;
+  padding: 7px 0;
   color: var(--text);
 }
 .pickSearch input:focus-visible {
@@ -1033,14 +1058,14 @@ textarea.input {
 .pickRow {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   border: none;
   background: none;
   font: inherit;
   text-align: left;
-  border-radius: 10px;
-  padding: 8px 10px;
+  border-radius: 7px;
+  padding: 6px 9px;
   cursor: pointer;
 }
 .pickRow:hover {
@@ -2477,15 +2502,18 @@ textarea.input {
   flex-wrap: wrap;
 }
 .invSearch {
-  flex: 1 1 200px;
-  display: flex;
+  flex: 0 1 210px;
+  min-width: 140px;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1.5px solid var(--border-strong);
-  border-radius: 10px;
+  gap: 6px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
   background: var(--surface);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 .invSearch input {
   flex: 1;
@@ -2494,15 +2522,51 @@ textarea.input {
   outline: none;
   background: transparent;
   font: inherit;
+  font-size: 13px;
   color: var(--text);
+}
+.invSearch input::placeholder {
+  color: var(--text-muted);
 }
 .invSearch input:focus-visible {
   outline: none;
 }
 .invSearch:focus-within {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline: none;
+  border-color: color-mix(in srgb, var(--focus-ring) 65%, var(--line-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 12%, transparent);
+}
+.invFilterBtn {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.invFilterBtn:hover {
   border-color: var(--line-strong);
+  color: var(--ink);
+}
+.invFilterBtnOn {
+  composes: invFilterBtn;
+  background: var(--clay-soft);
+  color: var(--clay-ink);
+  border-color: color-mix(in srgb, var(--clay) 38%, transparent);
+  font-weight: 600;
+}
+.invFilterBtnOn:hover {
+  background: color-mix(in srgb, var(--clay) 18%, var(--surface));
+  color: var(--clay-ink);
 }
 .tradeRowWrap {
   display: flex;
@@ -5064,6 +5128,8 @@ button.sxTile:disabled {
 /* Compact segmented toggle inside a ChartCard header (e.g. Where it went: All / Everyday). */
 .sxMiniSeg {
   display: inline-flex;
+  align-items: center;
+  min-height: 32px;
   padding: 2px;
   border-radius: 999px;
   background: var(--surface-100);
@@ -6848,9 +6914,9 @@ button.sxTile:disabled {
   max-width: 210px;
 }
 .mxSearch:focus-within {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  border-color: var(--line-strong);
+  outline: none;
+  border-color: color-mix(in srgb, var(--focus-ring) 65%, var(--line-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 12%, transparent);
 }
 .mxSearch input {
   flex: 1;
@@ -10840,13 +10906,18 @@ button.sxTile:active:not(:disabled),
 .subSearch {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 12px;
-  height: 36px;
-  border-radius: 999px;
+  gap: 6px;
+  padding: 0 10px;
+  height: 32px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
-  min-width: 190px;
+  min-width: 170px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.subSearch:focus-within {
+  border-color: color-mix(in srgb, var(--focus-ring) 65%, var(--line-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 12%, transparent);
 }
 .subSearch input {
   border: none;
@@ -10854,8 +10925,14 @@ button.sxTile:active:not(:disabled),
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   width: 100%;
+}
+.subSearch input::placeholder {
+  color: var(--text-muted);
+}
+.subSearch input:focus-visible {
+  outline: none;
 }
 .subTagFilterRow {
   display: flex;
@@ -15109,9 +15186,9 @@ button.sumPulsePill:hover {
   background: var(--surface-100);
 }
 .txChipSearch:focus-within {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-  border-color: var(--line-strong);
+  outline: none;
+  border-color: color-mix(in srgb, var(--focus-ring) 65%, var(--line-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 12%, transparent);
 }
 .txChipSearch input {
   flex: 1;

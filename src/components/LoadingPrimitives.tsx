@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import s from '../styles/ui.module.css';
 
 export function SkeletonBlock({
@@ -130,7 +131,7 @@ export function JournalFeedSkeleton() {
 
 /** Full-screen editor skeleton matching JournalEditor so opening an entry never flashes or jumps. */
 export function JournalEditorSkeleton() {
-  return (
+  const el = (
     <div className={s.subFullScreen} role="status" aria-label="Loading editor">
       <header className={s.subFsBar}>
         <div className={s.subFsBarLeft}>
@@ -159,6 +160,7 @@ export function JournalEditorSkeleton() {
       </div>
     </div>
   );
+  return typeof document !== 'undefined' ? createPortal(el, document.body) : el;
 }
 
 /** Compact reflection thread skeletons inside the Journal article reader. */

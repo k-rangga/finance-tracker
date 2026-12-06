@@ -313,17 +313,17 @@ export function Journal({
         {isOpen && (
           <>
             <PerpDetail key={t.id} t={t} note={hl.notes[t.id]} onSave={n => hl.saveNote(t.id, n)} />
-            <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ padding: '0 20px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
               <LinkedJournalsBlock entries={linked} onOpenEntry={onOpenJournalEntry} />
               {(onJournalTrade || onLinkTradeToExisting) && (
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   {onJournalTrade && (
                     <button type="button" className={s.btnOutlineSm} onClick={() => onJournalTrade(item)}>
                       <Icon d={IC.edit} size={13} /> Write in Journal
                     </button>
                   )}
                   {onLinkTradeToExisting && (
-                    <button type="button" className={s.btnGhost} onClick={() => onLinkTradeToExisting(item)}>
+                    <button type="button" className={s.textBtnSm} onClick={() => onLinkTradeToExisting(item)}>
                       <Icon d={IC.link} size={13} /> Link to existing
                     </button>
                   )}
@@ -412,7 +412,7 @@ export function Journal({
                 review={<ReviewLine item={item} journalCount={linked.length} />}
               />
               {isOpen && (
-                <div className="fade-in" style={{ padding: '4px 24px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+                <div className="fade-in" style={{ padding: '8px 20px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
                   {(roc.totalRecovered > 0 || srcMeta) && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                       {roc.isFreeRoll ? (
@@ -467,28 +467,28 @@ export function Journal({
                   </div>
                   <LinkedJournalsBlock entries={linked} onOpenEntry={onOpenJournalEntry} />
                   {closing !== t.id && (
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                       {!cl && (
-                        <button type="button" className={s.btnOutline} onClick={() => setForm({ t })}>
-                          <Icon d={IC.plus} size={16} /> Add update
+                        <button type="button" className={s.btnOutlineSm} onClick={() => setForm({ t })}>
+                          <Icon d={IC.plus} size={14} /> Add update
                         </button>
                       )}
-                      <button type="button" className={s.btnOutline} onClick={() => onEdit(storedOf(t))}>
+                      <button type="button" className={s.btnOutlineSm} onClick={() => onEdit(storedOf(t))}>
                         Edit entry
                       </button>
                       {onJournalTrade && (
-                        <button type="button" className={s.btnOutline} onClick={() => onJournalTrade(item)}>
-                          <Icon d={IC.edit} size={14} /> Write in Journal
+                        <button type="button" className={s.btnOutlineSm} onClick={() => onJournalTrade(item)}>
+                          <Icon d={IC.edit} size={13} /> Write in Journal
                         </button>
                       )}
                       {onLinkTradeToExisting && (
-                        <button type="button" className={s.btnGhost} onClick={() => onLinkTradeToExisting(item)}>
-                          <Icon d={IC.link} size={14} /> Link to existing
+                        <button type="button" className={s.textBtnSm} onClick={() => onLinkTradeToExisting(item)}>
+                          <Icon d={IC.link} size={13} /> Link to existing
                         </button>
                       )}
                       {/* Closing is final, so it sits apart from the everyday actions. */}
                       {!cl && (
-                        <button type="button" className={s.btnGhost} onClick={() => startClose(t)} style={{ marginLeft: 'auto' }}>
+                        <button type="button" className={s.textBtnSm} onClick={() => startClose(t)} style={{ marginLeft: 'auto' }}>
                           Close trade
                         </button>
                       )}

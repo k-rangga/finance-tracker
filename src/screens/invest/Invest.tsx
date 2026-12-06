@@ -71,13 +71,11 @@ export function Invest({
   wealth,
   budget,
   impulse,
-  onJournalFocusChange,
 }: {
   cycle: Cycle;
   wealth?: WealthSnapshot;
   budget?: Budget;
   impulse?: ImpulseSummary;
-  onJournalFocusChange?: (focused: boolean) => void;
 }) {
   const { settings } = useSettings();
   const todayISO = toISO(cycle.today);
@@ -137,10 +135,6 @@ export function Invest({
       window.removeEventListener('hashchange', onNav);
     };
   }, []);
-  useEffect(() => {
-    onJournalFocusChange?.(view === 'journal');
-    return () => onJournalFocusChange?.(false);
-  }, [view, onJournalFocusChange]);
   const [status, setStatus] = useState<Status>('all');
   const [period, setPeriod] = useState<Period>('all');
   const [q, setQ] = useState('');
@@ -345,34 +339,43 @@ export function Invest({
       (!needle || t.name.toLowerCase().includes(needle) || (t.manual?.nm ?? '').toLowerCase().includes(needle)),
   );
   const perps = world === 'perp';
-  /** Money in this account's own currency: rupiah for stocks (or your display currency), dollars for perps. */
-  const money = (idr: number, signed = false) => (perps ? usd(idr / settings.fxRate, signed) : dS(idr, signed));
+  const accountScope: 'all' | Source = view === 'insights' ? insightsScope : world;
+  const activePerpOnly = accountScope === 'perp';
 
-  // The three numbers on top: what's in the account, what's open, what's realised this year.
-  const realizedYear = mine.filter(t => t.closed && t.closed.getFullYear() === year).reduce((a, t) => a + t.pnl, 0);
+  // Consistent 3-metric top strip across All accounts, Stocks & crypto, and Perps.
+  const perpRealizedYear = items.filter(t => t.source === 'perp' && t.closed && t.closed.getFullYear() === year).reduce((a, t) => a + t.pnl, 0);
   const hlOpen = (hl.state?.positions ?? []).reduce((a, p) => a + p.unrealized, 0);
-  const strip: { label: string; value: string; ink?: string }[] = perps
-    ? [
-        { label: 'Account', value: hl.state?.equity != null ? usd(hl.state.equity) : '—' },
-        { label: 'Open', value: usd(hlOpen, true), ink: plInk(hlOpen) },
-        { label: `Realised ${year}`, value: money(realizedYear, true), ink: plInk(realizedYear) },
-      ]
-    : [
-        { label: 'Value', value: dS(P.tot) },
-        { label: 'Open', value: dS(P.upl, true), ink: plInk(P.upl) },
-        { label: `Realised ${year}`, value: dS(P.realized, true), ink: plInk(P.realized) },
-      ];
   const allAccounts = P.tot + (hl.state?.equity ?? 0) * settings.fxRate;
+  const allOpenTotal = P.upl + hlOpen * settings.fxRate;
+  const allRealizedYear = P.realized + perpRealizedYear;
+  const activeStrip: { label: string; value: string; ink?: string }[] =
+    accountScope === 'all'
+      ? [
+          { label: 'Value', value: dS(allAccounts) },
+          { label: 'Open', value: dS(allOpenTotal, true), ink: plInk(allOpenTotal) },
+          { label: `Realised ${year}`, value: dS(allRealizedYear, true), ink: plInk(allRealizedYear) },
+        ]
+      : accountScope === 'perp'
+        ? [
+            { label: 'Value', value: hl.state?.equity != null ? usd(hl.state.equity) : '—' },
+            { label: 'Open', value: usd(hlOpen, true), ink: plInk(hlOpen) },
+            { label: `Realised ${year}`, value: usd(perpRealizedYear / settings.fxRate, true), ink: plInk(perpRealizedYear) },
+          ]
+        : [
+            { label: 'Value', value: dS(P.tot) },
+            { label: 'Open', value: dS(P.upl, true), ink: plInk(P.upl) },
+            { label: `Realised ${year}`, value: dS(P.realized, true), ink: plInk(P.realized) },
+          ];
   const px = priceNote(prices, cycle.today);
-  const status_ = perps
-    ? hl.error || (hl.state?.syncedAt ? `Synced ${new Date(hl.state.syncedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : '')
+  const status_ = activePerpOnly
+    ? hl.error || (hl.state?.syncedAt ? `Synced ${new Date(hl.state.syncedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Connect wallet to sync')
     : quoteMsg || px.text;
-  const refreshing = view === 'insights' && insightsScope === 'all' ? quoting || hl.syncing : perps ? hl.syncing : quoting;
+  const refreshing = accountScope === 'all' ? quoting || hl.syncing : activePerpOnly ? hl.syncing : quoting;
   const refresh = () => {
-    if (view === 'insights' && insightsScope === 'all') {
+    if (accountScope === 'all') {
       void refreshPrices();
       void hl.sync();
-    } else if (perps) {
+    } else if (activePerpOnly) {
       void hl.sync();
     } else {
       void refreshPrices();
@@ -381,19 +384,6 @@ export function Invest({
   const insightItems = insightsScope === 'all' ? items : items.filter(t => t.source === insightsScope);
   const insightMoney = (idr: number, signed = false) =>
     insightsScope === 'perp' ? usd(idr / settings.fxRate, signed) : dS(idr, signed);
-  const activePerpOnly = view === 'insights' ? insightsScope === 'perp' : perps;
-  const insightRealizedYear = insightItems
-    .filter(t => t.closed && t.closed.getFullYear() === year)
-    .reduce((a, t) => a + t.pnl, 0);
-  const allOpenTotal = P.upl + hlOpen * settings.fxRate;
-  const activeStrip =
-    view === 'insights' && insightsScope === 'all'
-      ? [
-          { label: 'All accounts', value: dS(allAccounts) },
-          { label: 'Open', value: dS(allOpenTotal, true), ink: plInk(allOpenTotal) },
-          { label: `Realised ${year}`, value: dS(insightRealizedYear, true), ink: plInk(insightRealizedYear) },
-        ]
-      : strip;
   const curMonthLabel = new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 
   return (
@@ -531,8 +521,6 @@ export function Invest({
           openTarget={openJournalTarget}
           onConsumedOpenTarget={() => setOpenJournalTarget(null)}
         />
-      ) : activePerpOnly && hl.state && !hl.state.address ? (
-        <ConnectWallet hl={hl} />
       ) : (
         <>
           {/* What's in the account now, in its own currency. */}
@@ -547,10 +535,10 @@ export function Invest({
             ))}
             <span className={s.invStatus}>
               <span style={{ color: hl.error && activePerpOnly ? C.redInk : px.stale && !activePerpOnly ? C.amberInk : undefined }}>
-                {view === 'insights' && insightsScope === 'all' ? px.text : status_}
+                {status_}
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                {!(view === 'insights' && insightsScope === 'all') && <span>All accounts {dS(allAccounts)}</span>}
+                {accountScope !== 'all' && <span>All accounts {dS(allAccounts)}</span>}
                 {!activePerpOnly && (
                   <button type="button" className={s.linkBtn} style={{ fontSize: 12.5 }} onClick={() => setPxOpen(true)}>
                     Enter prices
@@ -593,6 +581,7 @@ export function Invest({
             )}
             {view === 'trades' && (
               <Select
+                size="sm"
                 ariaLabel="Open or closed"
                 value={status}
                 onChange={setStatus}
@@ -604,6 +593,7 @@ export function Invest({
               />
             )}
             <Select
+              size="sm"
               ariaLabel="Period"
               value={period}
               onChange={setPeriod}
@@ -617,7 +607,7 @@ export function Invest({
             {view === 'trades' && (
               <>
                 <label className={s.invSearch}>
-                  <Icon d={IC.search} size={15} color={C.textMuted} />
+                  <Icon d={IC.search} size={14} color={C.textMuted} />
                   <input value={q} onChange={e => setQ(e.target.value)} placeholder={perps ? 'Search BTC, HYPE…' : 'Search BBCA, NVDA…'} aria-label="Search trades" />
                 </label>
                 {(status !== 'all' || period !== 'all' || unjournaledOnly || needle) && (
@@ -631,13 +621,13 @@ export function Invest({
                       setQ('');
                     }}
                   >
-                    Clear filters
+                    Clear
                   </button>
                 )}
                 {unjournaledCount > 0 && (
                   <button
                     type="button"
-                    className={unjournaledOnly ? s.optOn : s.opt}
+                    className={unjournaledOnly ? s.invFilterBtnOn : s.invFilterBtn}
                     aria-pressed={unjournaledOnly}
                     onClick={() => setUnjournaledOnly(v => !v)}
                     title="Show only trades without a linked journal entry"
@@ -648,7 +638,7 @@ export function Invest({
                 {shown.length > 0 && (
                   <button
                     type="button"
-                    className={selectMode || selectedTradeKeys.size > 0 ? s.optOn : s.opt}
+                    className={selectMode || selectedTradeKeys.size > 0 ? s.invFilterBtnOn : s.invFilterBtn}
                     aria-pressed={selectMode || selectedTradeKeys.size > 0}
                     onClick={() => {
                       if (selectMode || selectedTradeKeys.size > 0) clearTradeSelection();
@@ -656,12 +646,12 @@ export function Invest({
                     }}
                     title="Select one or multiple trades to journal together"
                   >
-                    {selectedTradeKeys.size > 0 ? `Selected (${selectedTradeKeys.size})` : selectMode ? 'Done selecting' : 'Select'}
+                    {selectedTradeKeys.size > 0 ? `Selected (${selectedTradeKeys.size})` : selectMode ? 'Done' : 'Select'}
                   </button>
                 )}
                 {toReview.length > 0 && (
-                  <button type="button" className={s.opt} onClick={() => setReviewing(toReview)}>
-                    <span className={s.badgeDot} style={{ background: C.amber, display: 'inline-block', marginRight: 7, verticalAlign: 'middle' }} aria-hidden="true" />
+                  <button type="button" className={s.invFilterBtn} onClick={() => setReviewing(toReview)}>
+                    <span className={s.badgeDot} style={{ background: C.amber }} aria-hidden="true" />
                     Review {toReview.length}
                   </button>
                 )}
@@ -669,7 +659,9 @@ export function Invest({
             )}
           </div>
 
-          {view === 'trades' ? (
+          {activePerpOnly && hl.state && !hl.state.address ? (
+            <ConnectWallet hl={hl} />
+          ) : view === 'trades' ? (
             <>
               <Journal
                 today={cycle.today}

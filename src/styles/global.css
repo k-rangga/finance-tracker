@@ -414,8 +414,8 @@ a:hover {
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline: 1.5px solid color-mix(in srgb, var(--focus-ring) 55%, transparent);
+  outline-offset: 1px;
 }
 
 input:focus,
@@ -428,8 +428,9 @@ select:focus {
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline: none;
+  border-color: color-mix(in srgb, var(--focus-ring) 65%, var(--line-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 12%, transparent);
 }
 
 h1,
