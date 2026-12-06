@@ -16403,6 +16403,237 @@ button.sumPulsePill:hover {
   background: var(--divider);
 }
 
+/* ---- TradeLinkPicker cohesive search pill & ClickUp-style filter bar ---- */
+.subPickerBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.subPickerSearch {
+  flex: 1 1 170px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--surface-100);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: text;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.subPickerSearch:focus-within {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+.subPickerSearch input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.subPickerSearch input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.72;
+}
+.subPickerSearch input:focus-visible {
+  outline: none;
+}
+.subPickerSearchClear {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex: none;
+}
+.subPickerSearchClear:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.subFilterToggle {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--surface-100);
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.subFilterToggle:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.subFilterToggle[data-active] {
+  background: var(--clay-soft);
+  color: var(--clay-ink);
+  border-color: color-mix(in srgb, var(--clay) 35%, transparent);
+}
+.subFilterCount {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--clay);
+  color: var(--surface);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+.subFilterPanel {
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.subFilterPresets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.subFilterPreset {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+.subFilterPreset:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.subFilterPreset[data-on] {
+  background: var(--clay-soft);
+  color: var(--clay-ink);
+  border-color: color-mix(in srgb, var(--clay) 35%, transparent);
+}
+.subFilterRules {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.subFilterRuleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.subFilterPrefix {
+  width: 44px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  flex: none;
+}
+.subFilterJoinBtn {
+  width: 44px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--clay-ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex: none;
+}
+.subFilterJoinBtn:hover {
+  border-color: var(--line-strong);
+}
+.subFilterCtrl {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  min-width: 0;
+}
+.subFilterCtrl:focus {
+  outline: none;
+  border-color: var(--line-strong);
+}
+.subFilterFoot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--divider);
+}
+.subPickerSubBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.subFilterChips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.subFilterChip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--clay-soft);
+  color: var(--clay-ink);
+  border: 1px solid color-mix(in srgb, var(--clay) 30%, transparent);
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow: hidden;
+}
+.subFilterChip button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 3px 6px 3px 9px;
+  line-height: 1.2;
+}
+.subFilterChip button:last-child {
+  padding: 3px 8px 3px 4px;
+  opacity: 0.78;
+}
+.subFilterChip button:last-child:hover {
+  opacity: 1;
+}
+
 
 
 

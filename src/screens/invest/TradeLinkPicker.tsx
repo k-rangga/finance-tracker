@@ -6,8 +6,20 @@ import { extractLinkedTradeIds, isPreTradeEntry, type JournalEntry } from '../..
 import { usd } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
 import { MK_COLOR } from './model';
+import {
+  defaultRuleForField,
+  distinctTickers,
+  distinctTradeDates,
+  filterTradesByRules,
+  formatRuleChip,
+  localIsoDate,
+  nextFilterRuleId,
+  type TradeFilterField,
+  type TradeFilterMatchMode,
+  type TradeFilterRule,
+} from './tradeFilter';
 import { formatTradePnl, formatTradeWhen, summarizeLinkedTrades } from './tradeJournal';
-import { SOURCE_NAME, type AnyTrade, type Source } from './trades';
+import { type AnyTrade, type Source } from './trades';
 
 const PERP_DOT = 'var(--category-3)';
 
@@ -22,9 +34,29 @@ const fmtEntryCreated = (iso: string) => {
   })}`;
 };
 
+type QuickPreset = {
+  key: string;
+  label: string;
+  field: TradeFilterField;
+  op: string;
+  value: string;
+  make: () => TradeFilterRule;
+};
+
+const QUICK_PRESETS: readonly QuickPreset[] = [
+  { key: 'today', label: 'Today', field: 'date', op: 'is', value: 'today', make: () => ({ id: nextFilterRuleId(), field: 'date', op: 'is', value: 'today' }) },
+  { key: 'yesterday', label: 'Yesterday', field: 'date', op: 'is', value: 'yesterday', make: () => ({ id: nextFilterRuleId(), field: 'date', op: 'is', value: 'yesterday' }) },
+  { key: '7d', label: 'Last 7d', field: 'date', op: 'is', value: '7d', make: () => ({ id: nextFilterRuleId(), field: 'date', op: 'is', value: '7d' }) },
+  { key: 'win', label: 'Wins', field: 'pnl', op: 'is', value: 'win', make: () => ({ id: nextFilterRuleId(), field: 'pnl', op: 'is', value: 'win' }) },
+  { key: 'loss', label: 'Losses', field: 'pnl', op: 'is', value: 'loss', make: () => ({ id: nextFilterRuleId(), field: 'pnl', op: 'is', value: 'loss' }) },
+  { key: 'long', label: 'Long', field: 'side', op: 'is', value: 'Long', make: () => ({ id: nextFilterRuleId(), field: 'side', op: 'is', value: 'Long' }) },
+  { key: 'short', label: 'Short', field: 'side', op: 'is', value: 'Short', make: () => ({ id: nextFilterRuleId(), field: 'side', op: 'is', value: 'Short' }) },
+  { key: 'open', label: 'Open', field: 'status', op: 'is', value: 'open', make: () => ({ id: nextFilterRuleId(), field: 'status', op: 'is', value: 'open' }) },
+];
+
 /**
- * Reusable cross-account multi-select trade picker (Hyperliquid + Stocks & crypto).
- * Supports inline rendering (inside JournalEditor) or modal overlay (inside JournalReader / JournalFeed).
+ * Reusable cross-account multi-select trade picker (Hyperliquid + Stocks & crypto)
+ * with cohesive pill search and a ClickUp-style Filter builder (Date, Ticker, Side, P/L, Status).
  */
 export function TradeLinkPicker({
   trades,
@@ -45,6 +77,9 @@ export function TradeLinkPicker({
 }) {
   const [sourceFilter, setSourceFilter] = useState<'all' | Source>('all');
   const [query, setQuery] = useState('');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [rules, setRules] = useState<TradeFilterRule[]>([]);
+  const [matchMode, setMatchMode] = useState<TradeFilterMatchMode>('all');
   const [picked, setPicked] = useState<string[]>(() => linkedIds);
 
   useEffect(() => {
@@ -52,20 +87,61 @@ export function TradeLinkPicker({
   }, [linkedIds]);
 
   const pickedSet = useMemo(() => new Set(picked), [picked]);
+  const tickers = useMemo(() => distinctTickers(trades), [trades]);
+  const dates = useMemo(() => distinctTradeDates(trades), [trades]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return trades.filter(t => {
-      if (sourceFilter !== 'all' && t.source !== sourceFilter) return false;
-      if (!q) return true;
-      const hay = `${t.name} ${t.side} ${t.setup ?? ''} ${SOURCE_NAME[t.source]} ${formatTradeWhen(t)}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [trades, sourceFilter, query]);
+  const filtered = useMemo(
+    () => filterTradesByRules(trades, rules, { source: sourceFilter, query, matchMode }),
+    [trades, rules, sourceFilter, query, matchMode],
+  );
 
   const toggle = (key: string) => {
     setPicked(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]));
   };
+
+  const allVisiblePicked = filtered.length > 0 && filtered.every(t => pickedSet.has(t.key));
+  const toggleSelectVisible = () => {
+    const visibleKeys = filtered.map(t => t.key);
+    if (allVisiblePicked) {
+      const visibleSet = new Set(visibleKeys);
+      setPicked(prev => prev.filter(k => !visibleSet.has(k)));
+    } else {
+      setPicked(prev => {
+        const seen = new Set(prev);
+        const next = [...prev];
+        for (const k of visibleKeys) {
+          if (!seen.has(k)) {
+            seen.add(k);
+            next.push(k);
+          }
+        }
+        return next;
+      });
+    }
+  };
+
+  const togglePreset = (preset: QuickPreset) => {
+    const existing = rules.find(r => r.field === preset.field && r.op === preset.op && r.value === preset.value);
+    if (existing) {
+      setRules(prev => prev.filter(r => r.id !== existing.id));
+    } else {
+      setRules(prev => [...prev, preset.make()]);
+    }
+  };
+
+  const addRule = () => {
+    setRules(prev => [...prev, defaultRuleForField('ticker', tickers)]);
+  };
+
+  const updateRule = (id: string, next: TradeFilterRule) => {
+    setRules(prev => prev.map(r => (r.id === id ? next : r)));
+  };
+
+  const removeRule = (id: string) => {
+    setRules(prev => prev.filter(r => r.id !== id));
+  };
+
+  const hasAnyFilter = sourceFilter !== 'all' || query.trim().length > 0 || rules.length > 0;
 
   const panel = (
     <div
@@ -87,7 +163,8 @@ export function TradeLinkPicker({
         </button>
       </div>
 
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      {/* Cohesive 32px pill toolbar: account segments + integrated search pill + ClickUp filter toggle */}
+      <div className={s.subPickerBar}>
         <div className={s.sxMiniSeg} role="group" aria-label="Trade account filter">
           <button type="button" aria-pressed={sourceFilter === 'all'} onClick={() => setSourceFilter('all')}>
             All
@@ -99,21 +176,324 @@ export function TradeLinkPicker({
             Stocks &amp; crypto
           </button>
         </div>
-        <input
-          className={s.input}
-          style={{ minHeight: 34, fontSize: 13, flex: '1 1 180px' }}
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder="Search BTC, HYPE, BBCA…"
-          aria-label="Search trades to link"
-        />
+
+        <label className={s.subPickerSearch}>
+          <Icon d={IC.search} size={13} color={C.textMuted} />
+          <input
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Search ticker, setup, time…"
+            aria-label="Search trades to link"
+          />
+          {query && (
+            <button
+              type="button"
+              className={s.subPickerSearchClear}
+              aria-label="Clear search"
+              onClick={() => setQuery('')}
+            >
+              <Icon d={IC.close} size={11} />
+            </button>
+          )}
+        </label>
+
+        <button
+          type="button"
+          className={s.subFilterToggle}
+          data-active={rules.length > 0 || filterOpen || undefined}
+          aria-expanded={filterOpen}
+          onClick={() => setFilterOpen(v => !v)}
+        >
+          <Icon d={IC.filter} size={13} />
+          <span>Filter</span>
+          {rules.length > 0 && <span className={s.subFilterCount}>{rules.length}</span>}
+        </button>
       </div>
+
+      {/* ClickUp-style collapsible Filter panel */}
+      {filterOpen && (
+        <div className={s.subFilterPanel} role="region" aria-label="Trade filter rules">
+          <div className={s.subFilterPresets}>
+            {QUICK_PRESETS.map(p => {
+              const on = rules.some(r => r.field === p.field && r.op === p.op && r.value === p.value);
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  className={s.subFilterPreset}
+                  data-on={on || undefined}
+                  aria-pressed={on}
+                  onClick={() => togglePreset(p)}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {rules.length > 0 && (
+            <div className={s.subFilterRules}>
+              {rules.map((rule, idx) => (
+                <div key={rule.id} className={s.subFilterRuleRow}>
+                  {idx === 0 ? (
+                    <span className={s.subFilterPrefix}>Where</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className={s.subFilterJoinBtn}
+                      title="Click to switch between AND / OR matching"
+                      onClick={() => setMatchMode(m => (m === 'all' ? 'any' : 'all'))}
+                    >
+                      {matchMode === 'all' ? 'AND' : 'OR'}
+                    </button>
+                  )}
+
+                  <select
+                    className={s.subFilterCtrl}
+                    aria-label="Filter field"
+                    value={rule.field}
+                    onChange={e => updateRule(rule.id, defaultRuleForField(e.target.value as TradeFilterField, tickers, undefined, rule.id))}
+                  >
+                    <option value="date">Date</option>
+                    <option value="ticker">Ticker</option>
+                    <option value="side">Type (Side)</option>
+                    <option value="pnl">P/L</option>
+                    <option value="status">Status</option>
+                  </select>
+
+                  {rule.field === 'date' && (
+                    <>
+                      <select
+                        className={s.subFilterCtrl}
+                        aria-label="Date operator"
+                        value={rule.op}
+                        onChange={e => {
+                          const op = e.target.value as 'is' | 'after' | 'before';
+                          const fallbackIso = dates[0]?.iso ?? localIsoDate(new Date());
+                          const value = op === 'is' ? 'today' : /^\d{4}-\d{2}-\d{2}$/.test(rule.value) ? rule.value : fallbackIso;
+                          updateRule(rule.id, { ...rule, op, value });
+                        }}
+                      >
+                        <option value="is">is</option>
+                        <option value="after">on or after</option>
+                        <option value="before">on or before</option>
+                      </select>
+                      {rule.op === 'is' ? (
+                        <select
+                          className={s.subFilterCtrl}
+                          style={{ flex: '1 1 130px' }}
+                          aria-label="Date value"
+                          value={rule.value}
+                          onChange={e => updateRule(rule.id, { ...rule, value: e.target.value })}
+                        >
+                          <option value="today">Today</option>
+                          <option value="yesterday">Yesterday</option>
+                          <option value="7d">Last 7 days</option>
+                          <option value="30d">Last 30 days</option>
+                          {dates.length > 0 && (
+                            <optgroup label="Trade dates">
+                              {dates.map(d => (
+                                <option key={d.iso} value={d.iso}>
+                                  {d.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                      ) : (
+                        <input
+                          type="date"
+                          className={s.subFilterCtrl}
+                          style={{ flex: '1 1 130px' }}
+                          aria-label="Date value"
+                          value={rule.value}
+                          onChange={e => updateRule(rule.id, { ...rule, value: e.target.value })}
+                        />
+                      )}
+                    </>
+                  )}
+
+                  {rule.field === 'ticker' && (
+                    <>
+                      <select
+                        className={s.subFilterCtrl}
+                        aria-label="Ticker operator"
+                        value={rule.op}
+                        onChange={e => updateRule(rule.id, { ...rule, op: e.target.value as 'is' | 'is_not' })}
+                      >
+                        <option value="is">is</option>
+                        <option value="is_not">is not</option>
+                      </select>
+                      <select
+                        className={s.subFilterCtrl}
+                        style={{ flex: '1 1 110px' }}
+                        aria-label="Ticker value"
+                        value={rule.value}
+                        onChange={e => updateRule(rule.id, { ...rule, value: e.target.value })}
+                      >
+                        {tickers.map(tk => (
+                          <option key={tk} value={tk}>
+                            {tk}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+
+                  {rule.field === 'side' && (
+                    <>
+                      <span className={s.subFilterPrefix} style={{ width: 'auto', padding: '0 4px' }}>
+                        is
+                      </span>
+                      <select
+                        className={s.subFilterCtrl}
+                        style={{ flex: '1 1 100px' }}
+                        aria-label="Trade side"
+                        value={rule.value}
+                        onChange={e => updateRule(rule.id, { ...rule, value: e.target.value as 'Long' | 'Short' })}
+                      >
+                        <option value="Long">Long</option>
+                        <option value="Short">Short</option>
+                      </select>
+                    </>
+                  )}
+
+                  {rule.field === 'pnl' && (
+                    <>
+                      <select
+                        className={s.subFilterCtrl}
+                        aria-label="P/L operator"
+                        value={rule.op}
+                        onChange={e => {
+                          const op = e.target.value as 'is' | 'gt' | 'lt';
+                          const value = op === 'is' ? 'loss' : rule.op === 'is' ? '0' : rule.value;
+                          updateRule(rule.id, { ...rule, op, value });
+                        }}
+                      >
+                        <option value="is">is</option>
+                        <option value="gt">&gt; greater than</option>
+                        <option value="lt">&lt; less than</option>
+                      </select>
+                      {rule.op === 'is' ? (
+                        <select
+                          className={s.subFilterCtrl}
+                          style={{ flex: '1 1 120px' }}
+                          aria-label="P/L outcome"
+                          value={rule.value}
+                          onChange={e => updateRule(rule.id, { ...rule, value: e.target.value })}
+                        >
+                          <option value="win">Wins (+)</option>
+                          <option value="loss">Losses (-)</option>
+                          <option value="even">Breakeven (0)</option>
+                        </select>
+                      ) : (
+                        <input
+                          type="number"
+                          step="any"
+                          className={s.subFilterCtrl}
+                          style={{ flex: '1 1 100px' }}
+                          placeholder="e.g. -5"
+                          aria-label="P/L threshold"
+                          value={rule.value}
+                          onChange={e => updateRule(rule.id, { ...rule, value: e.target.value })}
+                        />
+                      )}
+                    </>
+                  )}
+
+                  {rule.field === 'status' && (
+                    <>
+                      <span className={s.subFilterPrefix} style={{ width: 'auto', padding: '0 4px' }}>
+                        is
+                      </span>
+                      <select
+                        className={s.subFilterCtrl}
+                        style={{ flex: '1 1 100px' }}
+                        aria-label="Trade status"
+                        value={rule.value}
+                        onChange={e => updateRule(rule.id, { ...rule, value: e.target.value as 'open' | 'closed' })}
+                      >
+                        <option value="closed">Closed</option>
+                        <option value="open">Open</option>
+                      </select>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    className={s.iconBtnSm}
+                    aria-label="Remove filter rule"
+                    onClick={() => removeRule(rule.id)}
+                  >
+                    <Icon d={IC.close} size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className={s.subFilterFoot}>
+            <button type="button" className={s.textBtnSm} onClick={addRule}>
+              <Icon d={IC.plus} size={12} /> Add filter rule
+            </button>
+            {rules.length > 0 && (
+              <button type="button" className={s.textBtnSm} onClick={() => setRules([])}>
+                Clear filters
+              </button>
+            )}
+            <button type="button" className={s.textBtnSm} style={{ marginLeft: 'auto' }} onClick={() => setFilterOpen(false)}>
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Active filter chips + 1-tap Select visible */}
+      {(rules.length > 0 || filtered.length > 0) && (
+        <div className={s.subPickerSubBar}>
+          <div className={s.subFilterChips}>
+            {rules.map(r => (
+              <span key={r.id} className={s.subFilterChip}>
+                <button type="button" onClick={() => setFilterOpen(true)} title="Edit filter">
+                  {formatRuleChip(r)}
+                </button>
+                <button type="button" aria-label={`Remove ${formatRuleChip(r)}`} onClick={() => removeRule(r.id)}>
+                  ×
+                </button>
+              </span>
+            ))}
+            {hasAnyFilter && (
+              <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {filtered.length} of {trades.length} shown
+              </span>
+            )}
+          </div>
+          {filtered.length > 0 && (
+            <button type="button" className={s.textBtnSm} style={{ marginLeft: 'auto' }} onClick={toggleSelectVisible}>
+              {allVisiblePicked ? `Deselect ${filtered.length}` : `Select all ${filtered.length}`}
+            </button>
+          )}
+        </div>
+      )}
 
       <div className={s.subTradePickList} style={modal ? { maxHeight: 320 } : undefined}>
         {filtered.length === 0 ? (
-          <span className={s.caption} style={{ padding: '12px 4px' }}>
-            No matching trades.
-          </span>
+          <div style={{ padding: '16px 4px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <span className={s.caption}>No matching trades.</span>
+            {hasAnyFilter && (
+              <button
+                type="button"
+                className={s.textBtnSm}
+                onClick={() => {
+                  setSourceFilter('all');
+                  setQuery('');
+                  setRules([]);
+                }}
+              >
+                Reset filters
+              </button>
+            )}
+          </div>
         ) : (
           filtered.map(t => {
             const checked = pickedSet.has(t.key);
@@ -249,14 +629,20 @@ export function AttachToJournalModal({
           </button>
         </div>
 
-        <input
-          className={s.input}
-          style={{ minHeight: 36, fontSize: 13.5 }}
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          placeholder="Search journal entries or pre-trade plans…"
-          aria-label="Search journal entries"
-        />
+        <label className={s.subPickerSearch} style={{ width: '100%' }}>
+          <Icon d={IC.search} size={13} color={C.textMuted} />
+          <input
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Search journal entries or pre-trade plans…"
+            aria-label="Search journal entries"
+          />
+          {query && (
+            <button type="button" className={s.subPickerSearchClear} aria-label="Clear search" onClick={() => setQuery('')}>
+              <Icon d={IC.close} size={11} />
+            </button>
+          )}
+        </label>
 
         <div className={s.subTradePickList} style={{ maxHeight: 300 }}>
           {ordered.length === 0 ? (

@@ -17,6 +17,12 @@ import {
 } from './journal';
 import { filterSlashCommands, matchSlashQuery, SLASH_COMMANDS } from '../screens/invest/slashCommands';
 import {
+  distinctTickers,
+  distinctTradeDates,
+  filterTradesByRules,
+  formatRuleChip,
+} from '../screens/invest/tradeFilter';
+import {
   buildSessionEquityPoints,
   formatHoldDuration,
   formatTradeClock,
@@ -301,4 +307,86 @@ test('summarizeLinkedTrades, formatTradePnl, formatHoldDuration, and buildSessio
   assert.equal(formatHoldDuration(t1.opened, t1.closed), '27m');
   assert.equal(formatHoldDuration(new Date(2026, 11, 6, 10, 0), new Date(2026, 11, 6, 12, 15)), '2h 15m');
   assert.equal(formatHoldDuration(t1.opened, null), null);
+});
+
+test('ClickUp-style trade filters match date, ticker, side, P/L, status, and AND/OR rules', () => {
+  const now = new Date(2026, 11, 6, 20, 0);
+  const perp = (id: string, coin: string, side: 'Long' | 'Short', day: number, usdPnl: number | null): AnyTrade =>
+    makeTrade({
+      key: `p:${id}`,
+      name: coin,
+      side,
+      opened: new Date(2026, 11, day, 14, 0),
+      closed: usdPnl === null ? null : new Date(2026, 11, day, 14, 20),
+      pnl: (usdPnl ?? 0) * 16_000,
+      perp: {
+        id,
+        coin,
+        side,
+        opened: new Date(2026, 11, day, 14, 0),
+        closed: usdPnl === null ? null : new Date(2026, 11, day, 14, 20),
+        size: 0.05,
+        entry: 90000,
+        exit: 90050,
+        maxNotional: 4500,
+        pnl: usdPnl ?? 0,
+        fees: 0.4,
+        funding: 0,
+        liquidated: false,
+        fills: [],
+      },
+    });
+
+  const tTodayLoss = perp('1', 'BTC', 'Short', 6, -3.5);
+  const tTodayWin = perp('2', 'ETH', 'Long', 6, 8.2);
+  const tYesterdayLoss = perp('3', 'BTC', 'Short', 5, -1.2);
+  const tOpen = perp('4', 'SOL', 'Long', 6, null);
+  const all = [tTodayLoss, tTodayWin, tYesterdayLoss, tOpen];
+
+  assert.deepEqual(distinctTickers(all), ['BTC', 'ETH', 'SOL']);
+  assert.deepEqual(
+    distinctTradeDates(all).map(d => d.iso),
+    ['2026-12-06', '2026-12-05'],
+  );
+
+  // Date: today + Side: Short
+  const res1 = filterTradesByRules(
+    all,
+    [
+      { id: '1', field: 'date', op: 'is', value: 'today' },
+      { id: '2', field: 'side', op: 'is', value: 'Short' },
+    ],
+    { matchMode: 'all', now },
+  );
+  assert.deepEqual(res1.map(t => t.key), ['p:1']);
+
+  // OR matching: ETH or Open
+  const res2 = filterTradesByRules(
+    all,
+    [
+      { id: '1', field: 'ticker', op: 'is', value: 'ETH' },
+      { id: '2', field: 'status', op: 'is', value: 'open' },
+    ],
+    { matchMode: 'any', now },
+  );
+  assert.deepEqual(res2.map(t => t.key), ['p:2', 'p:4']);
+
+  // P/L < -2 and non-empty threshold
+  const res3 = filterTradesByRules(all, [{ id: '1', field: 'pnl', op: 'lt', value: '-2' }], { now });
+  assert.deepEqual(res3.map(t => t.key), ['p:1']);
+
+  // Date >= yesterday & P/L losses
+  const res4 = filterTradesByRules(
+    all,
+    [
+      { id: '1', field: 'date', op: 'is', value: 'yesterday' },
+      { id: '2', field: 'pnl', op: 'is', value: 'loss' },
+    ],
+    { now },
+  );
+  assert.deepEqual(res4.map(t => t.key), ['p:3']);
+
+  assert.equal(formatRuleChip({ id: 'a', field: 'date', op: 'is', value: 'today' }), 'Date: Today');
+  assert.equal(formatRuleChip({ id: 'b', field: 'ticker', op: 'is_not', value: 'ETH' }), 'Ticker ≠ ETH');
+  assert.equal(formatRuleChip({ id: 'c', field: 'pnl', op: 'lt', value: '-2' }), 'P/L < -2');
 });
