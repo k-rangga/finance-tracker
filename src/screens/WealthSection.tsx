@@ -50,65 +50,91 @@ export function WealthCompactStrip({
 }) {
   const { short, settings } = useSettings();
   const isId = settings.maxieLanguage === 'id';
+  const [expanded, setExpanded] = useState(false);
 
   return (
     <section className={s.wlStripCard} data-wide aria-label="Wealth & Financial Runway">
-      <div className={s.wlStripHead}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <Icon d={IC.shield} size={15} color={C.clayInk} />
-          <h2 className={s.sxChartTitle} style={{ fontSize: 17 }}>
-            {isId ? 'Runway & Arus Kas Aset' : 'Runway & Asset Cash Flow'}
-          </h2>
-          {pyfStreak >= 1 && !settings.quietMode && (
+      <div className={s.wlStripBar}>
+        <button
+          type="button"
+          className={s.wlStripToggle}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(v => !v)}
+        >
+          <span className={s.wlStripTitle}>
+            {isId ? 'Runway & Aset' : 'Runway & assets'}
+          </span>
+          {!expanded && (
+            <span className={s.wlStripSummary}>
+              <strong style={{ color: wealth.runwayMonths >= wealth.emergencyTargetMonths ? C.good : undefined }}>
+                {wealth.runwayMonths > 0 ? `${wealth.runwayMonths.toFixed(1)} mo` : '—'}
+              </strong>{' '}
+              runway ·{' '}
+              <strong style={{ color: wealth.freedomPct >= 100 ? C.good : undefined }}>
+                {wealth.freedomPct.toFixed(0)}%
+              </strong>{' '}
+              freedom ·{' '}
+              <strong>{short(wealth.assetsTotal)}</strong> assets
+            </span>
+          )}
+          <Icon
+            d={IC.chevDown}
+            size={13}
+            color={C.textMuted}
+            style={{ transform: expanded ? 'rotate(180deg)' : 'none', transition: 'transform 140ms ease', flex: 'none' }}
+          />
+        </button>
+        <div className={s.wlStripRight}>
+          {expanded && pyfStreak >= 1 && !settings.quietMode && (
             <span className={s.wlPillGood}>
               Pay-Yourself-First · {pyfStreak}×
             </span>
           )}
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button type="button" className={s.textBtnSm} style={{ padding: 0 }} onClick={onOpenPlan}>
-            Cash-flow board →
+            Cash-flow →
           </button>
         </div>
       </div>
 
-      <div className={s.wlStripGrid}>
-        <button type="button" className={s.wlMetricBtn} onClick={onOpenPlan}>
-          <span className={s.wlMetricLabel}>Survival runway</span>
-          <strong className={s.wlMetricVal} style={{ color: wealth.runwayMonths >= wealth.emergencyTargetMonths ? C.good : undefined }}>
-            {wealth.runwayMonths > 0 ? `${wealth.runwayMonths.toFixed(1)} mo` : 'Set fund'}
-          </strong>
-          <span className={s.wlMetricSub}>
-            {wealth.runwayDays > 0 ? `${wealth.runwayDays} days forward · goal ${wealth.emergencyTargetMonths} mo` : `Goal: ${wealth.emergencyTargetMonths} mo emergency fund`}
-          </span>
-          <span className={s.wlMiniTrack}>
-            <span style={{ width: `${Math.max(wealth.runwayMonths > 0 ? 4 : 0, wealth.runwayPct)}%`, background: wealth.runwayMonths >= wealth.emergencyTargetMonths ? 'var(--good)' : 'var(--clay)' }} />
-          </span>
-        </button>
+      {expanded && (
+        <div className={s.wlStripGrid}>
+          <button type="button" className={s.wlMetricBtn} onClick={onOpenPlan}>
+            <span className={s.wlMetricLabel}>Survival runway</span>
+            <strong className={s.wlMetricVal} style={{ color: wealth.runwayMonths >= wealth.emergencyTargetMonths ? C.good : undefined }}>
+              {wealth.runwayMonths > 0 ? `${wealth.runwayMonths.toFixed(1)} mo` : 'Set fund'}
+            </strong>
+            <span className={s.wlMetricSub}>
+              {wealth.runwayDays > 0 ? `${wealth.runwayDays} days forward · goal ${wealth.emergencyTargetMonths} mo` : `Goal: ${wealth.emergencyTargetMonths} mo emergency fund`}
+            </span>
+            <span className={s.wlMiniTrack}>
+              <span style={{ width: `${Math.max(wealth.runwayMonths > 0 ? 4 : 0, wealth.runwayPct)}%`, background: wealth.runwayMonths >= wealth.emergencyTargetMonths ? 'var(--good)' : 'var(--clay)' }} />
+            </span>
+          </button>
 
-        <button type="button" className={s.wlMetricBtn} onClick={onOpenPlan}>
-          <span className={s.wlMetricLabel}>Freedom ratio</span>
-          <strong className={s.wlMetricVal} style={{ color: wealth.freedomPct >= 100 ? C.good : undefined }}>
-            {wealth.freedomPct.toFixed(1)}%
-          </strong>
-          <span className={s.wlMetricSub}>
-            {wealth.passiveMonthly > 0 ? `${short(wealth.passiveMonthly)}/mo passive · ${wealth.freedomStage}` : `${wealth.freedomStage} · log passive yield`}
-          </span>
-          <span className={s.wlMiniTrack}>
-            <span style={{ width: `${Math.min(100, Math.max(wealth.freedomPct > 0 ? 4 : 0, wealth.freedomPct))}%`, background: 'var(--good)' }} />
-          </span>
-        </button>
+          <button type="button" className={s.wlMetricBtn} onClick={onOpenPlan}>
+            <span className={s.wlMetricLabel}>Freedom ratio</span>
+            <strong className={s.wlMetricVal} style={{ color: wealth.freedomPct >= 100 ? C.good : undefined }}>
+              {wealth.freedomPct.toFixed(1)}%
+            </strong>
+            <span className={s.wlMetricSub}>
+              {wealth.passiveMonthly > 0 ? `${short(wealth.passiveMonthly)}/mo passive · ${wealth.freedomStage}` : `${wealth.freedomStage} · log passive yield`}
+            </span>
+            <span className={s.wlMiniTrack}>
+              <span style={{ width: `${Math.min(100, Math.max(wealth.freedomPct > 0 ? 4 : 0, wealth.freedomPct))}%`, background: 'var(--good)' }} />
+            </span>
+          </button>
 
-        <button type="button" className={s.wlMetricBtn} onClick={onOpenInvest}>
-          <span className={s.wlMetricLabel}>Assets vs. liabilities</span>
-          <strong className={s.wlMetricVal} style={{ color: wealth.netProductiveWealth >= 0 ? C.text : C.redInk }}>
-            {short(wealth.assetsTotal)}
-          </strong>
-          <span className={s.wlMetricSub}>
-            {wealth.liabilitiesTotal > 0 ? `${short(wealth.liabilitiesTotal)} liabilities · net ${short(wealth.netProductiveWealth)}` : 'Zero tracked liabilities'}
-          </span>
-        </button>
-      </div>
+          <button type="button" className={s.wlMetricBtn} onClick={onOpenInvest}>
+            <span className={s.wlMetricLabel}>Assets vs. liabilities</span>
+            <strong className={s.wlMetricVal} style={{ color: wealth.netProductiveWealth >= 0 ? C.text : C.redInk }}>
+              {short(wealth.assetsTotal)}
+            </strong>
+            <span className={s.wlMetricSub}>
+              {wealth.liabilitiesTotal > 0 ? `${short(wealth.liabilitiesTotal)} liabilities · net ${short(wealth.netProductiveWealth)}` : 'Zero tracked liabilities'}
+            </span>
+          </button>
+        </div>
+      )}
 
       {(fortDip?.dipped || lifestyleCreep?.detected || impulse.skipCount > 0) && (
         <div className={s.wlAlertsRow}>

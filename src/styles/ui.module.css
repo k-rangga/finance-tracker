@@ -4523,24 +4523,34 @@ textarea.input {
 .sxChartCard {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 20px 22px;
+  gap: 12px;
+  padding: 18px 20px;
   border-radius: 16px;
-  background-color: var(--surface);
-  background-image: radial-gradient(480px 180px at 10% -20%, color-mix(in srgb, var(--clay) 5.5%, transparent), transparent 70%);
-  border: 1px solid color-mix(in srgb, var(--clay) 11%, var(--border));
-  box-shadow: var(--card-glow);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: none;
   min-width: 0;
 }
 .sxChartCard[data-hero] {
-  background-image: radial-gradient(460px 230px at 6% -12%, color-mix(in srgb, var(--clay) 12%, transparent), transparent 68%),
-    radial-gradient(360px 200px at 96% 108%, color-mix(in srgb, var(--amber) 6%, transparent), transparent 65%);
-  border-color: color-mix(in srgb, var(--clay) 24%, var(--border));
+  border-color: var(--border);
 }
 @media (max-width: 759px) {
   .sxChartCard {
-    padding: 16px;
+    padding: 14px 16px;
+    gap: 10px;
   }
+}
+.sxSpendControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sxDeltaText {
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .sxChartHead {
   display: flex;
@@ -4640,76 +4650,68 @@ textarea.input {
   color: var(--text-muted);
 }
 
-/* Three interactive tiles: a column on wide screens, 1+2 on phones so labels and values never get crushed. */
-.sxTilesWrap {
+/* Unified 3-slot hairline card: 3 rows on desktop beside the pace hero, 3 clean columns on phones. */
+.sxTilesCard {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
   min-width: 0;
 }
-.sxTiles {
+.sxTilesBar {
   display: grid;
   grid-template-rows: repeat(3, 1fr);
-  gap: 12px;
   flex: 1;
 }
-@media (max-width: 759px) {
-  .sxTiles {
-    grid-template-rows: none;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-  .sxTiles > :first-child {
-    grid-column: 1 / -1;
-  }
-}
-.sxTile {
+.sxTileCell {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 6px;
-  padding: 16px 20px;
-  border-radius: 16px;
-  background-color: var(--surface);
-  border: 1px solid color-mix(in srgb, var(--clay) 11%, var(--border));
-  box-shadow: var(--card-glow);
+  gap: 5px;
+  padding: 14px 18px;
+  border: none;
+  background: transparent;
   font: inherit;
   color: inherit;
   text-align: left;
   min-width: 0;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+  transition: background-color 140ms ease;
 }
-.sxTile[data-tone='saved'] {
-  background-image: radial-gradient(280px 150px at 94% -10%, color-mix(in srgb, var(--good) 11%, transparent), transparent 72%);
-  border-color: color-mix(in srgb, var(--good) 18%, var(--border));
+.sxTileCell + .sxTileCell {
+  border-top: 1px solid var(--divider);
 }
-.sxTile[data-tone='bills'] {
-  background-image: radial-gradient(280px 150px at 94% -10%, color-mix(in srgb, var(--amber) 11%, transparent), transparent 72%);
-  border-color: color-mix(in srgb, var(--amber) 18%, var(--border));
-}
-.sxTile[data-tone='cards'] {
-  background-image: radial-gradient(280px 150px at 94% -10%, color-mix(in srgb, var(--clay) 11%, transparent), transparent 72%);
-  border-color: color-mix(in srgb, var(--clay) 18%, var(--border));
-}
-button.sxTile {
+button.sxTileCell {
   cursor: pointer;
 }
-button.sxTile:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm), var(--card-glow);
-  border-color: color-mix(in srgb, var(--clay) 32%, var(--border-strong));
+button.sxTileCell:hover:not(:disabled) {
+  background: var(--hover);
 }
-button.sxTile:disabled {
+button.sxTileCell:disabled {
   cursor: default;
+}
+@media (max-width: 759px) {
+  .sxTilesBar {
+    grid-template-rows: none;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .sxTileCell {
+    padding: 12px 11px;
+    gap: 3px;
+  }
+  .sxTileCell + .sxTileCell {
+    border-top: none;
+    border-left: 1px solid var(--divider);
+  }
 }
 .sxCardBreakdown {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 12px 16px;
-  border-radius: 12px;
+  border-top: 1px solid var(--divider);
   background: var(--surface);
-  border: 1px solid color-mix(in srgb, var(--clay) 15%, var(--border));
   font-size: 13px;
 }
 .sxCardBreakRow {
@@ -4777,25 +4779,13 @@ button.sxTile:disabled {
   text-overflow: ellipsis;
 }
 @media (max-width: 759px) {
-  .sxTile {
-    padding: 13px 14px;
-    gap: 5px;
-  }
   .sxTileValue {
-    font-size: 21px;
-    line-height: 26px;
-  }
-  .sxTileIcon {
-    width: 20px;
-    height: 20px;
-    border-radius: 6px;
-  }
-  .sxTileLabel {
-    gap: 6px;
+    font-size: 18px;
+    line-height: 22px;
   }
   .sxTileNote {
-    white-space: normal;
-    line-height: 16px;
+    font-size: 11.5px;
+    line-height: 15px;
   }
 }
 .sxTileMeter {
@@ -12593,17 +12583,13 @@ button.sxTile:active:not(:disabled),
   );
 }
 .sxChartCard {
-  border-radius: 18px;
-  border-color: color-mix(in srgb, var(--border) 60%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #fffaf2 9%, transparent),
-    0 8px 24px -14px rgba(0, 0, 0, 0.14);
+  border-radius: 16px;
+  border-color: var(--border);
+  box-shadow: none;
 }
 .sxChartCard[data-hero] {
-  border-color: color-mix(in srgb, var(--clay) 24%, color-mix(in srgb, var(--border) 60%, transparent));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #fffaf2 12%, transparent),
-    0 12px 30px -14px color-mix(in srgb, var(--clay) 18%, rgba(0, 0, 0, 0.18));
+  border-color: var(--border);
+  box-shadow: none;
 }
 .sxLeftBig {
   font-family: var(--font-serif);
@@ -12620,13 +12606,6 @@ button.sxTile:active:not(:disabled),
     line-height: 1.12;
   }
 }
-.sxTile {
-  border-radius: 18px;
-  border-color: color-mix(in srgb, var(--border) 58%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #fffaf2 8%, transparent),
-    0 6px 20px -12px rgba(0, 0, 0, 0.12);
-}
 .sxTileLabel {
   font-size: 11px;
   font-weight: 600;
@@ -12641,6 +12620,12 @@ button.sxTile:active:not(:disabled),
   font-weight: 400;
   letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
+}
+@media (max-width: 759px) {
+  .sxTileValue {
+    font-size: clamp(16px, 4.4vw, 20px);
+    line-height: 24px;
+  }
 }
 .sxLineDot {
   box-shadow:
@@ -13008,19 +12993,51 @@ button.sxTile:active:not(:disabled),
 .wlStripCard {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 18px;
-  padding: 18px 20px;
+  border-radius: 16px;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  box-shadow: var(--card-glow);
+  gap: 12px;
+  box-shadow: none;
 }
-.wlStripHead {
+.wlStripBar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 12px;
   flex-wrap: wrap;
+}
+.wlStripToggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  text-align: left;
+  cursor: pointer;
+}
+.wlStripTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.wlStripSummary {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.wlStripRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
 }
 .wlStripGrid {
   display: grid;
