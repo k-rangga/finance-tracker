@@ -167,6 +167,72 @@ export const SLASH_TRADE_REVIEW_MD = [
   '> **Takeaway:** ',
 ].join('\n');
 
+export type InlineContentNode = {
+  type: string;
+  attrs?: Record<string, unknown>;
+  marks?: { type: string; attrs?: Record<string, unknown> }[];
+  text?: string;
+  content?: InlineContentNode[];
+};
+
+/**
+ * Builds one atomic TipTap node array for inline trade insertion (optionally followed by a structured review block).
+ * Keeping all blocks in one payload avoids a second insert replacing the selected atom node.
+ */
+export function buildInlineTradeNodes(tradeIds: readonly string[], includeReview: boolean): InlineContentNode[] {
+  const nodes: InlineContentNode[] = [];
+  for (const rawId of tradeIds) {
+    const tradeId = rawId.trim();
+    if (tradeId) nodes.push({ type: 'journalTrade', attrs: { tradeId } });
+  }
+  if (nodes.length === 0) return [];
+
+  if (includeReview) {
+    nodes.push(
+      {
+        type: 'heading',
+        attrs: { level: 3 },
+        content: [{ type: 'text', text: 'Trade review' }],
+      },
+      {
+        type: 'bulletList',
+        content: [
+          {
+            type: 'listItem',
+            content: [
+              {
+                type: 'paragraph',
+                content: [{ type: 'text', marks: [{ type: 'bold' }], text: 'Setup / thesis:' }, { type: 'text', text: ' ' }],
+              },
+            ],
+          },
+          {
+            type: 'listItem',
+            content: [
+              {
+                type: 'paragraph',
+                content: [{ type: 'text', marks: [{ type: 'bold' }], text: 'Execution:' }, { type: 'text', text: ' ' }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        type: 'blockquote',
+        content: [
+          {
+            type: 'paragraph',
+            content: [{ type: 'text', marks: [{ type: 'bold' }], text: 'Takeaway:' }, { type: 'text', text: ' ' }],
+          },
+        ],
+      },
+    );
+  }
+
+  nodes.push({ type: 'paragraph' });
+  return nodes;
+}
+
 /**
  * Detects an active `/query` at the end of `textBeforeCaret` (at line start or preceded by whitespace).
  * Ignores mid-token slashes like `https://...` or `BTC/USD` and closes once a space is typed.

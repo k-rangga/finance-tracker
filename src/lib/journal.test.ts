@@ -22,6 +22,7 @@ import {
   type JournalEntry,
 } from './journal';
 import {
+  buildInlineTradeNodes,
   filterSlashCommands,
   matchSlashQuery,
   SLASH_COMMANDS,
@@ -279,6 +280,21 @@ test('inline mid-article and bottom-of-page trade cards stay separate from top s
   assert.equal(tradeBlocks.length, 2);
   assert.equal(tradeBlocks[0].tradeId, 'hl:btc-1');
   assert.equal(tradeBlocks[1].tradeId, 'm:bbca-2');
+});
+
+test('buildInlineTradeNodes builds atomic TipTap nodes that serialize and round-trip without losing cards', () => {
+  const singleNodes = buildInlineTradeNodes(['hl:btc-1'], false);
+  const singleMd = tiptapDocToMarkdown({ type: 'doc', content: singleNodes });
+  assert.equal(singleMd, '[[trade:hl:btc-1]]');
+  assert.ok(bodyToEditorHtml(singleMd).includes('<div data-journal-trade="hl:btc-1"></div>'));
+
+  const reviewNodes = buildInlineTradeNodes(['hl:btc-1', 'm:bbca-2'], true);
+  const reviewMd = tiptapDocToMarkdown({ type: 'doc', content: reviewNodes });
+  assert.ok(reviewMd.includes('[[trade:hl:btc-1]]'));
+  assert.ok(reviewMd.includes('[[trade:m:bbca-2]]'));
+  assert.ok(reviewMd.includes('### Trade review'));
+  assert.ok(reviewMd.includes('- **Setup / thesis:**'));
+  assert.ok(reviewMd.includes('> **Takeaway:**'));
 });
 
 test('splitLeadingTrades and composeBodyWithLeadingTrades separate session trades without losing mid-article embeds', () => {

@@ -29,12 +29,12 @@ import { draftJournalMonth } from '../../lib/perps';
 import { useVisualViewport } from '../../lib/useVisualViewport';
 import { EmbeddedTradeCard, GroupedLinkedTradesCard, JournalArticleBody, JournalImage } from './JournalArticle';
 import {
+  buildInlineTradeNodes,
   filterSlashCommands,
   matchSlashQuery,
   SLASH_DEBRIEF_MD,
   SLASH_GROUPS,
   SLASH_PRETRADE_MD,
-  SLASH_TRADE_REVIEW_MD,
   type SlashCommandItem,
 } from './slashCommands';
 import { formatTradeWhen } from './tradeJournal';
@@ -265,7 +265,9 @@ export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, 
 
   const slashItems = useMemo(() => {
     if (!slashMenu) return [];
-    return filterSlashCommands(slashMenu.query).filter(item => item.id !== 'trade' || trades.length > 0);
+    return filterSlashCommands(slashMenu.query).filter(
+      item => (item.id !== 'trade' && item.id !== 'trade-review') || trades.length > 0,
+    );
   }, [slashMenu, trades.length]);
   const safeSlashIndex = slashItems.length > 0 ? Math.min(slashIndex, slashItems.length - 1) : 0;
 
@@ -732,20 +734,22 @@ export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, 
         setSessionTradeIds(nextSession);
       }
 
-      const tradeNodes = ids.map(id => ({ type: 'journalTrade', attrs: { tradeId: id } }));
-      const targetPos = pos != null ? Math.max(0, Math.min(pos, editor.state.doc.content.size)) : null;
+      const nodesToInsert = buildInlineTradeNodes(ids, includeReview);
+      if (nodesToInsert.length === 0) return;
 
-      if (targetPos != null) {
-        editor.chain().focus().insertContentAt(targetPos, tradeNodes).run();
-      } else {
-        editor.chain().focus().insertContent(tradeNodes).run();
-      }
+      const clampedPos =
+        pos != null
+          ? Math.max(0, Math.min(pos, editor.state.doc.content.size))
+          : editor.state.selection.from;
+      const $pos = editor.state.doc.resolve(clampedPos);
+      const insertTarget: number | { from: number; to: number } =
+        $pos.depth >= 1 && $pos.parent.type.name === 'paragraph' && $pos.parent.content.size === 0
+          ? { from: $pos.before(1), to: $pos.after(1) }
+          : $pos.depth >= 1
+            ? $pos.after(1)
+            : clampedPos;
 
-      if (includeReview) {
-        editor.chain().focus().insertContent(bodyToEditorHtml(SLASH_TRADE_REVIEW_MD)).run();
-      } else {
-        editor.chain().focus().insertContent({ type: 'paragraph' }).run();
-      }
+      editor.chain().focus().insertContentAt(insertTarget, nodesToInsert).run();
 
       markDirty();
       latestDocRef.current = editor.state.doc;
