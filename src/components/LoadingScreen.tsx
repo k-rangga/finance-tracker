@@ -14,7 +14,7 @@ const PORTAL_REVEAL_DELAY_MS = 240;
 const PORTAL_TOTAL_MS = 1040;
 const PORTAL_MOBILE_REVEAL_MS = 60;
 const PORTAL_MOBILE_TOTAL_MS = 320;
-const RING_RADIUS = 56;
+const RING_RADIUS = 51;
 const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
 const PET_MOODS: MaxieMood[] = ['happy', 'wink', 'curious', 'cozy'];
@@ -38,16 +38,6 @@ const MAXIE_FACE =
   'M32 60C26.5 60 21 57 17.5 52L11.5 48.5L13.8 43.2L9.8 39L12.6 32.8C11.4 28.5 12 24 13.5 19.5Q19.5 15 27.6 13.6Q32 12.6 36.4 13.6Q44.5 15 50.5 19.5C52 24 52.6 28.5 51.4 32.8L54.2 39L50.2 43.2L52.5 48.5L46.5 52C43 57 37.5 60 32 60Z';
 const MAXIE_LEFT_EAR = 'M13.2 23L13.5 19.5L16.6 5.6Q17.6 3 19.8 4.8L27.6 13.6L28.2 16.5Z';
 const MAXIE_RIGHT_EAR = 'M50.8 23L50.5 19.5L47.4 5.6Q46.4 3 44.2 4.8L36.4 13.6L35.8 16.5Z';
-
-/** Quiet drifting ambient light motes framing the outer canvas without crowding the central editorial stage. */
-const AMBIENT_MOTES: { left: string; top: string; size: number; dur: string; delay: string; dx: string; dy: string }[] = [
-  { left: '16%', top: '24%', size: 5, dur: '13s', delay: '-2s', dx: '18px', dy: '-26px' },
-  { left: '82%', top: '20%', size: 4, dur: '15s', delay: '-6s', dx: '-16px', dy: '-22px' },
-  { left: '12%', top: '68%', size: 6, dur: '17s', delay: '-4s', dx: '22px', dy: '-30px' },
-  { left: '86%', top: '64%', size: 5, dur: '14s', delay: '-9s', dx: '-20px', dy: '-24px' },
-  { left: '28%', top: '82%', size: 4, dur: '16s', delay: '-11s', dx: '14px', dy: '-28px' },
-  { left: '72%', top: '80%', size: 3.5, dur: '12s', delay: '-3s', dx: '-14px', dy: '-20px' },
-];
 
 type Spark = { id: number; dx: number; dy: number; rot: number; delay: number; kind: 'star' | 'heart' | 'dot' };
 
@@ -536,26 +526,7 @@ export function LoadingScreen({
           </div>
         ))}
 
-      <div className={s.bootGlow} aria-hidden="true" />
       {!phone && <div className={s.bootGrain} aria-hidden="true" />}
-      <div className={s.bootMotes} aria-hidden="true">
-        {(phone ? AMBIENT_MOTES.slice(0, 3) : AMBIENT_MOTES).map((m, idx) => (
-          <span
-            key={idx}
-            className={s.bootMote}
-            style={{
-              left: m.left,
-              top: m.top,
-              width: m.size,
-              height: m.size,
-              animationDuration: m.dur,
-              animationDelay: m.delay,
-              ['--mdx' as string]: m.dx,
-              ['--mdy' as string]: m.dy,
-            }}
-          />
-        ))}
-      </div>
       {!phone && <div ref={spotlightRef} className={s.bootSpotlight} aria-hidden="true" />}
       {ripples.map(rp => (
         <span key={rp.id} className={s.bootRipple} style={{ left: `${rp.x}%`, top: `${rp.y}%` }} aria-hidden="true" />
@@ -568,12 +539,11 @@ export function LoadingScreen({
         </div>
 
         <div className={s.bootHaloWrap}>
-          <span className={s.bootHaloPulse} data-aura={aura} aria-hidden="true" />
           {readyBloom && <span className={s.bootRingBloom} aria-hidden="true" />}
           {tapWaves.map(idKey => (
             <span key={idKey} className={s.bootTapWave} aria-hidden="true" />
           ))}
-          <svg className={s.bootRingSvg} viewBox="0 0 124 124" aria-hidden="true">
+          <svg className={s.bootRingSvg} viewBox="0 0 112 112" aria-hidden="true">
             <defs>
               <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="var(--clay)" />
@@ -581,28 +551,28 @@ export function LoadingScreen({
                 <stop offset="100%" stopColor={allReady ? 'var(--good)' : 'var(--clay)'} />
               </linearGradient>
             </defs>
-            <circle cx={62} cy={62} r={RING_RADIUS} className={s.bootRingTrack} />
+            <circle cx={56} cy={56} r={RING_RADIUS} className={s.bootRingTrack} />
             <circle
-              cx={62}
-              cy={62}
+              cx={56}
+              cy={56}
               r={RING_RADIUS}
               className={s.bootRingArc}
               data-ready={allReady || undefined}
               stroke={`url(#${ringGradId})`}
               strokeDasharray={RING_CIRC}
               strokeDashoffset={ringOffset}
-              transform="rotate(-90 62 62)"
+              transform="rotate(-90 56 56)"
             />
             <g
               className={s.bootRingDotWrap}
               style={{
-                transformOrigin: '62px 62px',
+                transformOrigin: '56px 56px',
                 transform: `rotate(${ringDeg}deg)`,
                 opacity: pct > 3 && !allReady ? 1 : 0,
               }}
             >
-              <circle cx={62} cy={62 - RING_RADIUS} r={6.2} className={s.bootRingDotGlow} data-aura={aura} />
-              <circle cx={62} cy={62 - RING_RADIUS} r={3.2} className={s.bootRingDot} data-aura={aura} />
+              <circle cx={56} cy={56 - RING_RADIUS} r={5.4} className={s.bootRingDotGlow} data-aura={aura} />
+              <circle cx={56} cy={56 - RING_RADIUS} r={2.8} className={s.bootRingDot} data-aura={aura} />
             </g>
           </svg>
           {whisper && (
@@ -646,7 +616,7 @@ export function LoadingScreen({
             onPointerLeave={() => setHovered(false)}
             onClick={handlePetMaxie}
           >
-            <Logo size={62} mood={activeMood} followCursor={!phone} celebrate={booping} />
+            <Logo size={54} mood={activeMood} followCursor={!phone} celebrate={booping} />
           </button>
           {isMorningCup && (
             <span className={s.bootCup} aria-hidden="true" title="Morning coffee">
