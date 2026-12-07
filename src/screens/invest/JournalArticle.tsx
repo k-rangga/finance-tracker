@@ -155,20 +155,14 @@ function TradeMiniChart({ trade }: { trade: AnyTrade }) {
     if (!hasPath) {
       return (
         <div className={s.subTradeStrip}>
-          <span>Entry ${fmtPx(p.entry)}</span>
+          <span>{p.exit != null ? `$${fmtPx(p.entry)}` : `Entry $${fmtPx(p.entry)}`}</span>
           {p.exit != null && (
             <>
               <span aria-hidden="true">→</span>
-              <span>Exit ${fmtPx(p.exit)}</span>
+              <span>${fmtPx(p.exit)}</span>
             </>
           )}
           {duration && <span>· {duration}</span>}
-          {trade.ret != null && (
-            <strong style={{ color: plInk(trade.ret), marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' }}>
-              {trade.ret >= 0 ? '+' : ''}
-              {trade.ret.toFixed(1)}%
-            </strong>
-          )}
         </div>
       );
     }
@@ -199,15 +193,10 @@ function TradeMiniChart({ trade }: { trade: AnyTrade }) {
           <circle cx={xOf(pts.length - 1)} cy={yOf(pts[pts.length - 1])} r={3.5} fill={tone} />
         </svg>
         <div className={s.subTradeChartMeta}>
-          <span>Entry ${fmtPx(p.entry)}</span>
-          {p.exit != null && <span>Exit ${fmtPx(p.exit)}</span>}
-          {duration && <span>{duration}</span>}
-          {trade.ret != null && (
-            <strong style={{ color: plInk(trade.ret), marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' }}>
-              {trade.ret >= 0 ? '+' : ''}
-              {trade.ret.toFixed(1)}%
-            </strong>
-          )}
+          <span>
+            {p.exit != null ? `$${fmtPx(p.entry)} → $${fmtPx(p.exit)}` : `Entry $${fmtPx(p.entry)}`}
+          </span>
+          {duration && <span>· {duration}</span>}
         </div>
       </div>
     );
@@ -217,22 +206,16 @@ function TradeMiniChart({ trade }: { trade: AnyTrade }) {
     const m = trade.manual;
     return (
       <div className={s.subTradeStrip}>
-        <span>Entry {fmtPx(m.px)}</span>
+        <span>{m.ex?.px != null ? fmtPx(m.px) : `Entry ${fmtPx(m.px)}`}</span>
         {m.ex?.px != null && (
           <>
             <span aria-hidden="true">→</span>
-            <span>Exit {fmtPx(m.ex.px)}</span>
+            <span>{fmtPx(m.ex.px)}</span>
           </>
         )}
-        {m.tg && <span style={{ color: C.good }}>TP {fmtPx(m.tg)}</span>}
-        {m.sl && <span style={{ color: C.redInk }}>SL {fmtPx(m.sl)}</span>}
+        {m.tg && <span style={{ color: C.good }}>· TP {fmtPx(m.tg)}</span>}
+        {m.sl && <span style={{ color: C.redInk }}>· SL {fmtPx(m.sl)}</span>}
         {duration && <span>· {duration}</span>}
-        {trade.ret != null && (
-          <strong style={{ color: plInk(trade.ret), marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' }}>
-            {trade.ret >= 0 ? '+' : ''}
-            {trade.ret.toFixed(1)}%
-          </strong>
-        )}
       </div>
     );
   }
@@ -418,32 +401,54 @@ export const EmbeddedTradeCard = memo(function EmbeddedTradeCard({
       </div>
     );
   }
-  const dateStr = formatTradeWhen(trade, { includeYear: true });
+  const curYear = new Date().getFullYear();
+  const includeYear = trade.opened.getFullYear() !== curYear || (!!trade.closed && trade.closed.getFullYear() !== curYear);
+  const dateStr = formatTradeWhen(trade, { includeYear });
   const pnl = formatTradePnl(trade, dS);
+  const tone = !trade.closed ? 'open' : trade.pnl > 0 ? 'pos' : trade.pnl < 0 ? 'neg' : 'flat';
+  const detailParts: string[] = [];
+  if (trade.perp) {
+    if (trade.perp.maxNotional > 0) detailParts.push(`Size ${usd(trade.perp.maxNotional)}`);
+    if (trade.perp.fees > 0) detailParts.push(`Fees ${usd(trade.perp.fees)}`);
+    if (Math.abs(trade.perp.funding) >= 0.005) detailParts.push(`Funding ${usd(trade.perp.funding, true)}`);
+  }
+  const detailTitle = [pnl.secondary, ...detailParts].filter(Boolean).join(' · ');
+
   return (
-    <div className={s.subTradeEmbed} contentEditable={false}>
+    <div className={s.subTradeEmbed} data-tone={tone} contentEditable={false}>
       <div className={s.subTradeEmbedTop}>
         <span className={s.subTradeEmbedTitle}>
           <strong>{trade.name}</strong>
-          <span className={s.subSidePill} data-side={trade.side}>{trade.side}</span>
-          <span className={s.caption} style={{ fontVariantNumeric: 'tabular-nums' }}>{dateStr}</span>
+          <span className={s.subTradeSide} data-side={trade.side}>{trade.side}</span>
+          <span className={s.subTradeDate}>{dateStr}</span>
         </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <span className={s.subTradeEmbedRight}>
           <strong
-            title={pnl.secondary}
-            style={{ color: trade.closed ? plInk(trade.pnl) : C.textMuted, fontSize: 15, fontVariantNumeric: 'tabular-nums' }}
+            title={detailTitle || undefined}
+            className={s.subTradePnl}
+            style={{ color: trade.closed ? plInk(trade.pnl) : C.textMuted }}
           >
             {pnl.primary}
           </strong>
-          {onManage && (
-            <button type="button" className={s.textBtnSm} onClick={onManage}>
-              Manage
-            </button>
+          {trade.ret != null && (
+            <span className={s.subTradeRet} style={{ color: plInk(trade.ret) }}>
+              {trade.ret >= 0 ? '+' : ''}
+              {trade.ret.toFixed(1)}%
+            </span>
           )}
-          {onRemove && (
-            <button type="button" className={s.iconBtnSm} aria-label="Remove trade card" title="Remove trade card" onClick={onRemove}>
-              <Icon d={IC.close} size={13} />
-            </button>
+          {(onManage || onRemove) && (
+            <span className={s.subTradeActions}>
+              {onManage && (
+                <button type="button" className={s.textBtnSm} onClick={onManage}>
+                  Manage
+                </button>
+              )}
+              {onRemove && (
+                <button type="button" className={s.iconBtnSm} aria-label="Remove trade card" title="Remove trade card" onClick={onRemove}>
+                  <Icon d={IC.close} size={13} />
+                </button>
+              )}
+            </span>
           )}
         </span>
       </div>
