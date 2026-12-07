@@ -21,7 +21,12 @@ import {
   tiptapDocToMarkdown,
   type JournalEntry,
 } from './journal';
-import { filterSlashCommands, matchSlashQuery, SLASH_COMMANDS } from '../screens/invest/slashCommands';
+import {
+  filterSlashCommands,
+  matchSlashQuery,
+  SLASH_COMMANDS,
+  SLASH_TRADE_REVIEW_MD,
+} from '../screens/invest/slashCommands';
 import { buildJournalHabitGrid, togglePaperDate } from '../screens/invest/journalHabit';
 import { journalHashOf, parseJournalHash } from '../screens/invest/journalRoute';
 import {
@@ -243,10 +248,37 @@ test('matchSlashQuery detects /commands cleanly while ignoring URLs and pairs', 
 
 test('filterSlashCommands ranks exact and prefix matches first', () => {
   assert.equal(filterSlashCommands('').length, SLASH_COMMANDS.length);
-  assert.equal(filterSlashCommands('trade')[0]?.id, 'trade');
+  const tradeResults = filterSlashCommands('trade');
+  assert.equal(tradeResults[0]?.id, 'trade');
+  assert.ok(tradeResults.some(x => x.id === 'trade-review'));
   assert.equal(filterSlashCommands('h2')[0]?.id, 'h2');
   assert.equal(filterSlashCommands('maxie')[0]?.id, 'maxie');
   assert.deepEqual(filterSlashCommands('zzzunknown'), []);
+});
+
+test('inline mid-article and bottom-of-page trade cards stay separate from top session links', () => {
+  const md = [
+    '## Session overview',
+    '',
+    'Market notes first.',
+    '',
+    '[[trade:hl:btc-1]]',
+    '',
+    SLASH_TRADE_REVIEW_MD,
+    '',
+    '[[trade:m:bbca-2]]',
+  ].join('\n');
+
+  const split = splitLeadingTrades(md);
+  assert.deepEqual(split.leadingTradeIds, []);
+  assert.ok(split.proseBody.includes('[[trade:hl:btc-1]]'));
+  assert.ok(split.proseBody.includes('[[trade:m:bbca-2]]'));
+
+  const blocks = parseJournalBlocks(md);
+  const tradeBlocks = blocks.filter(b => b.type === 'trade');
+  assert.equal(tradeBlocks.length, 2);
+  assert.equal(tradeBlocks[0].tradeId, 'hl:btc-1');
+  assert.equal(tradeBlocks[1].tradeId, 'm:bbca-2');
 });
 
 test('splitLeadingTrades and composeBodyWithLeadingTrades separate session trades without losing mid-article embeds', () => {

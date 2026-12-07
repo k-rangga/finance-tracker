@@ -34,6 +34,7 @@ import {
   SLASH_DEBRIEF_MD,
   SLASH_GROUPS,
   SLASH_PRETRADE_MD,
+  SLASH_TRADE_REVIEW_MD,
   type SlashCommandItem,
 } from './slashCommands';
 import { formatTradeWhen } from './tradeJournal';
@@ -92,7 +93,11 @@ export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, 
   const [saveState, setSaveState] = useState<'' | 'saving' | 'saved' | 'error'>('');
   const [err, setErr] = useState('');
   const [uploading, setUploading] = useState(false);
-  const [tradePickerOpen, setTradePickerOpen] = useState(false);
+  const [tradePicker, setTradePicker] = useState<{
+    placement: 'cursor' | 'top';
+    pos: number | null;
+    includeReview: boolean;
+  } | null>(null);
   const [drafting, setDrafting] = useState(false);
   const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -706,8 +711,48 @@ export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, 
   };
 
   const toggleTradePicker = useCallback(() => {
-    setTradePickerOpen(v => !v);
-  }, []);
+    setTradePicker(prev =>
+      prev
+        ? null
+        : {
+            placement: 'top',
+            pos: editor && !editor.isDestroyed ? editor.state.selection.from : null,
+            includeReview: false,
+          },
+    );
+  }, [editor]);
+
+  const insertInlineTrades = useCallback(
+    (ids: string[], pos: number | null, includeReview: boolean) => {
+      if (!editor || editor.isDestroyed || ids.length === 0) return;
+      const insertedSet = new Set(ids);
+      const nextSession = sessionTradeIdsRef.current.filter(x => !insertedSet.has(x));
+      if (nextSession.length !== sessionTradeIdsRef.current.length) {
+        sessionTradeIdsRef.current = nextSession;
+        setSessionTradeIds(nextSession);
+      }
+
+      const tradeNodes = ids.map(id => ({ type: 'journalTrade', attrs: { tradeId: id } }));
+      const targetPos = pos != null ? Math.max(0, Math.min(pos, editor.state.doc.content.size)) : null;
+
+      if (targetPos != null) {
+        editor.chain().focus().insertContentAt(targetPos, tradeNodes).run();
+      } else {
+        editor.chain().focus().insertContent(tradeNodes).run();
+      }
+
+      if (includeReview) {
+        editor.chain().focus().insertContent(bodyToEditorHtml(SLASH_TRADE_REVIEW_MD)).run();
+      } else {
+        editor.chain().focus().insertContent({ type: 'paragraph' }).run();
+      }
+
+      markDirty();
+      latestDocRef.current = editor.state.doc;
+      flushEditorProse();
+    },
+    [editor, flushEditorProse],
+  );
 
   const removeSessionTrade = useCallback((id: string) => {
     const nextSession = sessionTradeIdsRef.current.filter(x => x !== id);
@@ -745,7 +790,19 @@ export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, 
         break;
       case 'trade':
         chain.run();
-        setTradePickerOpen(true);
+        setTradePicker({
+          placement: 'cursor',
+          pos: editor.state.selection.from,
+          includeReview: false,
+        });
+        break;
+      case 'trade-review':
+        chain.run();
+        setTradePicker({
+          placement: 'cursor',
+          pos: editor.state.selection.from,
+          includeReview: true,
+        });
         break;
       case 'image':
         chain.run();
@@ -965,9 +1022,19 @@ export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, 
               <button
                 type="button"
                 className={s.subDockBtn}
-                data-on={tradePickerOpen || undefined}
-                title="Link one or multiple trades (Hyperliquid & Stocks)"
-                onClick={() => setTradePickerOpen(v => !v)}
+                data-on={tradePicker !== null || undefined}
+                title="Insert trade card at cursor or pin to top"
+                onClick={() =>
+                  setTradePicker(prev =>
+                    prev
+                      ? null
+                      : {
+                          placement: proseBodyRef.current.trim() ? 'cursor' : 'top',
+                          pos: editor && !editor.isDestroyed ? editor.state.selection.from : null,
+                          includeReview: false,
+                        },
+                  )
+                }
               >
                 <Icon d={IC.link} size={16} />
                 <span className={s.subDockLabel}>{linkedIds.length > 0 ? `Trades (${linkedIds.length})` : 'Link trades'}</span>
@@ -1315,16 +1382,25 @@ export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, 
                 />
               )}
 
-              {tradePickerOpen && (
+              {tradePicker && (
                 <TradeLinkPicker
+                  modal
                   trades={trades}
                   linkedIds={linkedIds}
                   dS={dS}
+                  placement={tradePicker.placement}
+                  onPlacementChange={placement => setTradePicker(prev => (prev ? { ...prev, placement } : null))}
+                  includeReview={tradePicker.includeReview}
+                  onIncludeReviewChange={includeReview => setTradePicker(prev => (prev ? { ...prev, includeReview } : null))}
                   onApply={nextIds => {
-                    applyLinkedTradeIds(nextIds);
-                    setTradePickerOpen(false);
+                    if (tradePicker.placement === 'cursor') {
+                      insertInlineTrades(nextIds, tradePicker.pos, tradePicker.includeReview);
+                    } else {
+                      applyLinkedTradeIds(nextIds);
+                    }
+                    setTradePicker(null);
                   }}
-                  onClose={() => setTradePickerOpen(false)}
+                  onClose={() => setTradePicker(null)}
                 />
               )}
 

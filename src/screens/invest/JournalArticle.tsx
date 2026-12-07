@@ -752,21 +752,26 @@ export const JournalArticleBody = memo(function JournalArticleBody({
   onManageTrades?: () => void;
 }) {
   const blocks = useMemo(() => parseJournalBlocks(body), [body]);
-  const linkedIds = useMemo(() => extractLinkedTradeIds(body), [body]);
   if (!blocks.length) return <p className={s.subEmptyBody}>Nothing written yet.</p>;
 
-  const useGroupedTop = linkedIds.length > 1;
+  // Only trades pinned at the very top group into the session summary card;
+  // inline trades placed anywhere below stay standalone cards in place.
   let firstNonTradeIdx = blocks.findIndex(b => b.type !== 'trade');
   if (firstNonTradeIdx < 0) firstNonTradeIdx = blocks.length;
+  const leadingTradeIds = blocks
+    .slice(0, firstNonTradeIdx)
+    .filter((b): b is Extract<typeof b, { type: 'trade' }> => b.type === 'trade')
+    .map(b => b.tradeId);
+  const useGroupedTop = leadingTradeIds.length > 1;
 
   return (
     <div className={s.subBody}>
       {useGroupedTop && (
         <GroupedLinkedTradesCard
-          tradeIds={linkedIds}
+          tradeIds={leadingTradeIds}
           tradesById={tradesById}
           dS={dS}
-          defaultCollapsed={linkedIds.length > 4}
+          defaultCollapsed={leadingTradeIds.length > 4}
           onManage={onManageTrades}
         />
       )}

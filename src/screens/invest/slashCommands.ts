@@ -10,6 +10,7 @@ export type SlashCommandId =
   | 'quote'
   | 'divider'
   | 'trade'
+  | 'trade-review'
   | 'image'
   | 'maxie'
   | 'pretrade'
@@ -91,10 +92,18 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
   {
     id: 'trade',
     group: 'Trading & media',
-    title: 'Link trades',
-    description: 'Embed one or multiple Hyperliquid & Stock trades',
+    title: 'Trade card',
+    description: 'Insert a standalone trade card at your cursor',
     icon: 'link',
-    keywords: ['trade', 'link', 'hyperliquid', 'perp', 'stock', 'position', 'fill'],
+    keywords: ['trade', 'card', 'embed', 'single', 'link', 'hyperliquid', 'perp', 'stock', 'position', 'fill'],
+  },
+  {
+    id: 'trade-review',
+    group: 'Trading & media',
+    title: 'Trade + review',
+    description: 'Insert a trade card with a review block below',
+    icon: 'book',
+    keywords: ['trade', 'review', 'card', 'single', 'debrief', 'setup', 'lesson'],
   },
   {
     id: 'image',
@@ -147,6 +156,15 @@ export const SLASH_DEBRIEF_MD = [
   '## What I learned',
   '',
   '> ',
+].join('\n');
+
+export const SLASH_TRADE_REVIEW_MD = [
+  '### Trade review',
+  '',
+  '- **Setup / thesis:** ',
+  '- **Execution:** ',
+  '',
+  '> **Takeaway:** ',
 ].join('\n');
 
 /**

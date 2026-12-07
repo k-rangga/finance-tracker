@@ -67,6 +67,10 @@ export function TradeLinkPicker({
   onClose,
   saving = false,
   modal = false,
+  placement = 'top',
+  onPlacementChange,
+  includeReview = false,
+  onIncludeReviewChange,
 }: {
   trades: AnyTrade[];
   linkedIds: string[];
@@ -75,17 +79,21 @@ export function TradeLinkPicker({
   onClose: () => void;
   saving?: boolean;
   modal?: boolean;
+  placement?: 'cursor' | 'top';
+  onPlacementChange?: (next: 'cursor' | 'top') => void;
+  includeReview?: boolean;
+  onIncludeReviewChange?: (next: boolean) => void;
 }) {
   const [sourceFilter, setSourceFilter] = useState<'all' | Source>('all');
   const [query, setQuery] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
   const [rules, setRules] = useState<TradeFilterRule[]>([]);
   const [matchMode, setMatchMode] = useState<TradeFilterMatchMode>('all');
-  const [picked, setPicked] = useState<string[]>(() => linkedIds);
+  const [picked, setPicked] = useState<string[]>(() => (placement === 'cursor' ? [] : linkedIds));
 
   useEffect(() => {
-    setPicked(linkedIds);
-  }, [linkedIds]);
+    setPicked(placement === 'cursor' ? [] : linkedIds);
+  }, [linkedIds, placement]);
 
   const pickedSet = useMemo(() => new Set(picked), [picked]);
   const tickers = useMemo(() => distinctTickers(trades), [trades]);
@@ -179,14 +187,28 @@ export function TradeLinkPicker({
     >
       <div className={s.subPickerHead}>
         <div>
-          <strong style={{ fontSize: 14.5 }}>Link trades</strong>
+          <strong style={{ fontSize: 14.5 }}>{placement === 'cursor' ? 'Insert trade card' : 'Link trades'}</strong>
           <span className={s.caption} style={{ marginLeft: 8 }}>
-            Select one or multiple from Hyperliquid &amp; Stocks
+            {placement === 'cursor'
+              ? 'Drops each selected trade as its own card at your cursor'
+              : 'Pins trades to the top session summary'}
           </span>
         </div>
-        <button type="button" className={s.iconBtnSm} aria-label="Close trade picker" onClick={onClose}>
-          <Icon d={IC.close} size={15} />
-        </button>
+        <div className={s.subPickerHeadActions}>
+          {onPlacementChange && (
+            <div className={s.sxMiniSeg} role="group" aria-label="Trade card placement">
+              <button type="button" aria-pressed={placement === 'cursor'} onClick={() => onPlacementChange('cursor')}>
+                At cursor
+              </button>
+              <button type="button" aria-pressed={placement === 'top'} onClick={() => onPlacementChange('top')}>
+                Top summary
+              </button>
+            </div>
+          )}
+          <button type="button" className={s.iconBtnSm} aria-label="Close trade picker" onClick={onClose}>
+            <Icon d={IC.close} size={15} />
+          </button>
+        </div>
       </div>
 
       {/* Cohesive 32px pill toolbar: account segments + integrated search pill + ClickUp filter toggle */}
@@ -580,8 +602,24 @@ export function TradeLinkPicker({
 
       <div className={s.subPickerFoot}>
         <span className={s.caption}>
-          {picked.length === 0 ? 'None selected' : `${picked.length} ${picked.length === 1 ? 'trade' : 'trades'} linked`}
+          {placement === 'cursor'
+            ? picked.length === 0
+              ? 'Pick 1 or more trades'
+              : `${picked.length} ${picked.length === 1 ? 'card' : 'cards'} to insert`
+            : picked.length === 0
+              ? 'None selected'
+              : `${picked.length} ${picked.length === 1 ? 'trade' : 'trades'} linked`}
         </span>
+        {placement === 'cursor' && onIncludeReviewChange && (
+          <label className={s.subPickerReviewToggle}>
+            <input
+              type="checkbox"
+              checked={!!includeReview}
+              onChange={e => onIncludeReviewChange(e.target.checked)}
+            />
+            <span>Add review block below</span>
+          </label>
+        )}
         <span style={{ display: 'inline-flex', gap: 8, marginLeft: 'auto' }}>
           {picked.length > 0 && (
             <button type="button" className={s.textBtnSm} onClick={() => setPicked([])} disabled={saving}>
@@ -594,10 +632,16 @@ export function TradeLinkPicker({
           <button
             type="button"
             className={s.btnPrimarySm}
-            disabled={saving}
+            disabled={saving || (placement === 'cursor' && picked.length === 0)}
             onClick={() => onApply(picked)}
           >
-            {saving ? 'Saving…' : 'Apply links'}
+            {saving
+              ? 'Saving…'
+              : placement === 'cursor'
+                ? picked.length <= 1
+                  ? 'Insert card'
+                  : `Insert ${picked.length} cards`
+                : 'Apply links'}
           </button>
         </span>
       </div>

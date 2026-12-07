@@ -11674,6 +11674,26 @@ button.sxTile:active:not(:disabled),
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
+}
+.subPickerHeadActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.subPickerReviewToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+.subPickerReviewToggle input {
+  accent-color: var(--clay);
+  margin: 0;
 }
 .subPickerFoot {
   display: flex;
