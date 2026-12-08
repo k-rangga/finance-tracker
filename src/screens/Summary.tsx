@@ -1089,7 +1089,7 @@ function SpendingCard({
   onOpenCategory: (name: string) => void;
   onOpenCategories: () => void;
 }) {
-  const { short, settings } = useSettings();
+  const { short, full, settings } = useSettings();
   const [showBills, setShowBills] = useState(true);
   const [showEveryday, setShowEveryday] = useState(true);
   const [showProjected, setShowProjected] = useState(true);
@@ -1107,6 +1107,15 @@ function SpendingCard({
   }
   const hasFixed = fixedTotal > 0 || b.bills.length > 0 || b.cats.some(c => c.type === 'fixed' && c.spent > 0);
   const hasFutureBills = b.proj.billOn.some((v, i) => i > today && v > 0);
+  const effectiveBills = hasFixed ? showBills : true;
+  const catSpentAny = b.cats.some(c => c.spent > 0);
+  const catActiveTotal = sum(
+    b.cats
+      .filter(c => c.spent > 0 && ((c.type === 'fixed' && effectiveBills) || (c.type === 'variable' && showEveryday)))
+      .map(c => c.spent),
+  );
+  const catScopeWord =
+    hasFixed && showBills && !showEveryday ? 'in bills' : (!hasFixed || !showBills) && showEveryday ? 'everyday' : 'spent';
 
   const left = Math.max(0, b.budget - b.spent - b.fixedDue);
   const wkSplit = weekendSafeSplit(left, Math.max(1, cycle.daysLeft + 1), cycle.today.getDay(), b.proj.weekendRatio);
@@ -1205,6 +1214,11 @@ function SpendingCard({
             {wkSplit
               ? `Cap ${compactBarVal(wkdyCap, settings.currency)} / ${compactBarVal(wkndCap, settings.currency)}`
               : `Cap ${compactBarVal(b.safeDay, settings.currency)}/d`}
+          </span>
+        )}
+        {tab === 'category' && catSpentAny && (
+          <span className={s.sxCatTotal}>
+            Total <strong>{full(catActiveTotal)}</strong> {catScopeWord}
           </span>
         )}
       </div>
@@ -1575,7 +1589,18 @@ function DailyBars({
   );
 }
 
-type Cell = { name: string; value: number; color: string; tint: string; detail?: string; x: number; y: number; w: number; h: number };
+type Cell = {
+  name: string;
+  value: number;
+  color: string;
+  tint: string;
+  dimmed?: boolean;
+  detail?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+};
 
 /** Squarified treemap layout: rectangles close to square, biggest first. */
 function squarify(items: Omit<Cell, 'x' | 'y' | 'w' | 'h'>[], W: number, H: number): Cell[] {
@@ -1618,12 +1643,12 @@ function squarify(items: Omit<Cell, 'x' | 'y' | 'w' | 'h'>[], W: number, H: numb
   return out;
 }
 
-/** Whether a ceramic bento tile has comfortable room for its dot + label + value. */
-const labelFits = (w: number, h: number, name: string) => name.length * 7.2 + 34 <= w && w >= 68 && h >= 44;
+/** Whether a flush treemap tile has room for its category label and value. */
+const labelFits = (w: number, h: number) => w >= 68 && h >= 54;
 
 /**
- * Where it went (Soft Ceramic Bento Mosaic): calm paper-tinted bento tiles with rounded corners, breathing gaps,
- * dot accent, prominent values on larger tiles, and soft rounded legend chips for compact categories.
+ * Where it went (Seamless Proportional Treemap): flush gradient-washed tiles separated by crisp hairlines,
+ * dot accent, inline amounts + share inside tiles, and dim-in-place series filtering.
  */
 function WhereMap({
   cycle,
@@ -1645,11 +1670,12 @@ function WhereMap({
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [hover, setHover] = useState<Cell | null>(null);
   const W = useWidth(box);
-  const H = phone ? 236 : 292;
-  const cats = b.cats
-    .filter(c => c.spent > 0 && ((c.type === 'fixed' && showBills) || (c.type === 'variable' && showEveryday)))
-    .sort((x, y) => y.spent - x.spent);
+  const H = phone ? 224 : 216;
+  const cats = b.cats.filter(c => c.spent > 0).sort((x, y) => y.spent - x.spent);
   const rawTotal = sum(cats.map(c => c.spent));
+  const isCatActive = (c: Budget['cats'][number]) =>
+    (c.type === 'fixed' && showBills) || (c.type === 'variable' && showEveryday);
+
   // Keep tiles readable: up to 6 main tiles, folding tiny tail slices (<3.5% beyond top 4) into Other when 2+ exist.
   const cut = cats.findIndex((c, i) => i >= 6 || (i >= 4 && rawTotal > 0 && c.spent / rawTotal < 0.035 && cats.length - i >= 2));
   const splitAt = cut === -1 ? cats.length : cut;
@@ -1657,7 +1683,7 @@ function WhereMap({
   const restCats = cats.slice(splitAt);
   const rest = sum(restCats.map(c => c.spent));
   const items: Omit<Cell, 'x' | 'y' | 'w' | 'h'>[] = [
-    ...main.map(c => ({ name: c.name, value: c.spent, color: c.color, tint: c.tint })),
+    ...main.map(c => ({ name: c.name, value: c.spent, color: c.color, tint: c.tint, dimmed: !isCatActive(c) })),
     ...(rest > 0
       ? [
           {
@@ -1665,6 +1691,7 @@ function WhereMap({
             value: rest,
             color: 'var(--category-other)',
             tint: 'var(--surface-100)',
+            dimmed: !restCats.some(isCatActive),
             detail: restCats.map(c => c.name).join(', '),
           },
         ]
@@ -1676,32 +1703,30 @@ function WhereMap({
     const p = Math.round((v / total) * 100);
     return p < 1 ? '<1%' : `${p}%`;
   };
-  // Soft 5px bento spacing between rounded ceramic tiles.
+  // Flush zero-gap coordinates so tiles meet cleanly along 0.5px hairlines.
   const laid = cells.map(c => {
     const x0 = Math.round(c.x);
     const y0 = Math.round(c.y);
     const x1 = Math.round(c.x + c.w);
     const y1 = Math.round(c.y + c.h);
-    const w = Math.max(0, x1 - x0 - 5);
-    const h = Math.max(0, y1 - y0 - 5);
-    return { ...c, x: x0 + 2, y: y0 + 2, w, h, label: labelFits(w, h, c.name), roomy: w >= 120 && h >= 74 };
+    const w = Math.max(0, x1 - x0);
+    const h = Math.max(0, y1 - y0);
+    return {
+      ...c,
+      x: x0,
+      y: y0,
+      w,
+      h,
+      label: labelFits(w, h),
+      compact: w < 140 || h < 92,
+      fullAmt: w >= 165 && h >= 88,
+    };
   });
   const unlabelled = laid.filter(c => !c.label);
   const openCell = (name: string) => (name === 'Other' ? onOpenCategories() : onOpenCategory(name));
-  const scopeWord = showBills && !showEveryday ? 'in bills' : !showBills && showEveryday ? 'everyday' : 'spent';
   return (
     <>
-      {total > 0 && (
-        <span className={s.caption}>
-          {full(total)} {scopeWord}
-        </span>
-      )}
-      {!showBills && !showEveryday ? (
-        <div className={s.mxEmptyInline}>
-          <Logo size={28} mood="curious" interactive cheer="Pick a series!" />
-          <span>Toggle Bills or Everyday above to view categories.</span>
-        </div>
-      ) : total === 0 ? (
+      {total === 0 ? (
         <div className={s.mxEmptyInline}>
           <Logo size={28} mood="curious" interactive cheer="Fresh cycle!" />
           <span>Nothing spent yet — clean slate for this cycle.</span>
@@ -1715,6 +1740,8 @@ function WhereMap({
                   key={c.name}
                   type="button"
                   className={s.sxTmCell}
+                  data-dimmed={c.dimmed || undefined}
+                  data-compact={c.compact || undefined}
                   onClick={() => openCell(c.name)}
                   onMouseEnter={() => setHover(c)}
                   onFocus={() => setHover(c)}
@@ -1726,7 +1753,6 @@ function WhereMap({
                       top: c.y,
                       width: c.w,
                       height: c.h,
-                      background: c.tint,
                       '--tm-color': c.color,
                     } as CSSProperties
                   }
@@ -1737,16 +1763,10 @@ function WhereMap({
                         <span className={s.sxTmDot} style={{ background: c.color }} aria-hidden="true" />
                         <span className={s.sxTmName}>{c.name}</span>
                       </span>
-                      {c.roomy ? (
-                        <span className={s.sxTmMeta}>
-                          <span className={s.sxTmVal}>{short(c.value)}</span>
-                          <span className={s.sxTmPct}>{pct(c.value)}</span>
-                        </span>
-                      ) : (
-                        <span className={s.sxTmPct}>
-                          {c.w >= 115 ? `${short(c.value)} (${pct(c.value)})` : pct(c.value)}
-                        </span>
-                      )}
+                      <span className={s.sxTmMeta}>
+                        <span className={s.sxTmVal}>{c.fullAmt ? full(c.value) : short(c.value)}</span>
+                        <span className={s.sxTmPct}>{pct(c.value)}</span>
+                      </span>
                     </>
                   )}
                 </button>
@@ -1771,7 +1791,14 @@ function WhereMap({
           {unlabelled.length > 0 && (
             <div className={s.sxTmFoot}>
               {unlabelled.map(p => (
-                <button key={p.name} type="button" className={s.sxTmKey} onClick={() => openCell(p.name)} title={p.detail ? `${full(p.value)} — ${p.detail}` : full(p.value)}>
+                <button
+                  key={p.name}
+                  type="button"
+                  className={s.sxTmKey}
+                  data-dimmed={p.dimmed || undefined}
+                  onClick={() => openCell(p.name)}
+                  title={p.detail ? `${full(p.value)} — ${p.detail}` : full(p.value)}
+                >
                   <span className={s.sxLegendDot} style={{ background: p.color }} />
                   <span>{p.name}</span>
                   <span style={{ color: C.textMuted }}>{short(p.value)} ({pct(p.value)})</span>
