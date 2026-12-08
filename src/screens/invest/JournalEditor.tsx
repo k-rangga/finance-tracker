@@ -1152,12 +1152,12 @@ export function JournalEditor({ initial, isNew = false, trades, tradesById, dS, 
                 <div className={s.subCoverWrap}>
                   <JournalImage src={coverPath} storagePath={coverStorage} alt="Cover" className={s.subCoverImg} />
                   <div className={s.subCoverControls}>
-                    <button type="button" className={s.btnOutlineSm} onClick={() => setCoverPickerOpen(v => !v)}>
+                    <button type="button" className={s.subCoverGlassBtn} onClick={() => setCoverPickerOpen(v => !v)}>
                       Change
                     </button>
                     <button
                       type="button"
-                      className={s.btnOutlineSm}
+                      className={s.subCoverGlassBtn}
                       onClick={() => {
                         markDirty();
                         setCoverPath(null);

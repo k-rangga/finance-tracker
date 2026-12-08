@@ -11313,11 +11313,49 @@ button.sxTile:active:not(:disabled),
   top: 10px;
   right: 10px;
   display: flex;
-  gap: 6px;
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  backdrop-filter: blur(6px);
-  padding: 4px;
+  gap: 2px;
+  background: rgba(18, 16, 14, 0.34);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+  padding: 3px;
   border-radius: 999px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-2px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.subCoverWrap:hover .subCoverControls,
+.subCoverWrap:focus-within .subCoverControls {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+@media (hover: none) {
+  .subCoverControls {
+    opacity: 0.9;
+    pointer-events: auto;
+    transform: none;
+  }
+}
+.subCoverGlassBtn {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.subCoverGlassBtn:hover,
+.subCoverGlassBtn:focus-visible {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
 }
 .subCoverAddRow {
   display: flex;
@@ -12419,13 +12457,34 @@ button.sxTile:active:not(:disabled),
   width: 28px;
   height: 28px;
   border-radius: 999px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  color: var(--ink);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(18, 16, 14, 0.36);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  color: rgba(255, 255, 255, 0.92);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.subEditorFigureImgWrap:hover .subNodeRemoveBtn,
+.subEditorFigureImgWrap:focus-within .subNodeRemoveBtn {
+  opacity: 1;
+  pointer-events: auto;
+}
+.subNodeRemoveBtn:hover,
+.subNodeRemoveBtn:focus-visible {
+  background: rgba(18, 16, 14, 0.56);
+  color: #fff;
+}
+@media (hover: none) {
+  .subNodeRemoveBtn {
+    opacity: 0.9;
+    pointer-events: auto;
+  }
 }
 .subCaptionInput {
   border: none;
