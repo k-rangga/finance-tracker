@@ -29,7 +29,21 @@ import { useLiveAtmosphere } from '../lib/useAtmosphere';
 import type { FortAssetsAlert, ImpulseSummary, LifestyleCreepSignal, WealthSnapshot } from '../lib/wealth';
 
 type TxPatch = Pick<ActivityFilter, 'range'> & Partial<ActivityFilter>;
-type ChartScope = 'all' | 'variable';
+
+/** Nice linear Y-axis ticks and headroom max for the daily bar chart. */
+function computeDailyScale(rawMax: number): { maxVal: number; ticks: number[] } {
+  if (rawMax <= 0) return { maxVal: 1, ticks: [] };
+  const base = 10 ** Math.floor(Math.log10(rawMax));
+  const candidates = [0.25, 0.5, 1, 2, 2.5, 5, 10].map(m => m * base);
+  const step = candidates.find(s => Math.floor((rawMax * 1.02) / s) <= 3) ?? candidates[candidates.length - 1];
+  const ticks: number[] = [];
+  for (let v = step; v <= rawMax * 1.04 && ticks.length < 4; v += step) {
+    ticks.push(v);
+  }
+  const topTick = ticks[ticks.length - 1] ?? rawMax;
+  const maxVal = Math.max(rawMax * 1.18, topTick * 1.16, 1);
+  return { maxVal, ticks };
+}
 
 /** Ultra-compact bar chart value label (e.g. `807k`, `2,9M`, `$450`) so narrow bars never collide. */
 function compactBarVal(v: number, currency: 'IDR' | 'USD'): string {
@@ -103,7 +117,6 @@ export function Summary({
   const todayISO = toISO(cycle.today);
   const storyKey = `moneyTracker.storySeen.${todayISO}`;
   const [storyOpen, setStoryOpen] = useState(false);
-  const [chartScope, setChartScope] = useState<ChartScope>('all');
   const [spendTab, setSpendTab] = useState<'day' | 'category'>('day');
 
   // Defer 3D valley warm-up until browser idle after boot completes so initial startup stays snappy.
@@ -192,8 +205,6 @@ export function Summary({
         onTabChange={setSpendTab}
         cycle={cycle}
         budget={b}
-        scope={chartScope}
-        onScopeChange={setChartScope}
         onOpenDay={iso => onShowTransactions({ range: 'custom', from: iso, to: iso })}
         onOpenCategory={onOpenCategory}
         onOpenCategories={onOpenCategories}
@@ -504,12 +515,33 @@ function MaxieGreeting({
 
 // ---- shared bits ----
 
-/** A chart card: serif title, optional right header figure and subtitle, and the chart. */
-function ChartCard({ id, title, right, sub, children, wide, hero }: { id?: string; title: string; right?: ReactNode; sub?: ReactNode; children: ReactNode; wide?: boolean; hero?: boolean }) {
+/** A chart card: serif title, optional inline metadata, right header control, subtitle, and body. */
+function ChartCard({
+  id,
+  title,
+  titleMeta,
+  right,
+  sub,
+  children,
+  wide,
+  hero,
+}: {
+  id?: string;
+  title: string;
+  titleMeta?: ReactNode;
+  right?: ReactNode;
+  sub?: ReactNode;
+  children: ReactNode;
+  wide?: boolean;
+  hero?: boolean;
+}) {
   return (
     <section id={id} className={s.sxChartCard} data-wide={wide || undefined} data-hero={hero || undefined} aria-label={title}>
       <div className={s.sxChartHead}>
-        <h2 className={s.sxChartTitle}>{title}</h2>
+        <div className={s.sxChartTitleGroup}>
+          <h2 className={s.sxChartTitle}>{title}</h2>
+          {titleMeta}
+        </div>
         {right != null && <span className={s.sxChartRight}>{right}</span>}
       </div>
       {sub != null && <span className={s.sxChartSub}>{sub}</span>}
@@ -1036,23 +1068,15 @@ function Tiles({ budget: b, onSavings, onBills }: { budget: Budget; onSavings: (
   );
 }
 
-/** Bills sit at the bottom of a day's bar in a lighter terracotta, everyday spending in full clay above it. */
-const FIXED_BAR = 'color-mix(in srgb, var(--category-1) 55%, white)';
-function dayBarFill(total: number, fixed: number) {
-  if (fixed <= 0) return 'var(--category-1)';
-  if (fixed >= total) return FIXED_BAR;
-  const p = Math.round((fixed / total) * 1000) / 10;
-  return `linear-gradient(to top, ${FIXED_BAR} 0 ${p}%, var(--category-1) ${p}% 100%)`;
-}
+/** Bills sit at the bottom of a day's bar in soft peach, everyday spending in full clay above it. */
+const FIXED_BAR = 'color-mix(in srgb, var(--category-1) 52%, white)';
 
-/** Unified Spending card combining By day bars and By category treemap under one scope toggle. */
+/** Unified Spending card combining By day bars and By category treemap under interactive legend filters. */
 function SpendingCard({
   tab,
   onTabChange,
   cycle,
   budget: b,
-  scope,
-  onScopeChange,
   onOpenDay,
   onOpenCategory,
   onOpenCategories,
@@ -1061,70 +1085,146 @@ function SpendingCard({
   onTabChange: (t: 'day' | 'category') => void;
   cycle: Cycle;
   budget: Budget;
-  scope: ChartScope;
-  onScopeChange: (v: ChartScope) => void;
   onOpenDay: (iso: string) => void;
   onOpenCategory: (name: string) => void;
   onOpenCategories: () => void;
 }) {
-  const { settings } = useSettings();
-  const hasFixed = b.cats.some(c => c.type === 'fixed' && c.spent > 0) || b.bills.length > 0;
-  const hasVar = b.cats.some(c => c.type === 'variable' && c.spent > 0);
-  const showScope = tab === 'day' ? hasFixed : hasFixed && hasVar;
+  const { short, settings } = useSettings();
+  const [showBills, setShowBills] = useState(true);
+  const [showEveryday, setShowEveryday] = useState(true);
+  const [showProjected, setShowProjected] = useState(true);
+
+  const days = cycle.cycleDays;
+  const today = Math.min(cycle.dayIdx, days - 1);
+  let fixedTotal = 0;
+  let everydayTotal = 0;
+  for (const t of b.txs) {
+    const cat = categoryByName(t.cat);
+    if (t.offset >= 0 && t.offset <= today && cat && !t.isIncome && !t.isTransfer) {
+      if (t.isBill) fixedTotal += t.net;
+      else everydayTotal += t.net;
+    }
+  }
+  const hasFixed = fixedTotal > 0 || b.bills.length > 0 || b.cats.some(c => c.type === 'fixed' && c.spent > 0);
+  const hasFutureBills = b.proj.billOn.some((v, i) => i > today && v > 0);
+
+  const left = Math.max(0, b.budget - b.spent - b.fixedDue);
+  const wkSplit = weekendSafeSplit(left, Math.max(1, cycle.daysLeft + 1), cycle.today.getDay(), b.proj.weekendRatio);
+  const wkdyCap = wkSplit ? wkSplit.weekdaySafe : b.safeDay;
+  const wkndCap = wkSplit ? wkSplit.weekendSafe : b.safeDay;
+  const showCap = tab === 'day' && (showBills || showEveryday) && (wkdyCap > 0 || wkndCap > 0);
 
   return (
     <ChartCard
       title="Spending"
       wide
+      titleMeta={
+        <span className={s.sxSpendDateSpan}>
+          {dayMonth(cycle.start)} – {dayMonth(cycle.today)}
+        </span>
+      }
       right={
-        <div className={s.sxSpendControls}>
-          <div className={s.sxMiniSeg} role="tablist" aria-label="Spending view">
-            {([
-              ['day', 'By day'],
-              ['category', 'By category'],
-            ] as const).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                role="tab"
-                aria-selected={tab === k}
-                aria-pressed={tab === k}
-                onClick={() => {
-                  haptic('tick', settings.quietMode);
-                  onTabChange(k);
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {showScope && (
-            <div className={s.sxMiniSeg} role="group" aria-label="Spending scope">
-              {(['all', 'variable'] as const).map(v => (
-                <button
-                  key={v}
-                  type="button"
-                  aria-pressed={scope === v}
-                  onClick={() => {
-                    haptic('tick', settings.quietMode);
-                    onScopeChange(v);
-                  }}
-                >
-                  {v === 'all' ? 'All' : 'Everyday'}
-                </button>
-              ))}
-            </div>
-          )}
+        <div className={s.sxMiniSeg} role="tablist" aria-label="Spending view">
+          {([
+            ['day', 'By day'],
+            ['category', 'By category'],
+          ] as const).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={tab === k}
+              aria-pressed={tab === k}
+              onClick={() => {
+                haptic('tick', settings.quietMode);
+                onTabChange(k);
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       }
     >
+      <div className={s.sxSpendFilterRow}>
+        <div className={s.sxSpendFilterPills} role="group" aria-label="Spending series filter">
+          {hasFixed && (
+            <button
+              type="button"
+              className={s.sxFilterPill}
+              aria-pressed={showBills}
+              onClick={() => {
+                haptic('tick', settings.quietMode);
+                setShowBills(v => !v);
+              }}
+            >
+              <span className={s.sxFilterSwatch} style={{ background: FIXED_BAR }} aria-hidden="true" />
+              <span>
+                Bills <strong>{short(fixedTotal)}</strong>
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={s.sxFilterPill}
+            aria-pressed={showEveryday}
+            onClick={() => {
+              haptic('tick', settings.quietMode);
+              setShowEveryday(v => !v);
+            }}
+          >
+            <span className={s.sxFilterSwatch} style={{ background: 'var(--category-1)' }} aria-hidden="true" />
+            <span>
+              Everyday <strong>{short(everydayTotal)}</strong>
+            </span>
+          </button>
+          {tab === 'day' && hasFutureBills && (
+            <button
+              type="button"
+              className={s.sxFilterPill}
+              aria-pressed={showProjected}
+              onClick={() => {
+                haptic('tick', settings.quietMode);
+                setShowProjected(v => !v);
+              }}
+            >
+              <span className={`${s.sxFilterSwatch} ${s.sxFilterSwatchProj}`} aria-hidden="true" />
+              <span>Projected</span>
+            </button>
+          )}
+        </div>
+        {showCap && (
+          <span
+            className={s.sxCapCaption}
+            title={
+              wkSplit
+                ? `Safe cap: ${short(wkdyCap)} weekdays, ${short(wkndCap)} weekends`
+                : `Safe cap: ${short(b.safeDay)} a day`
+            }
+          >
+            {wkSplit
+              ? `Cap ${compactBarVal(wkdyCap, settings.currency)} / ${compactBarVal(wkndCap, settings.currency)}`
+              : `Cap ${compactBarVal(b.safeDay, settings.currency)}/d`}
+          </span>
+        )}
+      </div>
       {tab === 'day' ? (
-        <DailyBars cycle={cycle} budget={b} scope={scope} onOpenDay={onOpenDay} />
+        <DailyBars
+          cycle={cycle}
+          budget={b}
+          showBills={hasFixed && showBills}
+          showEveryday={showEveryday}
+          showProjected={showProjected}
+          wkdyCap={wkdyCap}
+          wkndCap={wkndCap}
+          onOpenDay={onOpenDay}
+        />
       ) : (
         <WhereMap
           cycle={cycle}
           budget={b}
-          scope={scope}
+          showBills={hasFixed ? showBills : true}
+          showEveryday={showEveryday}
           onOpenCategory={onOpenCategory}
           onOpenCategories={onOpenCategories}
         />
@@ -1134,319 +1234,324 @@ function SpendingCard({
 }
 
 /**
- * By day (Maxie DailyBarChart): solid past bars + hatched projected bars for upcoming fixed bills only,
- * stepped weekday/weekend safe-cap reference line, peak labels, and tap-to-inspect day activity.
+ * By day (Compact Stacked Bar Chart): fixed-height selected-day readout strip, linear Y-axis gridlines,
+ * stacked Bills + Everyday + hatched Projected segments, knockout-stroked stepped safe-cap path, and
+ * grid-aligned cycle start / today / payday axis.
  */
 function DailyBars({
   cycle,
   budget: b,
-  scope,
+  showBills,
+  showEveryday,
+  showProjected,
+  wkdyCap,
+  wkndCap,
   onOpenDay,
 }: {
   cycle: Cycle;
   budget: Budget;
-  scope: ChartScope;
+  showBills: boolean;
+  showEveryday: boolean;
+  showProjected: boolean;
+  wkdyCap: number;
+  wkndCap: number;
   onOpenDay: (iso: string) => void;
 }) {
   const { short, full, settings } = useSettings();
   const phone = useIsPhone();
-  const [hover, setHover] = useState<number | null>(null);
-  const [picked, setPicked] = useState<number | null>(null);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const cycleStartISO = toISO(cycle.start);
+  useEffect(() => {
+    setSelectedIdx(null);
+    setHoverIdx(null);
+  }, [cycleStartISO]);
+
   const days = cycle.cycleDays;
   const today = Math.min(cycle.dayIdx, days - 1);
 
-  // Past bills and everyday spending per day.
   const fixedDay = new Array<number>(days).fill(0);
   const varDay = new Array<number>(days).fill(0);
-  const catsByDay: Record<string, number>[] = Array.from({ length: days }, () => ({}));
+  const billCats: Record<string, number>[] = Array.from({ length: days }, () => ({}));
   const everydayCats: Record<string, number>[] = Array.from({ length: days }, () => ({}));
   for (const t of b.txs) {
     const cat = categoryByName(t.cat);
     if (t.offset >= 0 && t.offset < days && cat && !t.isIncome && !t.isTransfer) {
-      if (t.isBill) fixedDay[t.offset] += t.net;
-      else {
+      if (t.isBill) {
+        fixedDay[t.offset] += t.net;
+        billCats[t.offset][t.cat] = (billCats[t.offset][t.cat] ?? 0) + t.net;
+      } else {
         varDay[t.offset] += t.net;
         everydayCats[t.offset][t.cat] = (everydayCats[t.offset][t.cat] ?? 0) + t.net;
       }
-      if (scope === 'all' || !t.isBill) catsByDay[t.offset][t.cat] = (catsByDay[t.offset][t.cat] ?? 0) + t.net;
     }
   }
-  const hasFixed = fixedDay.slice(0, today + 1).some(v => v > 0) || b.bills.length > 0;
-  const activeScope = hasFixed ? scope : 'all';
 
-  // Full-cycle bar values: solid actuals up to today; future hatched bars are strictly for upcoming fixed bills.
-  const actualPerDay = activeScope === 'variable' ? varDay : varDay.map((v, i) => v + fixedDay[i]);
-  const projBillOn = activeScope === 'all' ? b.proj.billOn : new Array<number>(days).fill(0);
-  const hasFutureBills = projBillOn.some((v, i) => i > today && v > 0);
-  const allBarVals = Array.from({ length: days }, (_, i) => (i <= today ? actualPerDay[i] : (projBillOn[i] ?? 0)));
-  const sofar = actualPerDay.slice(0, today + 1);
+  const projBillOn = b.proj.billOn;
+  const bVal = (i: number) => (i <= today && showBills ? fixedDay[i] : 0);
+  const eVal = (i: number) => (i <= today && showEveryday ? varDay[i] : 0);
+  const pVal = (i: number) => (i > today && showProjected ? (projBillOn[i] ?? 0) : 0);
+  const visTotal = (i: number) => bVal(i) + eVal(i) + pVal(i);
 
-  // Zero-spend means no everyday spending, whichever view: a bill-only day still counts.
-  const zeroDays = varDay.slice(0, today + 1).filter(v => v === 0).length;
-  const total = sum(sofar);
-  const fixedTotal = sum(fixedDay.slice(0, today + 1));
-  const avg = sum(varDay.slice(0, today + 1)) / Math.max(1, cycle.dayN);
+  const visibleVals = Array.from({ length: days }, (_, i) => visTotal(i));
+  const pastTotal = sum(visibleVals.slice(0, today + 1));
 
-  // Weekday vs. weekend safe daily cap for remaining room (shown on the stepped line).
-  const left = Math.max(0, b.budget - b.spent - b.fixedDue);
-  const wkSplit = weekendSafeSplit(left, Math.max(1, cycle.daysLeft + 1), cycle.today.getDay(), b.proj.weekendRatio);
-  const wkdyCap = wkSplit ? wkSplit.weekdaySafe : b.safeDay;
-  const wkndCap = wkSplit ? wkSplit.weekendSafe : b.safeDay;
   const capForOffset = (i: number) => {
     const dow = cycle.dateOf(i).getDay();
     return dow === 0 || dow === 6 ? wkndCap : wkdyCap;
   };
+  const showCapLine = (showBills || showEveryday) && (wkdyCap > 0 || wkndCap > 0);
+  const rawMax = Math.max(...visibleVals, showCapLine ? Math.max(wkdyCap, wkndCap) : 0, 0);
+  const { maxVal, ticks } = computeDailyScale(rawMax);
 
-  // Chart Y-scale with generous top headroom so compact value labels sit cleanly above every bar.
-  const maxBar = Math.max(...allBarVals, wkndCap, avg, 0);
-  const top = Math.max(maxBar * 1.24, 1);
-
-  // Select non-colliding peak labels across past days AND upcoming fixed bill spikes.
-  const labelled = new Set<number>();
-  const minGap = phone ? 4 : 3;
-  const canPlace = (idx: number) => [...labelled].every(other => Math.abs(other - idx) >= minGap);
-
-  const pastPeaks = sofar
-    .map((v, i) => ({ v, i }))
-    .filter(x => x.v > 0)
-    .sort((x, y) => y.v - x.v);
-  let pastAdded = 0;
-  for (const p of pastPeaks) {
-    if (pastAdded >= (phone ? 2 : 3)) break;
-    if (!canPlace(p.i)) continue;
-    labelled.add(p.i);
-    pastAdded++;
-  }
-  if (activeScope === 'all') {
-    const futureBillPeaks = projBillOn
-      .map((v, i) => ({ v, i }))
-      .filter(x => x.i > today && x.v > 0)
-      .sort((x, y) => y.v - x.v);
-    let futAdded = 0;
-    for (const p of futureBillPeaks) {
-      if (futAdded >= (phone ? 1 : 2)) break;
-      if (!canPlace(p.i)) continue;
-      labelled.add(p.i);
-      futAdded++;
+  // Default selected day: peak visible past day, falling back to peak projected bill day or today.
+  const defaultSelectedIdx = (() => {
+    let bestIdx = today;
+    let bestVal = 0;
+    for (let i = 0; i <= today; i++) {
+      const v = visibleVals[i];
+      if (v > bestVal) {
+        bestVal = v;
+        bestIdx = i;
+      }
     }
-  }
-
-  // Stepped safe-cap SVG polyline across all cycle days (steps up neatly on Sat/Sun).
-  const stepPoints = (() => {
-    if (wkdyCap <= 0 && wkndCap <= 0) return '';
-    const pts: string[] = [];
-    for (let i = 0; i < days; i++) {
-      const x0 = (i / days) * 100;
-      const x1 = ((i + 1) / days) * 100;
-      const yPct = Math.max(4, Math.min(96, 100 - (capForOffset(i) / top) * 100));
-      pts.push(`${x0.toFixed(2)},${yPct.toFixed(2)}`, `${x1.toFixed(2)},${yPct.toFixed(2)}`);
+    if (bestVal > 0) return bestIdx;
+    for (let i = today + 1; i < days; i++) {
+      const v = visibleVals[i];
+      if (v > bestVal) {
+        bestVal = v;
+        bestIdx = i;
+      }
     }
-    return pts.join(' ');
+    return bestVal > 0 ? bestIdx : today;
   })();
 
-  // A spike: a day over 2.5× the everyday average, named by its two biggest categories.
-  const varSofar = varDay.slice(0, today + 1);
-  const spikeIdx = varSofar.reduce((m, v, i) => (v > (varSofar[m] ?? 0) ? i : m), 0);
-  const spike = varSofar[spikeIdx] > avg * 2.5 && cycle.dayN >= 5 ? spikeIdx : null;
-  const spikeText = (() => {
-    if (spike == null) return '';
-    const cats = Object.entries(everydayCats[spike]).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([c]) => c);
-    return `${dayMonth(cycle.dateOf(spike))}: ${cats.length === 2 ? `${cats[0]} and ${cats[1].toLowerCase()}` : cats[0]}, ${short(varSofar[spike])}`;
+  const isPickValid = (idx: number | null) => idx != null && idx >= 0 && idx < days && (idx <= today || pVal(idx) > 0);
+  const activeIdx = hoverIdx != null && isPickValid(hoverIdx) ? hoverIdx : isPickValid(selectedIdx) ? selectedIdx! : defaultSelectedIdx;
+
+  // Peak future projected bill day so we keep value labels calm (only active day + peak projected day).
+  const peakProjIdx = (() => {
+    if (!showProjected) return null;
+    let bestIdx: number | null = null;
+    let bestVal = 0;
+    for (let i = today + 1; i < days; i++) {
+      const pv = pVal(i);
+      if (pv > bestVal) {
+        bestVal = pv;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  })();
+
+  // Continuous stepped SVG safe-cap path rendered above bars with a surface knockout stroke.
+  const stepPathD = (() => {
+    if (!showCapLine) return '';
+    const cmds: string[] = [];
+    for (let i = 0; i < days; i++) {
+      const x0 = ((i / days) * 100).toFixed(2);
+      const x1 = (((i + 1) / days) * 100).toFixed(2);
+      const y = Math.max(4, Math.min(96, 100 - (capForOffset(i) / maxVal) * 100)).toFixed(2);
+      cmds.push(i === 0 ? `M ${x0} ${y}` : `L ${x0} ${y}`);
+      cmds.push(`L ${x1} ${y}`);
+    }
+    return cmds.join(' ');
   })();
 
   const billsOnFutureDay = (i: number) =>
     b.bills.filter(bl => billLandingDay(cycle.offsetOf(bl.date), today, days) === i).map(bl => tidyName(bl.title));
 
-  const isInspectable = (idx: number | null) =>
-    idx != null && idx >= 0 && idx < days && (idx <= today || (projBillOn[idx] ?? 0) > 0);
-  const shown = isInspectable(hover) ? hover : isInspectable(picked) ? picked : null;
-  const tipPct = shown != null ? Math.min(86, Math.max(14, ((shown + 0.5) / Math.max(1, days)) * 100)) : 50;
-  const pickedTopCat =
-    picked != null && picked <= today ? Object.entries(catsByDay[picked]).sort((x, y) => y[1] - x[1])[0]?.[0] : undefined;
+  const activeIsPast = activeIdx <= today;
+  const activeBills = bVal(activeIdx);
+  const activeEveryday = eVal(activeIdx);
+  const activeProj = pVal(activeIdx);
+  const activeTotal = activeBills + activeEveryday + activeProj;
+  const activeDotStyle: CSSProperties = !activeIsPast
+    ? { background: FIXED_BAR, opacity: 0.78 }
+    : activeEveryday > 0
+      ? { background: 'var(--category-1)' }
+      : activeBills > 0
+        ? { background: FIXED_BAR }
+        : { background: 'var(--text-faint)' };
 
-  // Mid-cycle axis date markers matching the proposed chart layout.
-  const midIdx1 = days >= 18 ? Math.min(days - 4, Math.max(today + 3, Math.round(days * 0.35))) : null;
-  const midIdx2 = days >= 22 ? Math.min(days - 3, Math.round(days * 0.68)) : null;
+  const activeDesc = (() => {
+    if (!activeIsPast) {
+      const names = billsOnFutureDay(activeIdx);
+      return names.length > 0 ? names.join(', ') : 'Scheduled bills';
+    }
+    if (activeTotal <= 0) return 'No spending';
+    const combined: Record<string, number> = {};
+    if (showBills) {
+      for (const [k, v] of Object.entries(billCats[activeIdx])) combined[k] = (combined[k] ?? 0) + v;
+    }
+    if (showEveryday) {
+      for (const [k, v] of Object.entries(everydayCats[activeIdx])) combined[k] = (combined[k] ?? 0) + v;
+    }
+    const cats = Object.entries(combined)
+      .sort((x, y) => y[1] - x[1])
+      .slice(0, 3)
+      .map(([c]) => c);
+    return cats.length > 0 ? cats.join(', ') : 'Spending';
+  })();
 
-  const safeCapLabel = wkSplit
-    ? phone
-      ? `Safe cap: ${compactBarVal(wkdyCap, settings.currency)} wkdy, ${compactBarVal(wkndCap, settings.currency)} wknd`
-      : `Safe cap: ${short(wkdyCap)} weekdays, ${short(wkndCap)} weekends`
-    : `Safe cap: ${short(b.safeDay)} a day`;
+  // Position Today directly under today's column with edge guards so start/today/payday never collide.
+  const todayPct = ((today + 0.5) / Math.max(1, days)) * 100;
+  const nearStart = todayPct < (phone ? 22 : 16);
+  const nearEnd = cycle.daysLeft > 0 && todayPct > (phone ? 74 : 80);
+  const todayAnchorStyle: CSSProperties = nearStart
+    ? { left: 0 }
+    : nearEnd
+      ? { right: 0 }
+      : { left: `${todayPct.toFixed(2)}%`, transform: 'translateX(-50%)' };
 
-  const safeCapBottomPct = Math.min(88, Math.max(8, (Math.max(wkdyCap, wkndCap) / top) * 100));
+  const safeCapSummary =
+    wkdyCap > 0 || wkndCap > 0
+      ? `Safe cap ${short(wkdyCap)} weekdays, ${short(wkndCap)} weekends`
+      : '';
 
   return (
     <>
-      <div className={s.sxDayMetaLine}>
-        <span className={s.caption}>
-          {dayMonth(cycle.start)} – {dayMonth(cycle.today)}
-          {zeroDays > 0 ? ` · ${zeroDays} zero-spend` : ''}
-        </span>
-        <span className={s.sxDayLegend}>
-          {activeScope === 'all' && hasFixed && (
-            <span>
-              <i style={{ background: FIXED_BAR }} aria-hidden="true" />
-              Bills {short(fixedTotal)}
-            </span>
-          )}
-          <span>
-            <i style={{ background: 'var(--category-1)' }} aria-hidden="true" />
-            Everyday {short(total - (activeScope === 'all' ? fixedTotal : 0))}
+      <div className={s.sxDayReadout} aria-live="polite">
+        <div className={s.sxDayReadoutLeft}>
+          <span className={s.sxDayReadoutDot} style={activeDotStyle} aria-hidden="true" />
+          <span className={s.sxDayReadoutDate}>
+            {!activeIsPast ? `Projected · ${dayMonth(cycle.dateOf(activeIdx))}` : dayMonth(cycle.dateOf(activeIdx))}
           </span>
-          {activeScope === 'all' && hasFutureBills && (
-            <span>
-              <i className={s.sxProjLegendSwatch} aria-hidden="true" />
-              Projected bills
-            </span>
-          )}
-        </span>
+          <span aria-hidden="true">·</span>
+          <span className={s.sxDayReadoutDesc} title={activeDesc}>
+            {activeDesc}
+          </span>
+        </div>
+        {activeIsPast ? (
+          <button
+            type="button"
+            className={s.sxDayReadoutAmtBtn}
+            onClick={() => {
+              haptic('tick', settings.quietMode);
+              onOpenDay(toISO(cycle.dateOf(activeIdx)));
+            }}
+            aria-label={`See transactions on ${dayMonth(cycle.dateOf(activeIdx))}, ${full(activeTotal)}`}
+          >
+            <span>{short(activeTotal)}</span>
+            <Icon d={IC.arrowRight} size={13} />
+          </button>
+        ) : (
+          <span className={s.sxDayReadoutAmt}>{short(activeTotal)}</span>
+        )}
       </div>
-      {spike != null && spikeText && (
-        <button type="button" className={s.sxSpikeBtn} onClick={() => onOpenDay(toISO(cycle.dateOf(spike)))}>
-          <span className={s.sxSpikeDot} aria-hidden="true" />
-          <span>{spikeText}</span>
-          <Icon d={IC.arrowRight} size={13} />
-        </button>
-      )}
       <div
-        className={s.sxDayBars}
-        style={{ height: phone ? 174 : 204 }}
-        onMouseLeave={() => setHover(null)}
+        className={s.sxDailyChartWrap}
+        onMouseLeave={() => setHoverIdx(null)}
         role="img"
-        aria-label={`Spending by day, ${full(total)} in ${cycle.dayN} days, ${safeCapLabel}`}
+        aria-label={`Spending by day, ${full(pastTotal)} in ${cycle.dayN} days${safeCapSummary ? `, ${safeCapSummary}` : ''}`}
       >
-        {/* Stepped weekday/weekend safe-cap dashed reference line */}
-        {stepPoints && (
+        {ticks.length > 0 && (
+          <div className={s.sxGridLines} aria-hidden="true">
+            {ticks.map(t => (
+              <div key={t} className={s.sxGridLine} style={{ bottom: `${(t / maxVal) * 100}%` }}>
+                <span className={s.sxGridLabel}>{compactBarVal(t, settings.currency)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {stepPathD && (
           <svg className={s.sxCapSvg} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            <polyline
-              points={stepPoints}
+            <path
+              d={stepPathD}
               fill="none"
-              stroke="var(--ink-muted)"
-              strokeWidth="1.2"
-              strokeDasharray="3 3"
-              opacity="0.62"
+              stroke="var(--surface)"
+              strokeWidth="3.2"
+              strokeLinejoin="round"
+              opacity="0.72"
+              vectorEffect="non-scaling-stroke"
+            />
+            <path
+              d={stepPathD}
+              fill="none"
+              stroke="color-mix(in srgb, var(--ink) 44%, transparent)"
+              strokeWidth="1.25"
+              strokeDasharray="3.5 3"
+              strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
             />
           </svg>
         )}
-        {(wkdyCap > 0 || wkndCap > 0) && (
-          <span className={s.sxCapLabel} style={{ bottom: `calc(${safeCapBottomPct}% + 5px)` }} aria-hidden="true">
-            {safeCapLabel}
-          </span>
-        )}
-        {shown != null && !(phone && picked === shown) && (
-          <div
-            className={s.mxTip}
-            style={{
-              left: tipPct + '%',
-              bottom: Math.min(90, Math.max(16, (allBarVals[shown] / top) * 100 + 8)) + '%',
-            }}
-            role="tooltip"
-          >
-            <strong className={s.mxTipVal}>{full(allBarVals[shown])}</strong>
-            <span className={s.mxTipLabel}>
-              {shown > today
-                ? `Projected bills on ${dayMonth(cycle.dateOf(shown))}${billsOnFutureDay(shown).length ? `, ${billsOnFutureDay(shown).join(', ')}` : ''}`
-                : `${dayMonth(cycle.dateOf(shown))}${activeScope === 'all' && fixedDay[shown] > 0 ? `, bills ${short(fixedDay[shown])}` : ''}`}
-            </span>
-          </div>
-        )}
-        {allBarVals.map((v, i) => {
-          const isPast = i <= today;
-          const isToday = i === today;
-          const hasFutureBill = !isPast && (projBillOn[i] ?? 0) > 0;
-          if (!isPast && !hasFutureBill) {
-            return (
-              <span key={i} className={s.sxDayFuture} aria-hidden="true">
-                <span className={s.sxDayFutureTick} />
-              </span>
-            );
-          }
-          const barHeight = v > 0 ? Math.max(4, (v / top) * 100) + '%' : 3;
-          return (
-            <button
-              key={i}
-              type="button"
-              className={s.sxDayBar}
-              data-active={i === shown || undefined}
-              data-future={!isPast || undefined}
-              data-today={isToday || undefined}
-              onMouseEnter={() => !phone && setHover(i)}
-              onFocus={() => !phone && setHover(i)}
-              onBlur={() => setHover(null)}
-              onClick={() => {
-                haptic('tick', settings.quietMode);
-                setPicked(p => (p === i ? null : i));
-              }}
-              aria-label={
-                isPast
-                  ? `${dayMonth(cycle.dateOf(i))}: ${full(v)}${activeScope === 'all' && fixedDay[i] > 0 ? `, including ${full(fixedDay[i])} in bills` : ''}`
-                  : `Projected bills ${dayMonth(cycle.dateOf(i))}: ${full(v)}${billsOnFutureDay(i).length ? ` (${billsOnFutureDay(i).join(', ')})` : ''}`
-              }
-              aria-pressed={picked === i}
-            >
-              <span
-                className={isPast ? s.sxDayBarFill : s.sxDayProjFill}
-                data-bill={hasFutureBill || undefined}
-                style={{
-                  position: 'relative',
-                  height: barHeight,
-                  background: isPast ? (v === 0 ? C.divider : dayBarFill(v, activeScope === 'all' ? fixedDay[i] : 0)) : undefined,
-                  outline: isPast && i === spike ? '2px solid var(--category-1)' : undefined,
-                  outlineOffset: isPast && i === spike ? 2 : undefined,
-                }}
-              >
-                {labelled.has(i) && (
+        <div className={s.sxBarsGrid} style={{ gridTemplateColumns: `repeat(${days}, minmax(0, 1fr))` }}>
+          {visibleVals.map((total, i) => {
+            const isPast = i <= today;
+            const bv = bVal(i);
+            const ev = eVal(i);
+            const pv = pVal(i);
+            const interactive = isPast || pv > 0;
+            const isSelected = i === activeIdx;
+            const showValueLabel =
+              total > 0 &&
+              (isSelected || (peakProjIdx != null && i === peakProjIdx && Math.abs(peakProjIdx - activeIdx) >= 3));
+            const align = i <= 1 ? 'left' : i >= days - 2 ? 'right' : undefined;
+            const barBody = (
+              <>
+                {showValueLabel && (
                   <span
-                    className={s.sxBarTop}
+                    className={s.sxBarVal}
+                    data-selected={isSelected || undefined}
                     data-future={!isPast || undefined}
-                    data-align={i <= 1 ? 'left' : i >= days - 2 ? 'right' : undefined}
+                    data-align={align}
                   >
-                    {compactBarVal(v, settings.currency)}
+                    {compactBarVal(total, settings.currency)}
                   </span>
                 )}
-              </span>
-            </button>
-          );
-        })}
+                {total > 0 ? (
+                  <span className={s.sxBarTrack} style={{ height: `${Math.max(3, (total / maxVal) * 100)}%` }}>
+                    {bv > 0 && <span className={s.sxBarSegBills} style={{ flexGrow: bv }} />}
+                    {ev > 0 && <span className={s.sxBarSegEveryday} style={{ flexGrow: ev }} />}
+                    {pv > 0 && <span className={s.sxBarSegProjected} style={{ flexGrow: pv }} />}
+                  </span>
+                ) : (
+                  <span className={s.sxBarStub} />
+                )}
+              </>
+            );
+            if (!interactive) {
+              return (
+                <span key={i} className={s.sxBarCol} aria-hidden="true">
+                  {barBody}
+                </span>
+              );
+            }
+            return (
+              <button
+                key={i}
+                type="button"
+                className={s.sxBarCol}
+                data-selected={isSelected || undefined}
+                onMouseEnter={() => !phone && setHoverIdx(i)}
+                onFocus={() => !phone && setHoverIdx(i)}
+                onBlur={() => setHoverIdx(null)}
+                onClick={() => {
+                  haptic('tick', settings.quietMode);
+                  setSelectedIdx(i);
+                }}
+                aria-label={
+                  isPast
+                    ? `${dayMonth(cycle.dateOf(i))}: ${full(total)}${bv > 0 ? `, including ${full(bv)} in bills` : ''}`
+                    : `Projected bills ${dayMonth(cycle.dateOf(i))}: ${full(total)}${billsOnFutureDay(i).length ? ` (${billsOnFutureDay(i).join(', ')})` : ''}`
+                }
+                aria-pressed={isSelected}
+              >
+                {barBody}
+              </button>
+            );
+          })}
+        </div>
       </div>
-      <div className={s.sxDayAxis} aria-hidden="true">
-        <span>{dayMonth(cycle.start)}</span>
-        <span className={s.sxTodayAxisLabel}>
-          <span className={s.sxTodayDot} />
+      <div className={s.sxDayAxisGrid} aria-hidden="true">
+        <span>{!nearStart ? dayMonth(cycle.start) : ''}</span>
+        <span className={s.sxDayAxisToday} style={todayAnchorStyle}>
+          <span className={s.sxDayAxisTodayDot} />
           Today, {dayMonth(cycle.today)}
         </span>
-        {!phone && midIdx1 != null && midIdx1 > today + 2 && <span>{dayMonth(cycle.dateOf(midIdx1))}</span>}
-        {!phone && midIdx2 != null && midIdx2 > (midIdx1 ?? today) + 3 && <span>{dayMonth(cycle.dateOf(midIdx2))}</span>}
-        {cycle.daysLeft > 0 && <span>Payday {dayMonth(cycle.next)}</span>}
+        <span>{cycle.daysLeft > 0 && !nearEnd ? `Payday ${dayMonth(cycle.next)}` : ''}</span>
       </div>
-      {isInspectable(picked) && picked != null && (
-        <div className={s.sxDayPick}>
-          {picked <= today ? (
-            <>
-              <span>
-                <strong style={{ color: C.text }}>{dayMonth(cycle.dateOf(picked))}</strong>: {full(sofar[picked])}
-                {activeScope === 'all' && fixedDay[picked] > 0
-                  ? ` (${short(fixedDay[picked])} bills, ${short(varDay[picked])} everyday)`
-                  : ''}
-                {pickedTopCat ? `, mostly ${pickedTopCat}` : ''}
-              </span>
-              <button type="button" className={s.textBtnSm} onClick={() => onOpenDay(toISO(cycle.dateOf(picked)))}>
-                See transactions <Icon d={IC.arrowRight} size={13} />
-              </button>
-            </>
-          ) : (
-            <span>
-              <strong style={{ color: C.text }}>Projected bills on {dayMonth(cycle.dateOf(picked))}</strong>: {full(projBillOn[picked] ?? 0)}
-              {billsOnFutureDay(picked).length ? ` (${billsOnFutureDay(picked).join(', ')})` : ''}
-            </span>
-          )}
-          <button type="button" className={s.iconBtnSm} aria-label="Clear selected day" onClick={() => setPicked(null)}>
-            <Icon d={IC.close} size={14} />
-          </button>
-        </div>
-      )}
       <table className="sr-only">
         <caption>Daily spending</caption>
         <thead>
@@ -1457,7 +1562,7 @@ function DailyBars({
           </tr>
         </thead>
         <tbody>
-          {allBarVals.map((v, i) => (
+          {visibleVals.map((v, i) => (
             <tr key={i}>
               <td>{dayMonth(cycle.dateOf(i))}</td>
               <td>{full(v)}</td>
@@ -1523,13 +1628,15 @@ const labelFits = (w: number, h: number, name: string) => name.length * 7.2 + 34
 function WhereMap({
   cycle,
   budget: b,
-  scope,
+  showBills,
+  showEveryday,
   onOpenCategory,
   onOpenCategories,
 }: {
   cycle: Cycle;
   budget: Budget;
-  scope: ChartScope;
+  showBills: boolean;
+  showEveryday: boolean;
   onOpenCategory: (name: string) => void;
   onOpenCategories: () => void;
 }) {
@@ -1539,11 +1646,8 @@ function WhereMap({
   const [hover, setHover] = useState<Cell | null>(null);
   const W = useWidth(box);
   const H = phone ? 236 : 292;
-  const hasFixed = b.cats.some(c => c.type === 'fixed' && c.spent > 0) || b.bills.length > 0;
-  const hasVar = b.cats.some(c => c.type === 'variable' && c.spent > 0);
-  const activeScope = hasFixed && hasVar ? scope : 'all';
   const cats = b.cats
-    .filter(c => c.spent > 0 && (activeScope === 'all' || c.type === 'variable'))
+    .filter(c => c.spent > 0 && ((c.type === 'fixed' && showBills) || (c.type === 'variable' && showEveryday)))
     .sort((x, y) => y.spent - x.spent);
   const rawTotal = sum(cats.map(c => c.spent));
   // Keep tiles readable: up to 6 main tiles, folding tiny tail slices (<3.5% beyond top 4) into Other when 2+ exist.
@@ -1584,14 +1688,20 @@ function WhereMap({
   });
   const unlabelled = laid.filter(c => !c.label);
   const openCell = (name: string) => (name === 'Other' ? onOpenCategories() : onOpenCategory(name));
+  const scopeWord = showBills && !showEveryday ? 'in bills' : !showBills && showEveryday ? 'everyday' : 'spent';
   return (
     <>
       {total > 0 && (
         <span className={s.caption}>
-          {full(total)} {activeScope === 'variable' ? 'everyday' : 'spent'} · {dayMonth(cycle.start)} – {dayMonth(cycle.today)}
+          {full(total)} {scopeWord}
         </span>
       )}
-      {total === 0 ? (
+      {!showBills && !showEveryday ? (
+        <div className={s.mxEmptyInline}>
+          <Logo size={28} mood="curious" interactive cheer="Pick a series!" />
+          <span>Toggle Bills or Everyday above to view categories.</span>
+        </div>
+      ) : total === 0 ? (
         <div className={s.mxEmptyInline}>
           <Logo size={28} mood="curious" interactive cheer="Fresh cycle!" />
           <span>Nothing spent yet — clean slate for this cycle.</span>
