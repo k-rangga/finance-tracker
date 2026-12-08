@@ -64,8 +64,8 @@ export function buildBootHint({
   if (cycle.dayN >= 3 && zeroDays >= 2) {
     reflections.push(
       id
-        ? `Sudah ${zeroDays} hari nol pengeluaran di siklus ini — ketenangan kecil yang berarti.`
-        : `You've kept ${zeroDays} zero-spend days this cycle — quiet restraint adds up.`,
+        ? `${zeroDays} hari nol pengeluaran di siklus ini.`
+        : `${zeroDays} zero-spend days kept this cycle.`,
     );
   }
 
@@ -74,14 +74,14 @@ export function buildBootHint({
   if (hitSavings) {
     reflections.push(
       id
-        ? `Target tabungan ${Math.round(b.savedPct)}% sudah tercapai — langkah tenang untuk masa depan.`
-        : `Savings goal already reached at ${Math.round(b.savedPct)}% — your future self thanks you.`,
+        ? `Target tabungan ${Math.round(b.savedPct)}% sudah tercapai.`
+        : `Savings goal already reached at ${Math.round(b.savedPct)}%.`,
     );
   } else if (b.savedPct >= 15) {
     reflections.push(
       id
-        ? `Sudah menyisihkan ${Math.round(b.savedPct)}% sejauh ini — kebiasaan baik tumbuh pelan-pelan.`
-        : `Setting aside ${Math.round(b.savedPct)}% so far — steady habits compound quietly.`,
+        ? `Sudah menyisihkan ${Math.round(b.savedPct)}% di siklus ini.`
+        : `${Math.round(b.savedPct)}% set aside so far this cycle.`,
     );
   }
 
@@ -93,8 +93,8 @@ export function buildBootHint({
   if (improved && cycle.dayN >= 4) {
     reflections.push(
       id
-        ? `Pengeluaran ${improved.name} lebih ringan ${improved.pct}% dari siklus lalu di hari yang sama.`
-        : `${improved.name} is ${improved.pct}% lighter than last cycle at this point — gentle progress.`,
+        ? `${improved.name} ${improved.pct}% lebih ringan dari siklus lalu.`
+        : `${improved.name} is ${improved.pct}% lighter than last cycle.`,
     );
   }
 
@@ -103,8 +103,8 @@ export function buildBootHint({
   if (b.txs.length > 0 && bufferCount === 0) {
     reflections.push(
       id
-        ? 'Tidak ada transaksi menunggu di Buffer — catatan rapi bikin pikiran tenang.'
-        : 'Nothing waiting in Buffer — a tidy ledger makes a calm mind.',
+        ? 'Tidak ada transaksi menunggu di Buffer.'
+        : 'Nothing waiting in Buffer — ledger is clear.',
     );
   }
 
@@ -116,8 +116,8 @@ export function buildBootHint({
   if (almostFree) {
     reflections.push(
       id
-        ? `Tinggal ${almostFree.rem} cicilan lagi untuk ${almostFree.title} — ruang lega segera bertambah.`
-        : `Only ${almostFree.rem} ${almostFree.rem === 1 ? 'payment' : 'payments'} left on ${almostFree.title} — extra breathing room ahead.`,
+        ? `Tinggal ${almostFree.rem} cicilan lagi untuk ${almostFree.title}.`
+        : `Only ${almostFree.rem} ${almostFree.rem === 1 ? 'payment' : 'payments'} left on ${almostFree.title}.`,
     );
   }
 
@@ -126,20 +126,20 @@ export function buildBootHint({
   if (left < 0) {
     reflections.push(
       id
-        ? 'Sedikit di atas rencana pekan ini — satu hari tenang akan mengembalikan ritmemu.'
-        : 'Slightly above plan this week — one quiet day brings the rhythm right back.',
+        ? 'Sedikit di atas rencana pekan ini.'
+        : 'Slightly above plan this week — one quiet day brings the rhythm back.',
     );
   } else if (cycle.daysLeft <= 5 && b.txs.length > 0) {
     reflections.push(
       id
-        ? `${cycle.daysLeft + 1} hari menuju gajian dengan ruang lega — penutup siklus yang tenang.`
-        : `${cycle.daysLeft + 1} days to payday with comfortable room left — finishing with ease.`,
+        ? `${cycle.daysLeft + 1} hari menuju gajian dengan ruang lega.`
+        : `${cycle.daysLeft + 1} days to payday with room to spare.`,
     );
   } else if (cycle.dayN >= 4 && b.paceToday > 0 && b.spent <= b.paceToday) {
     reflections.push(
       id
         ? `Ritmemu lebih tenang dari kecepatan normal hari ke-${cycle.dayN}.`
-        : `Cruising comfortably ahead of your usual day-${cycle.dayN} pace.`,
+        : `Cruising ahead of your usual day-${cycle.dayN} pace.`,
     );
   }
 
@@ -151,8 +151,8 @@ export function buildBootHint({
     if (topVar) {
       reflections.push(
         id
-          ? `${topVar.name} jadi ritme harian utamamu belakangan ini — nikmati dengan santai.`
-          : `${topVar.name} has been your main everyday rhythm lately — enjoy it mindfully.`,
+          ? `${topVar.name} menjadi ritme harian utamamu belakangan ini.`
+          : `${topVar.name} has been your main everyday rhythm lately.`,
       );
     }
   }

@@ -15785,12 +15785,12 @@ button.sumPulsePill:hover {
 .bootStage {
   position: relative;
   z-index: 1;
-  width: min(100%, 400px);
+  width: min(100%, 420px);
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 14px;
+  gap: 18px;
 }
 .bootStage > * {
   animation: bootStageIn 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -15807,21 +15807,21 @@ button.sumPulsePill:hover {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .bootEyebrow {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.17em;
   text-transform: uppercase;
   color: var(--text-muted);
-  opacity: 0.8;
-  margin-bottom: 4px;
+  opacity: 0.85;
+  margin-bottom: 2px;
 }
 .bootHaloWrap {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 112px;
-  height: 112px;
+  width: 132px;
+  height: 132px;
 }
 .bootHaloPulse {
   position: absolute;
@@ -15840,8 +15840,8 @@ button.sumPulsePill:hover {
   z-index: 1;
   display: grid;
   place-items: center;
-  width: 84px;
-  height: 84px;
+  width: 104px;
+  height: 104px;
   border-radius: 50%;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -15890,13 +15890,13 @@ button.sumPulsePill:hover {
 }
 .bootCup {
   position: absolute;
-  right: 6px;
-  bottom: 8px;
+  right: 4px;
+  bottom: 6px;
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -15912,19 +15912,28 @@ button.sumPulsePill:hover {
 }
 .bootGreeting {
   font-family: var(--font-serif);
-  font-size: clamp(27px, 5vw, 32px);
-  font-weight: 450;
+  font-size: clamp(28px, 5vw, 32px);
+  font-weight: 400;
   font-optical-sizing: auto;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
   color: var(--ink);
-  margin: 6px 0 0;
+  margin: 2px 0 0;
   text-wrap: balance;
 }
+.bootInsight {
+  width: 100%;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
 .bootRule {
-  width: 28px;
-  height: 1px;
-  background: color-mix(in srgb, var(--aura) 55%, var(--border));
+  width: 24px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--clay) 45%, transparent);
   margin: 0 auto;
   transform-origin: center;
   animation: bootRuleDraw 460ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
@@ -15934,11 +15943,11 @@ button.sumPulsePill:hover {
   to { opacity: 1; transform: scaleX(1); }
 }
 .bootReflection {
-  margin: 0 0 8px;
+  margin: 0;
   font-family: var(--font-serif);
   font-style: italic;
   font-size: 16.5px;
-  line-height: 1.6;
+  line-height: 1.5;
   color: var(--text-soft);
   max-width: 340px;
   animation: bootQuoteIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -16006,34 +16015,31 @@ button.sumPulsePill:hover {
 .bootReflectionBtn {
   border: none;
   background: transparent;
-  padding: 6px 10px;
+  padding: 2px 6px;
   border-radius: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   cursor: pointer;
   color: inherit;
   font: inherit;
-  transition: background-color 150ms ease;
 }
-.bootReflectionBtn:hover {
-  background: color-mix(in srgb, var(--aura) 7%, transparent);
+.bootReflectionBtn:hover .bootReflectionHint {
+  color: var(--text-soft);
+  background: color-mix(in srgb, var(--aura) 8%, transparent);
 }
 .bootReflectionHint {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
   font-style: normal;
   font-weight: 500;
   color: var(--text-muted);
-  opacity: 0.72;
-  transition: opacity 150ms ease, color 150ms ease;
-}
-.bootReflectionBtn:hover .bootReflectionHint {
-  opacity: 1;
-  color: var(--clay-ink);
+  transition: background-color 150ms ease, color 150ms ease;
 }
 /* ---- Living Time-of-Day Atmosphere, Grain, Motes, Orbital Ring & Cycle Pulse ---- */
 .bootScreen[data-phase='morning'] .bootGlow {
@@ -16087,41 +16093,24 @@ button.sumPulsePill:hover {
   65% { opacity: 0.24; }
   90% { opacity: 0; transform: translate3d(var(--mdx, 14px), var(--mdy, -24px), 0) scale(1.1); }
 }
-.bootHeader {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  margin-bottom: 6px;
-}
-.bootHeader .bootEyebrow {
-  margin-bottom: 0;
-}
-.bootPulse {
-  font-size: 12.5px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
-  color: var(--text-soft);
-  opacity: 0.9;
-}
 .bootRingSvg {
   position: absolute;
   inset: 0;
-  width: 112px;
-  height: 112px;
+  width: 132px;
+  height: 132px;
   pointer-events: none;
   z-index: 0;
   overflow: visible;
+  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--amber) 24%, transparent));
 }
 .bootRingTrack {
   fill: none;
   stroke: var(--border);
-  stroke-width: 1.35;
+  stroke-width: 2.5;
 }
 .bootRingArc {
   fill: none;
-  stroke-width: 1.75;
+  stroke-width: 2.5;
   stroke-linecap: round;
   transition: stroke-dashoffset 380ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -16160,159 +16149,21 @@ button.sumPulsePill:hover {
   100% { transform: scale(1) translateY(0); }
 }
 
-/* ---- GTA-6 / Rockstar-inspired Maxie Emblem Zoom-Through Portal ---- */
+/* ---- Calm Soft Lift & Dissolve entry transition ---- */
 .bootScreen[data-entering] {
-  background: transparent;
   pointer-events: none;
+  animation: bootScreenDissolve 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
-.bootScreen[data-entering] .bootGlow,
-.bootScreen[data-entering] .bootGrain,
-.bootScreen[data-entering] .bootMotes,
-.bootScreen[data-entering] .bootSpotlight,
-.bootScreen[data-entering] .bootRipple {
-  opacity: 0;
-  transition: opacity 220ms ease-out;
+@keyframes bootScreenDissolve {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 .bootStage[data-entering] {
-  animation: bootStageRecede 260ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  animation: bootStageLift 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
-@keyframes bootStageRecede {
-  0% { opacity: 1; transform: scale(1) translateY(0); }
-  100% { opacity: 0; transform: scale(0.92) translateY(8px); }
-}
-.bootPortal {
-  position: fixed;
-  inset: 0;
-  z-index: 5;
-  pointer-events: none;
-  overflow: hidden;
-}
-.bootPortalVignette {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  background: radial-gradient(
-    ellipse 68% 64% at 50% 50%,
-    transparent 34%,
-    color-mix(in srgb, var(--ink) 28%, transparent) 100%
-  );
-  animation: bootPortalVignetteAnim 960ms ease-out forwards;
-}
-@keyframes bootPortalVignetteAnim {
-  0% { opacity: 0; }
-  20% { opacity: 0.9; }
-  46% { opacity: 0.65; }
-  100% { opacity: 0; }
-}
-.bootPortalSvg {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-.bootPortalFlare {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: radial-gradient(
-    circle at 50% 50%,
-    color-mix(in srgb, var(--clay) 36%, transparent) 0%,
-    color-mix(in srgb, var(--amber) 22%, transparent) 28%,
-    transparent 62%
-  );
-  animation: bootPortalFlareAnim 960ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-@keyframes bootPortalFlareAnim {
-  0% { opacity: 0; transform: scale(0.55); }
-  26% { opacity: 0.95; transform: scale(1.05); }
-  65% { opacity: 0.55; transform: scale(2.1); }
-  100% { opacity: 0; transform: scale(3.4); }
-}
-.bootPortalWordmark {
-  position: absolute;
-  left: 50%;
-  top: calc(50% + 82px);
-  z-index: 3;
-  transform: translate(-50%, 0);
-  font-family: var(--font-serif);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.44em;
-  text-indent: 0.44em;
-  color: color-mix(in srgb, var(--clay-ink) 86%, var(--ink));
-  white-space: nowrap;
-  animation: bootPortalWordmarkAnim 540ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-@keyframes bootPortalWordmarkAnim {
-  0% { opacity: 0; transform: translate(-50%, 8px) scale(0.94); }
-  26% { opacity: 0.92; transform: translate(-50%, 0) scale(1); }
-  62% { opacity: 0.88; transform: translate(-50%, 0) scale(1.02); }
-  100% { opacity: 0; transform: translate(-50%, 10px) scale(1.16); }
-}
-.bootPortalBackdrop {
-  animation: bootPortalBackdropFade 1020ms ease-out forwards;
-}
-@keyframes bootPortalBackdropFade {
-  0%, 72% { opacity: 1; }
-  100% { opacity: 0; }
-}
-.bootPortalCutout {
-  transform-box: view-box;
-  transform-origin: 50px 50px;
-  animation: bootPortalZoom 1020ms cubic-bezier(0.68, 0, 0.2, 1) forwards;
-}
-.bootPortalRim {
-  transform-box: view-box;
-  transform-origin: 50px 50px;
-  animation: bootPortalRimZoom 1020ms cubic-bezier(0.68, 0, 0.2, 1) forwards;
-}
-@keyframes bootPortalZoom {
-  0% { transform: scale(0.05); }
-  22% { transform: scale(1.18); }
-  32% { transform: scale(1.06); }
-  100% { transform: scale(32); }
-}
-@keyframes bootPortalRimZoom {
-  0% { transform: scale(0.05); opacity: 0; }
-  18% { transform: scale(1.18); opacity: 1; }
-  32% { transform: scale(1.06); opacity: 0.95; }
-  68% { opacity: 0.45; }
-  100% { transform: scale(32); opacity: 0; }
-}
-.bootPortalMobile {
-  position: fixed;
-  inset: 0;
-  z-index: 5;
-  pointer-events: none;
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-}
-.bootPortalMobileBackdrop {
-  position: absolute;
-  inset: 0;
-  background: var(--bg);
-  will-change: opacity;
-  animation: bootPortalMobileFade 540ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-@keyframes bootPortalMobileFade {
-  0%, 35% { opacity: 1; }
-  100% { opacity: 0; }
-}
-.bootPortalMobileEmblem {
-  position: relative;
-  z-index: 2;
-  width: 120px;
-  height: 120px;
-  will-change: transform, opacity;
-  animation: bootPortalMobileZoom 540ms cubic-bezier(0.32, 0, 0.2, 1) forwards;
-}
-@keyframes bootPortalMobileZoom {
-  0% { opacity: 0.2; transform: scale(0.78); }
-  28% { opacity: 1; transform: scale(1.05); }
-  100% { opacity: 0; transform: scale(2.8); }
+@keyframes bootStageLift {
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(0, -12px, 0); }
 }
 .bootActions {
   min-height: 76px;
@@ -16320,48 +16171,32 @@ button.sumPulsePill:hover {
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px;
+  gap: 10px;
   margin-top: 6px;
 }
 .bootEnterBtn {
-  position: relative;
-  overflow: hidden;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   height: 42px;
-  padding: 0 22px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--clay) 44%, var(--border));
-  background: var(--surface);
-  color: var(--ink);
+  padding: 0 24px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+  color: var(--text-soft);
   font: inherit;
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 10px 24px -12px color-mix(in srgb, var(--clay) 45%, transparent);
-  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease, transform 160ms ease;
   animation: bootFadeUp 280ms ease;
 }
-.bootEnterBtn::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(105deg, transparent 25%, color-mix(in srgb, var(--surface) 60%, transparent) 50%, transparent 75%);
-  transform: translateX(-120%);
-  animation: bootSheen 3.2s ease-in-out 400ms infinite;
-}
-@keyframes bootSheen {
-  0% { transform: translateX(-120%); }
-  55%, 100% { transform: translateX(130%); }
-}
 .bootEnterBtn:hover {
-  background: var(--clay-soft);
-  border-color: var(--clay);
-  transform: translateY(-1px);
-  box-shadow: 0 12px 26px -10px color-mix(in srgb, var(--clay) 50%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 28%, var(--border-strong));
+  background: var(--surface);
+  color: var(--ink);
 }
 .bootEnterBtn:active {
   transform: translateY(0) scale(0.98);
@@ -16448,13 +16283,8 @@ button.sumPulsePill:hover {
     display: none;
   }
   .bootHaloPulse,
-  .bootSteam,
-  .bootEnterBtn::after {
+  .bootSteam {
     animation: none;
-  }
-  .bootPortalMobileBackdrop,
-  .bootPortalMobileEmblem {
-    animation-duration: 320ms;
   }
 }
 
@@ -16475,15 +16305,8 @@ button.sumPulsePill:hover {
   .bootWhisper,
   .bootSpark,
   .bootEnterBtn,
-  .bootEnterBtn::after,
   .bootShortcuts,
-  .bootPortalVignette,
-  .bootPortalFlare,
-  .bootPortalWordmark,
-  .bootPortalCutout,
-  .bootPortalRim,
-  .bootPortalMobileBackdrop,
-  .bootPortalMobileEmblem {
+  .bootStage[data-entering] {
     animation: none;
   }
   .bootRingArc,
@@ -16491,8 +16314,9 @@ button.sumPulsePill:hover {
     transition: none;
   }
   .bootScreen[data-entering] {
+    animation: none;
     opacity: 0;
-    transition: opacity 200ms ease;
+    transition: opacity 180ms ease;
   }
 }
 

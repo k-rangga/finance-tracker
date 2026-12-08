@@ -7,14 +7,9 @@ import type { BootDestination, BootSyncState } from '../lib/data';
 import { useIsPhone } from '../lib/media';
 import { parseJournalHash } from '../screens/invest/journalRoute';
 
-const BOOTED_SESSION_KEY = 'maxie.bootedOnce';
-
 const MAX_PROGRESS_MS = 5500;
-const PORTAL_REVEAL_DELAY_MS = 240;
-const PORTAL_TOTAL_MS = 1040;
-const PORTAL_MOBILE_REVEAL_MS = 60;
-const PORTAL_MOBILE_TOTAL_MS = 320;
-const RING_RADIUS = 51;
+const ENTER_DURATION_MS = 380;
+const RING_RADIUS = 59;
 const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
 const PET_MOODS: MaxieMood[] = ['happy', 'wink', 'curious', 'cozy'];
@@ -33,21 +28,14 @@ const PET_WHISPERS_ID = [
   'Struk rapi, pikiran tenang.',
 ];
 
-/** Exact Siberian Husky emblem silhouette paths from Logo.tsx (64×64 viewBox) for the portal fly-through mask. */
-const MAXIE_FACE =
-  'M32 60C26.5 60 21 57 17.5 52L11.5 48.5L13.8 43.2L9.8 39L12.6 32.8C11.4 28.5 12 24 13.5 19.5Q19.5 15 27.6 13.6Q32 12.6 36.4 13.6Q44.5 15 50.5 19.5C52 24 52.6 28.5 51.4 32.8L54.2 39L50.2 43.2L52.5 48.5L46.5 52C43 57 37.5 60 32 60Z';
-const MAXIE_LEFT_EAR = 'M13.2 23L13.5 19.5L16.6 5.6Q17.6 3 19.8 4.8L27.6 13.6L28.2 16.5Z';
-const MAXIE_RIGHT_EAR = 'M50.8 23L50.5 19.5L47.4 5.6Q46.4 3 44.2 4.8L36.4 13.6L35.8 16.5Z';
-
 type Spark = { id: number; dx: number; dy: number; rot: number; delay: number; kind: 'star' | 'heart' | 'dot' };
 
 /**
- * Interactive, warm editorial loading screen:
- * - Living time-of-day atmospheric light washes, subtle paper grain, and quiet drifting light motes
- * - Orbital terracotta-to-amber progress ring wrapping Maxie's halo with a golden bloom and happy nod when ready
- * - Privacy-safe cycle pulse subtitle (zero currency figures) & shufflable personal reflections
- * - Studio title-card + GTA-6/Rockstar-inspired Maxie husky emblem zoom-through portal into your live cycle
- * - Quiet 1-tap shortcuts (Sort Buffer / Ask Maxie) that fly through the same emblem reveal
+ * Calm editorial welcome & loading screen:
+ * - Single-line date + cycle eyebrow, centered warm ambient glow, and live orbital progress ring
+ * - Interactive Maxie mascot with playful pet sparkles and a morning coffee badge
+ * - Short personal cycle reflection with 1-tap cycling (`Next · i/n`)
+ * - Manual entry (Enter / Space / Enter your cycle) with a minimal Soft Lift & Dissolve transition
  */
 export function LoadingScreen({
   bootAt,
@@ -69,8 +57,6 @@ export function LoadingScreen({
   const hint = useMemo(() => readBootHint(), []);
   const phone = useIsPhone();
   const id = hint?.lang === 'id';
-  const maskId = useId();
-  const gradId = useId();
   const ringGradId = useId();
   const reflections = useMemo(() => getBootReflections(hint), [hint]);
   const initialRefIdx = useMemo(() => {
@@ -93,17 +79,11 @@ export function LoadingScreen({
   const whisperTimer = useRef<number | null>(null);
   const bloomTimer = useRef<number | null>(null);
   const wasReadyRef = useRef(false);
-  const lastInteractRef = useRef(0);
   const enterTimers = useRef<number[]>([]);
-  const fastAutoEnter = useMemo(() => {
-    if (typeof window === 'undefined') return false;
-    if (parseJournalHash(window.location.hash).isJournal) return true;
-    try {
-      return sessionStorage.getItem(BOOTED_SESSION_KEY) === '1';
-    } catch {
-      return false;
-    }
-  }, []);
+  const isJournalLink = useMemo(
+    () => (typeof window !== 'undefined' ? parseJournalHash(window.location.hash).isJournal : false),
+    [],
+  );
 
   void preloadDone;
 
@@ -149,37 +129,21 @@ export function LoadingScreen({
       const doneCb = skip ? onSkipSync ?? onEnter : onEnter;
       if (!doneCb) return;
 
-      try {
-        sessionStorage.setItem(BOOTED_SESSION_KEY, '1');
-      } catch {
-        /* ignore */
-      }
-
       const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       setEnteringPortal(true);
       setWhisper(null);
+      onEntering?.();
 
-      if (reduced) {
-        onEntering?.();
-        const t = window.setTimeout(() => doneCb(dest), 220);
-        enterTimers.current.push(t);
-        return;
-      }
-
-      const revealDelay = phone ? PORTAL_MOBILE_REVEAL_MS : PORTAL_REVEAL_DELAY_MS;
-      const totalDuration = phone ? PORTAL_MOBILE_TOTAL_MS : PORTAL_TOTAL_MS;
-      const tReveal = window.setTimeout(() => {
-        onEntering?.();
-      }, revealDelay);
+      const waitMs = reduced ? 180 : ENTER_DURATION_MS;
       const tDone = window.setTimeout(() => {
         doneCb(dest);
-      }, totalDuration);
-      enterTimers.current.push(tReveal, tDone);
+      }, waitMs);
+      enterTimers.current.push(tDone);
     },
-    [enteringPortal, onEntering, onEnter, onSkipSync, phone],
+    [enteringPortal, onEntering, onEnter, onSkipSync],
   );
 
-  // Allow Enter / Space once ready to trigger the cinematic portal entry.
+  // Allow Enter / Space once ready to enter the app.
   useEffect(() => {
     if (!allReady || enteringPortal || !onEnter) return;
     const onKey = (e: KeyboardEvent) => {
@@ -194,17 +158,14 @@ export function LoadingScreen({
     return () => window.removeEventListener('keydown', onKey);
   }, [allReady, enteringPortal, onEnter, launchEnterAnimation]);
 
-  // Smoothly auto-enter once ready (fast on reloads or #journal/... deep links; pauses if actively petting/reading quotes).
+  // Direct deep links (#journal/...) proceed immediately once ready; normal opens stay paused for user entry.
   useEffect(() => {
-    if (!allReady || enteringPortal || !onEnter) return;
-    const baseDelay = fastAutoEnter ? 180 : 800;
-    const interactWait = lastInteractRef.current ? Math.max(0, 1800 - (Date.now() - lastInteractRef.current)) : 0;
-    const waitMs = Math.max(baseDelay, interactWait);
+    if (!isJournalLink || !allReady || enteringPortal || !onEnter) return;
     const t = window.setTimeout(() => {
       launchEnterAnimation(false, 'summary');
-    }, waitMs);
+    }, 120);
     return () => window.clearTimeout(t);
-  }, [allReady, enteringPortal, onEnter, launchEnterAnimation, fastAutoEnter, petCount, refIdx]);
+  }, [isJournalLink, allReady, enteringPortal, onEnter, launchEnterAnimation]);
 
   useEffect(
     () => () => {
@@ -290,7 +251,6 @@ export function LoadingScreen({
     (e: React.MouseEvent | React.KeyboardEvent) => {
       e.stopPropagation();
       if (enteringPortal) return;
-      lastInteractRef.current = Date.now();
       const next = petCount + 1;
       setPetCount(next);
       setBooping(true);
@@ -331,7 +291,6 @@ export function LoadingScreen({
     (e: React.MouseEvent) => {
       e.stopPropagation();
       if (enteringPortal || reflections.length <= 1) return;
-      lastInteractRef.current = Date.now();
       setRefIdx(i => (i + 1) % reflections.length);
     },
     [reflections.length, enteringPortal],
@@ -424,10 +383,11 @@ export function LoadingScreen({
       mountedAt.toLocaleDateString(id ? 'id-ID' : 'en-GB', {
         weekday: 'long',
         day: 'numeric',
-        month: 'long',
+        month: 'short',
       }),
     [mountedAt, id],
   );
+  const shortPulse = hint?.pulse ? hint.pulse.split(',')[0].trim() : '';
 
   const bufferCount = hint?.bufferCount ?? 0;
 
@@ -445,87 +405,6 @@ export function LoadingScreen({
       }}
       onPointerDown={handlePointerDown}
     >
-      {/* GPU-composited mobile cross-fade emblem OR full desktop SVG mask zoom portal */}
-      {enteringPortal &&
-        (phone ? (
-          <div className={s.bootPortalMobile} aria-hidden="true">
-            <div className={s.bootPortalMobileBackdrop} />
-            <svg className={s.bootPortalMobileEmblem} viewBox="0 0 64 64">
-              <defs>
-                <linearGradient id={gradId} x1="15%" y1="10%" x2="85%" y2="90%">
-                  <stop offset="0%" stopColor="var(--clay)" />
-                  <stop offset="55%" stopColor="var(--amber)" />
-                  <stop offset="100%" stopColor="var(--clay)" />
-                </linearGradient>
-              </defs>
-              <g
-                fill="color-mix(in srgb, var(--clay) 10%, transparent)"
-                stroke={`url(#${gradId})`}
-                strokeWidth="2.1"
-                strokeLinejoin="round"
-                strokeLinecap="round"
-              >
-                <path d={MAXIE_LEFT_EAR} />
-                <path d={MAXIE_RIGHT_EAR} />
-                <path d={MAXIE_FACE} />
-              </g>
-            </svg>
-            <div className={s.bootPortalWordmark}>
-              <span>MAXIE</span>
-            </div>
-          </div>
-        ) : (
-          <div className={s.bootPortal} aria-hidden="true">
-            <div className={s.bootPortalVignette} />
-            <div className={s.bootPortalFlare} />
-            <svg className={s.bootPortalSvg} viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice">
-              <defs>
-                <linearGradient id={gradId} x1="15%" y1="10%" x2="85%" y2="90%">
-                  <stop offset="0%" stopColor="var(--clay)" />
-                  <stop offset="55%" stopColor="var(--amber)" />
-                  <stop offset="100%" stopColor="var(--clay)" />
-                </linearGradient>
-                <mask id={maskId}>
-                  <rect x="-250" y="-250" width="600" height="600" fill="white" />
-                  <g className={s.bootPortalCutout}>
-                    <g transform="translate(50 50) scale(0.22) translate(-32 -32)" fill="black">
-                      <path d={MAXIE_LEFT_EAR} />
-                      <path d={MAXIE_RIGHT_EAR} />
-                      <path d={MAXIE_FACE} />
-                    </g>
-                  </g>
-                </mask>
-              </defs>
-              <rect
-                x="-250"
-                y="-250"
-                width="600"
-                height="600"
-                fill="var(--bg)"
-                mask={`url(#${maskId})`}
-                className={s.bootPortalBackdrop}
-              />
-              <g className={s.bootPortalRim}>
-                <g
-                  transform="translate(50 50) scale(0.22) translate(-32 -32)"
-                  fill="none"
-                  stroke={`url(#${gradId})`}
-                  strokeWidth="2.1"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                >
-                  <path d={MAXIE_LEFT_EAR} />
-                  <path d={MAXIE_RIGHT_EAR} />
-                  <path d={MAXIE_FACE} />
-                </g>
-              </g>
-            </svg>
-            <div className={s.bootPortalWordmark}>
-              <span>MAXIE</span>
-            </div>
-          </div>
-        ))}
-
       {!phone && <div className={s.bootGrain} aria-hidden="true" />}
       {!phone && <div ref={spotlightRef} className={s.bootSpotlight} aria-hidden="true" />}
       {ripples.map(rp => (
@@ -533,17 +412,17 @@ export function LoadingScreen({
       ))}
 
       <div className={s.bootStage} data-entering={enteringPortal || undefined}>
-        <div className={s.bootHeader}>
-          <span className={s.bootEyebrow}>{dateEyebrow}</span>
-          {hint?.pulse && <span className={s.bootPulse}>{hint.pulse}</span>}
-        </div>
+        <span className={s.bootEyebrow}>
+          {dateEyebrow}
+          {shortPulse ? ` · ${shortPulse}` : ''}
+        </span>
 
         <div className={s.bootHaloWrap}>
           {readyBloom && <span className={s.bootRingBloom} aria-hidden="true" />}
           {tapWaves.map(idKey => (
             <span key={idKey} className={s.bootTapWave} aria-hidden="true" />
           ))}
-          <svg className={s.bootRingSvg} viewBox="0 0 112 112" aria-hidden="true">
+          <svg className={s.bootRingSvg} viewBox="0 0 132 132" aria-hidden="true">
             <defs>
               <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="var(--clay)" />
@@ -551,28 +430,28 @@ export function LoadingScreen({
                 <stop offset="100%" stopColor={allReady ? 'var(--good)' : 'var(--clay)'} />
               </linearGradient>
             </defs>
-            <circle cx={56} cy={56} r={RING_RADIUS} className={s.bootRingTrack} />
+            <circle cx={66} cy={66} r={RING_RADIUS} className={s.bootRingTrack} />
             <circle
-              cx={56}
-              cy={56}
+              cx={66}
+              cy={66}
               r={RING_RADIUS}
               className={s.bootRingArc}
               data-ready={allReady || undefined}
               stroke={`url(#${ringGradId})`}
               strokeDasharray={RING_CIRC}
               strokeDashoffset={ringOffset}
-              transform="rotate(-90 56 56)"
+              transform="rotate(-90 66 66)"
             />
             <g
               className={s.bootRingDotWrap}
               style={{
-                transformOrigin: '56px 56px',
+                transformOrigin: '66px 66px',
                 transform: `rotate(${ringDeg}deg)`,
                 opacity: pct > 3 && !allReady ? 1 : 0,
               }}
             >
-              <circle cx={56} cy={56 - RING_RADIUS} r={5.4} className={s.bootRingDotGlow} data-aura={aura} />
-              <circle cx={56} cy={56 - RING_RADIUS} r={2.8} className={s.bootRingDot} data-aura={aura} />
+              <circle cx={66} cy={66 - RING_RADIUS} r={5.4} className={s.bootRingDotGlow} data-aura={aura} />
+              <circle cx={66} cy={66 - RING_RADIUS} r={2.8} className={s.bootRingDot} data-aura={aura} />
             </g>
           </svg>
           {whisper && (
@@ -616,14 +495,15 @@ export function LoadingScreen({
             onPointerLeave={() => setHovered(false)}
             onClick={handlePetMaxie}
           >
-            <Logo size={54} mood={activeMood} followCursor={!phone} celebrate={booping} />
+            <Logo size={64} mood={activeMood} followCursor={!phone} celebrate={booping} />
           </button>
           {isMorningCup && (
-            <span className={s.bootCup} aria-hidden="true" title="Morning coffee">
-              <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
-                <path d="M5 10h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5v-5Z" />
-                <path d="M16 11.5h1.8a2.2 2.2 0 0 1 0 4.4H16" />
-                <path className={s.bootSteam} d="M8.5 6.5c0-1.1.9-1.5.9-2.6M12.5 6.5c0-1.1.9-1.5.9-2.6" />
+            <span className={s.bootCup} aria-hidden="true" title="Morning check-in">
+              <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+                <path d="M17 8h1a4 4 0 1 1 0 8h-1" />
+                <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" />
+                <line className={s.bootSteam} x1="6" y1="2" x2="6" y2="4" />
+                <line className={s.bootSteam} x1="10" y1="2" x2="10" y2="4" />
               </svg>
             </span>
           )}
@@ -632,7 +512,7 @@ export function LoadingScreen({
         <h1 className={s.bootGreeting}>{greeting}</h1>
 
         {!hint?.quiet && (
-          <>
+          <div className={s.bootInsight}>
             <span className={s.bootRule} aria-hidden="true" />
             <button
               type="button"
@@ -647,15 +527,15 @@ export function LoadingScreen({
                 <span className={s.bootReflectionHint}>
                   <Icon d={IC.sparkle} size={11} />
                   <span>
-                    {id ? 'Kutipan lain' : 'Another thought'} ({refIdx + 1}/{reflections.length})
+                    {id ? 'Berikutnya' : 'Next'} · {refIdx + 1}/{reflections.length}
                   </span>
                 </span>
               )}
             </button>
-          </>
+          </div>
         )}
 
-        <span className={s.bootStatus}>{statusText}</span>
+        {!allReady && <span className={s.bootStatus}>{statusText}</span>}
 
         <div className={s.bootActions}>
           {ready && bootSync.phase === 'syncing' && onSkipSync && (
@@ -670,7 +550,7 @@ export function LoadingScreen({
               {id ? 'Masuk sambil sinkronkan' : 'Enter while syncing'}
             </button>
           )}
-          {allReady && onEnter && !fastAutoEnter && (
+          {allReady && onEnter && !isJournalLink && (
             <>
               <button
                 type="button"
@@ -681,7 +561,7 @@ export function LoadingScreen({
                 }}
               >
                 <span>{id ? 'Masuk ke siklusmu' : 'Enter your cycle'}</span>
-                <Icon d={IC.arrowRight} size={14} strokeWidth={2.1} />
+                <Icon d={IC.arrowRight} size={14} strokeWidth={1.9} />
               </button>
               <div className={s.bootShortcuts}>
                 {bufferCount > 0 && (
