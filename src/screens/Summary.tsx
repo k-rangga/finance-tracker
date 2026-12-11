@@ -1318,26 +1318,12 @@ function DailyBars({
   const rawMax = Math.max(...visibleVals, showCapLine ? Math.max(wkdyCap, wkndCap) : 0, 0);
   const { maxVal, ticks } = computeDailyScale(rawMax);
 
-  // Default selected day: peak visible past day, falling back to peak projected bill day or today.
+  // Default selected day: today if it has visible spending, else the latest transaction day <= today, falling back to today.
   const defaultSelectedIdx = (() => {
-    let bestIdx = today;
-    let bestVal = 0;
-    for (let i = 0; i <= today; i++) {
-      const v = visibleVals[i];
-      if (v > bestVal) {
-        bestVal = v;
-        bestIdx = i;
-      }
+    for (let i = today; i >= 0; i--) {
+      if (visibleVals[i] > 0) return i;
     }
-    if (bestVal > 0) return bestIdx;
-    for (let i = today + 1; i < days; i++) {
-      const v = visibleVals[i];
-      if (v > bestVal) {
-        bestVal = v;
-        bestIdx = i;
-      }
-    }
-    return bestVal > 0 ? bestIdx : today;
+    return today;
   })();
 
   const isPickValid = (idx: number | null) => idx != null && idx >= 0 && idx < days && (idx <= today || pVal(idx) > 0);

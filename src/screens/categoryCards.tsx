@@ -107,7 +107,13 @@ export function SubscriptionBillRow({ x, onOpen }: { x: SubBill; onOpen?: () => 
   return (
     <div className={s.mxBill}>
       <button type="button" className={s.mxHead} onClick={onOpen} disabled={!onOpen} style={{ cursor: onOpen ? 'pointer' : 'default' }}>
-        <span className={s.mxIcon} style={{ background: categoryByName(x.category)?.tint ?? 'var(--surface-200)', color: 'var(--ink)' }}>
+        <span
+          className={s.mxIcon}
+          style={{
+            background: categoryByName(x.category)?.tint ?? 'var(--surface-200)',
+            color: categoryByName(x.category)?.color ?? 'var(--ink)',
+          }}
+        >
           <Icon d={IC.repeat} size={19} />
         </span>
         <span className={s.mxTitles} style={{ gap: 4 }}>
@@ -384,7 +390,7 @@ export function BudgetCard({
       aria-label={`${c.name} budget`}
     >
       <button type="button" className={s.mxHead} aria-expanded={open} onClick={onToggle}>
-        <span className={s.mxIcon} style={{ background: c.tint, color: 'var(--ink)' }}>
+        <span className={s.mxIcon} style={{ background: c.tint, color: c.color }}>
           <Icon d={c.icon} size={19} />
         </span>
         <span className={s.mxTitles}>
@@ -713,7 +719,7 @@ export function BillItem({
   return (
     <div className={s.mxBill} data-open={open || undefined}>
       <button type="button" className={s.mxHead} aria-expanded={open} onClick={onToggle}>
-        <span className={s.mxIcon} style={{ background: c.tint ?? 'var(--surface-200)', color: 'var(--ink)' }}>
+        <span className={s.mxIcon} style={{ background: c.tint ?? 'var(--surface-200)', color: c.color ?? 'var(--ink)' }}>
           <Icon d={c.icon} size={19} />
         </span>
         <span className={s.mxTitles} style={{ gap: 4 }}>
@@ -864,7 +870,13 @@ export function InstallmentsGroup({ cycle, open, onToggle }: { cycle: Cycle; ope
   return (
     <div className={s.mxBill} data-open={open || undefined}>
       <button type="button" className={s.mxHead} aria-expanded={open} onClick={onToggle}>
-        <span className={s.mxIcon} style={{ background: categoryByName(INSTALLMENTS_CATEGORY)?.tint ?? 'var(--surface-200)', color: 'var(--ink)' }}>
+        <span
+          className={s.mxIcon}
+          style={{
+            background: categoryByName(INSTALLMENTS_CATEGORY)?.tint ?? 'var(--surface-200)',
+            color: categoryByName(INSTALLMENTS_CATEGORY)?.color ?? 'var(--ink)',
+          }}
+        >
           <Icon d={IC.card} size={19} />
         </span>
         <span className={s.mxTitles} style={{ gap: 4 }}>

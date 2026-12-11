@@ -563,8 +563,8 @@ export function changeBadge(cur: number, last: number) {
   return ch < 0 ? { label: '↓ ' + r + '%', bg: C.goodTint, ink: C.good } : { label: '↑ ' + r + '%', bg: C.redTint, ink: C.redInk };
 }
 
-/** Icon chip colours: the category's soft tint with primary ink; transfers, income and the like stay neutral. */
+/** Icon chip colours: the category's soft tint with matching category colour ink; transfers, income and the like stay neutral. */
 export function iconChip(category?: string) {
   const c = category ? categoryByName(category) : undefined;
-  return c ? { bg: c.tint, ink: 'var(--ink)' } : { bg: 'var(--surface-200)', ink: 'var(--ink)' };
+  return c ? { bg: c.tint, ink: c.color } : { bg: 'var(--surface-200)', ink: 'var(--ink)' };
 }

@@ -74,7 +74,7 @@ export const HUES: Hue[] = [
   { color: 'var(--category-13)', tint: 'var(--category-13-soft)', ink: 'var(--ink)' }, // Plum
   { color: 'var(--category-14)', tint: 'var(--category-14-soft)', ink: 'var(--ink)' }, // Rose
 ];
-export const HUE_NAMES = ["Terracotta", "Spruce", "Heather", "Ochre", "Fig", "Moss", "Denim", "Umber", "Other", "Slate", "Gold", "Walnut", "Lagoon", "Plum", "Rose"];
+export const HUE_NAMES = ["Terracotta", "Teal", "Sky", "Amber", "Orchid", "Moss", "Indigo", "Apricot", "Slate", "Cyan", "Gold", "Copper", "Mint", "Violet", "Rose"];
 
 /** The hex colours from before Maxie, as still saved in settings, and the hue each became. */
 const LEGACY_HUES: Record<string, number> = {

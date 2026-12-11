@@ -2040,7 +2040,7 @@ function CategoryMenu({
       const shown = subs.filter(x => own || match(x));
       if (!own && !shown.length) return [];
       return [
-        { key: c.name, label: c.name, value: c.name, icon: c.icon, tint: c.tint, ink: c.ink, group: 'spend' as const },
+        { key: c.name, label: c.name, value: c.name, icon: c.icon, tint: c.tint, ink: c.color, group: 'spend' as const },
         ...shown.map(x => ({ key: c.name + '›' + x, label: x, value: c.name, sub: x, group: 'sub' as const })),
       ];
     }),

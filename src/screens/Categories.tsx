@@ -515,7 +515,7 @@ export function Categories({ cycle, budget, allTxs, allRaw, fixedBillStatuses, s
                       requestAnimationFrame(() => document.getElementById('cat-' + r.c.name)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
                     }}
                   >
-                    <Icon d={r.c.icon} size={13} />
+                    <Icon d={r.c.icon} size={13} color={r.c.color} />
                     <span>{r.c.name}</span>
                   </button>
                 ))}
