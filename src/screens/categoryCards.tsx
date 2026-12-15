@@ -8,7 +8,7 @@ import s from '../styles/ui.module.css';
 import { IC, Icon } from '../components/Icon';
 import { Logo } from '../components/Logo';
 import { usePlans } from '../components/Plans';
-import { FlameIcon, MoveBudget, type ChallengeState } from './categoriesExtras';
+import { MoveBudget, type ChallengeState } from './categoriesExtras';
 import type { CatView, TxView } from '../lib/budget';
 import type { Cycle } from '../lib/cycle';
 import { dayMonth, sum, tidyName, toISO } from '../lib/format';
@@ -114,7 +114,7 @@ export function SubscriptionBillRow({ x, onOpen }: { x: SubBill; onOpen?: () => 
             color: categoryByName(x.category)?.color ?? 'var(--ink)',
           }}
         >
-          <Icon d={IC.repeat} size={19} />
+          <Icon d={IC.repeat} size={17} />
         </span>
         <span className={s.mxTitles} style={{ gap: 4 }}>
           <span className={s.mxLabel}>{x.name}</span>
@@ -172,31 +172,15 @@ function PlaceList({ places, onPick }: { places: { what: string; count: number; 
 // ---------------------------------------------------------------------------------------------- everyday
 
 /**
- * An everyday category as a card: icon, name, streak badge, "spent of limit", remaining or over, and a pace-marked
- * meter. Opened: clickable 7-day bars, clickable top merchants, inline limit nudge / share-room rebalance, and Maxie's note.
+ * An everyday category row inside a unified flat list: icon chip, name, remaining/over amount, slim pace-marked
+ * meter, and muted "spent of limit" line. Expanded: compact 7-day strip, top places/transactions, limit nudge,
+ * rebalance action, optional mini-quest, and edit link.
  */
-/** Playful, warm one-line vibe tailored to the category and its current pace. */
-function categoryVibe(name: string, opts: { cur: number; lim: number; over: number; smoothUnder: boolean; pctUsed: number; isId: boolean }): string | null {
-  const low = name.toLowerCase();
-  if (opts.cur === 0) return opts.isId ? 'Masih utuh — rapi sekali' : 'Untouched so far — golden start';
-  if (opts.over > 0) return opts.isId ? 'Agak hangat minggu ini — santai, bisa pinjam ruang' : 'A little warm — easy to borrow spare room';
-  if (opts.lim > 0 && opts.pctUsed >= 85) return opts.isId ? 'Sudah dekat garis — pelan-pelan ya' : 'Cozying up to the line';
-  if (opts.smoothUnder) {
-    if (/cafe|coffee|kopi|dining|food|makan/.test(low)) return opts.isId ? 'Masih lega buat traktir santai' : 'Plenty of treat room left';
-    if (/shop|belanja|fashion/.test(low)) return opts.isId ? 'Keranjang tenang, dompet senang' : 'Calm cart, happy wallet';
-    if (/take ?out|delivery|grab/.test(low)) return opts.isId ? 'Ritme yang ringan banget' : 'Light & easy pace';
-    return opts.isId ? `Melaju mulus (${opts.pctUsed}%)` : `Cruising nicely (${opts.pctUsed}%)`;
-  }
-  return null;
-}
-
 export function BudgetCard({
   r,
   cycle,
   open,
   onToggle,
-  streak = 0,
-  quietDays,
   challenge,
   justRebalanced,
   todayFrac,
@@ -208,16 +192,17 @@ export function BudgetCard({
   onShowTransactions,
   onEditCategory,
   extra,
+  questNode,
 }: {
   r: CardRow;
   cycle: Cycle;
   open: boolean;
   onToggle: () => void;
-  /** Consecutive past cycles kept within limit (shown at 2+). */
+  /** Consecutive past cycles kept within limit. */
   streak?: number;
   /** Consecutive zero-spend days ending today within the cycle. */
   quietDays?: number | null;
-  /** Active mini-quest state for this category (shows compact stamp dots even when collapsed). */
+  /** Active mini-quest state for this category. */
   challenge?: ChallengeState | null;
   /** Brief warm pulse highlight right after pouring budget into or out of this card. */
   justRebalanced?: boolean;
@@ -231,11 +216,12 @@ export function BudgetCard({
   onNudgeLimit?: (delta: number) => void;
   onShowTransactions: (cat: string, extra?: { q?: string; date?: string }) => void;
   onEditCategory: (name: string) => void;
-  /** Anything more for the opened card (sub-categories, mini-quests). */
+  /** Anything extra for the opened drawer (e.g. Buffer tidy action). */
   extra?: ReactNode;
+  /** Mini-quest control rendered automatically when active or toggled from actions. */
+  questNode?: ReactNode;
 }) {
   const { settings, full, short } = useSettings();
-  const isId = settings.maxieLanguage === 'id';
   const phone = useIsPhone();
   const { setOverride } = useData();
   const { c, cur, lim, mine } = r;
@@ -246,6 +232,7 @@ export function BudgetCard({
   const [pouring, setPouring] = useState(false);
   const [srcIdx, setSrc] = useState(0);
   const [sharing, setSharing] = useState(false);
+  const [showQuest, setShowQuest] = useState(false);
   const [listView, setListView] = useState<'places' | 'txs'>('places');
   const [showAllTxs, setShowAllTxs] = useState(false);
   const [deltaFloat, setDeltaFloat] = useState<{ id: number; text: string; pos: boolean } | null>(null);
@@ -372,18 +359,14 @@ export function BudgetCard({
   const isNear = !over && (r.st?.key === 'near' || (lim > 0 && pctUsed >= settings.warnAt));
   const statusTone: 'over' | 'near' | 'calm' | 'muted' =
     over > 0 ? 'over' : lim === 0 || cur === 0 ? 'muted' : isNear ? 'near' : smoothUnder ? 'calm' : 'muted';
-  const vibe = categoryVibe(c.name, { cur, lim, over, smoothUnder, pctUsed, isId });
   const shareAmt = Math.min(room, step);
-
-  // One consistent prioritized delight chip on the meta footer so adjacent cards keep the exact same height.
-  const hasStamp = !!(challenge && challenge.kind === 'nospend' && (challenge.key === 'running' || challenge.key === 'done'));
-  const showStreak = !hasStamp && streak >= 2 && !settings.quietMode;
-  const showQuiet = !hasStamp && !showStreak && quietDays != null && quietDays >= 2 && !settings.quietMode;
+  const hasActiveQuest = !!(challenge && (challenge.key === 'running' || challenge.key === 'done'));
 
   return (
     <section
       id={'cat-' + c.name}
       className={s.mxCard}
+      data-open={open || undefined}
       data-over={over > 0 || undefined}
       data-near={isNear || undefined}
       data-rebalanced={justRebalanced || undefined}
@@ -391,70 +374,59 @@ export function BudgetCard({
     >
       <button type="button" className={s.mxHead} aria-expanded={open} onClick={onToggle}>
         <span className={s.mxIcon} style={{ background: c.tint, color: c.color }}>
-          <Icon d={c.icon} size={19} />
+          <Icon d={c.icon} size={17} />
         </span>
         <span className={s.mxTitles}>
-          <span className={`${s.mxLabel} ${s.ellipsis}`}>{c.name}</span>
+          <span className={s.mxLabelRow}>
+            <span className={`${s.mxLabel} ${s.ellipsis}`}>{c.name}</span>
+            {hasActiveQuest && (
+              <span
+                className={s.mxQuestDot}
+                data-done={challenge?.key === 'done' || undefined}
+                title={challenge?.text}
+                aria-label={challenge?.text}
+              />
+            )}
+          </span>
         </span>
         <span className={s.mxStatus} data-tone={statusTone} data-over={over > 0 || undefined}>
-          {(over > 0 || isNear) && <Icon d={IC.alert} size={14} />}
+          {(over > 0 || isNear) && <Icon d={IC.alert} size={13} />}
           {over > 0
             ? `${(phone ? short : full)(over)} over`
             : lim > 0
               ? `${(phone ? short : full)(room)} left`
               : `${(phone ? short : full)(cur)} spent`}
         </span>
-        <Icon d={IC.chevDown} size={18} color={C.textMuted} style={{ flex: 'none', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease-out' }} />
+        <Icon d={IC.chevDown} size={16} color={C.textMuted} style={{ flex: 'none', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease-out' }} />
       </button>
-      {lim > 0 && (
-        <div
-          className={s.mxMeter}
-          style={{ background: over > 0 ? 'var(--danger-soft)' : isNear ? 'var(--amber-tint)' : c.tint }}
-          role="meter"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pctUsed}
-          aria-label={`${c.name} budget used`}
-        >
-          <span
-            className={s.mxMeterFill}
-            style={{ width: Math.min(100, (cur / (lim || 1)) * 100) + '%', background: over > 0 ? 'var(--danger)' : isNear ? 'var(--amber)' : c.color }}
-          />
-          {todayFrac != null && todayFrac > 0 && todayFrac < 1 && (
-            <span className={s.mxMeterPace} style={{ left: todayFrac * 100 + '%' }} title={`On-plan pace today: ${full(lim * todayFrac)}`} />
-          )}
-        </div>
-      )}
-      <div className={s.mxMetaFoot}>
-        <span className={s.mxMetaLeft}>
+      <div className={s.mxRowProgress}>
+        {lim > 0 && (
+          <div
+            className={s.mxMeter}
+            role="meter"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pctUsed}
+            aria-label={`${c.name} budget used`}
+          >
+            <span
+              className={s.mxMeterFill}
+              style={{ width: Math.min(100, (cur / (lim || 1)) * 100) + '%', background: over > 0 ? 'var(--danger)' : isNear ? 'var(--amber)' : c.color }}
+            />
+            {todayFrac != null && todayFrac > 0 && todayFrac < 1 && (
+              <span className={s.mxMeterPace} style={{ left: todayFrac * 100 + '%' }} title={`On-plan pace today: ${full(lim * todayFrac)}`} />
+            )}
+          </div>
+        )}
+        <div className={s.mxMetaLine}>
           {lim > 0
-            ? `${short(cur)} of ${short(lim)} · ${pctUsed}%${r.held && r.held >= 1 ? `, ${short(r.held)} set aside` : ''}`
+            ? `${short(cur)} of ${short(lim)} · ${pctUsed}%${r.held && r.held >= 1 ? ` · ${short(r.held)} set aside` : ''}`
             : c.name === 'Buffer'
               ? mine.length > 0
                 ? `${mine.length} to sort`
                 : 'All sorted'
               : 'No monthly limit'}
-        </span>
-        <span className={s.mxMetaRight}>
-          {hasStamp && challenge ? (
-            <span className={s.mxMiniStamps} title={challenge.text} aria-label={challenge.text}>
-              {Array.from({ length: challenge.totalDays }, (_, i) => {
-                const hit = challenge.key === 'done' || i < challenge.day;
-                return <span key={i} className={s.mxMiniDot} data-hit={hit || undefined} data-done={challenge.key === 'done' || undefined} />;
-              })}
-            </span>
-          ) : showStreak ? (
-            <span className={s.mxStreakBadge} title={`${streak} consecutive cycles within limit`}>
-              <FlameIcon size={12} /> {streak} cycles
-            </span>
-          ) : showQuiet ? (
-            <span className={s.mxQuietPill} title={`${quietDays} quiet days without spending in ${c.name}`}>
-              {quietDays} quiet days
-            </span>
-          ) : vibe ? (
-            <span className={`${s.ellipsis} ${smoothUnder || cur === 0 ? s.mxSmoothNote : isNear ? s.mxNearNote : s.mxVibeNote}`}>{vibe}</span>
-          ) : null}
-        </span>
+        </div>
       </div>
       {open && (
         <div className={s.mxBody}>
@@ -474,7 +446,7 @@ export function BudgetCard({
                     <span className={s.mxDayVal} data-zero={!x.value || undefined}>
                       {x.value ? short(x.value) : '–'}
                     </span>
-                    <span className={s.mxDayBar} style={{ height: Math.max(2, (x.value / wMax) * 56), background: x.value ? c.color : 'var(--line)' }} />
+                    <span className={s.mxDayBar} style={{ height: Math.max(2, (x.value / wMax) * 38), background: x.value ? c.color : 'var(--line)' }} />
                     <span className={s.mxDayLabel}>{DAY_LETTER[x.d.getDay()]}</span>
                   </button>
                 );
@@ -593,17 +565,23 @@ export function BudgetCard({
             </div>
           )}
           {extra}
+          {(challenge || showQuest) && questNode}
           <div className={s.mxLinks}>
             <button type="button" className={s.mxLink} onClick={() => onShowTransactions(c.name)}>
-              See transactions
+              All transactions →
             </button>
             {onShareRoom && room >= step / 2 && shareTargets.length > 0 && (
               <button type="button" className={s.mxLink} onClick={() => setSharing(v => !v)}>
-                {sharing ? 'Close share' : 'Share room'}
+                {sharing ? 'Close move' : 'Move room'}
+              </button>
+            )}
+            {questNode && !challenge && (
+              <button type="button" className={s.mxLink} onClick={() => setShowQuest(v => !v)}>
+                {showQuest ? 'Hide quest' : 'Mini-quest'}
               </button>
             )}
             <button type="button" className={s.mxLink} onClick={() => onEditCategory(c.name)}>
-              Edit category
+              Edit
             </button>
           </div>
         </div>
@@ -717,10 +695,10 @@ export function BillItem({
   const sortedMine = [...mine].sort((a, b) => b.date.getTime() - a.date.getTime());
   const visibleTxs = showAllTxs ? sortedMine : sortedMine.slice(0, 5);
   return (
-    <div className={s.mxBill} data-open={open || undefined}>
+    <div id={'cat-' + c.name} className={s.mxBill} data-open={open || undefined}>
       <button type="button" className={s.mxHead} aria-expanded={open} onClick={onToggle}>
         <span className={s.mxIcon} style={{ background: c.tint ?? 'var(--surface-200)', color: c.color ?? 'var(--ink)' }}>
-          <Icon d={c.icon} size={19} />
+          <Icon d={c.icon} size={17} />
         </span>
         <span className={s.mxTitles} style={{ gap: 4 }}>
           <span className={s.mxLabel}>{c.name}</span>
@@ -734,7 +712,7 @@ export function BillItem({
         <span className={s.mxBillAmt} data-unpaid={status !== 'paid' || undefined}>
           {(phone ? short : full)(status === 'paid' ? cur || lim : status === 'due' ? dueTotal : lim)}
         </span>
-        <Icon d={IC.chevDown} size={18} color={C.textMuted} style={{ flex: 'none', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease-out' }} />
+        <Icon d={IC.chevDown} size={16} color={C.textMuted} style={{ flex: 'none', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease-out' }} />
       </button>
       {open && (
         <div className={s.mxBillBody}>
@@ -868,7 +846,7 @@ export function InstallmentsGroup({ cycle, open, onToggle }: { cycle: Cycle; ope
     </li>
   );
   return (
-    <div className={s.mxBill} data-open={open || undefined}>
+    <div id={'cat-' + INSTALLMENTS_CATEGORY} className={s.mxBill} data-open={open || undefined}>
       <button type="button" className={s.mxHead} aria-expanded={open} onClick={onToggle}>
         <span
           className={s.mxIcon}
@@ -877,7 +855,7 @@ export function InstallmentsGroup({ cycle, open, onToggle }: { cycle: Cycle; ope
             color: categoryByName(INSTALLMENTS_CATEGORY)?.color ?? 'var(--ink)',
           }}
         >
-          <Icon d={IC.card} size={19} />
+          <Icon d={IC.card} size={17} />
         </span>
         <span className={s.mxTitles} style={{ gap: 4 }}>
           <span className={s.mxLabel}>
@@ -896,7 +874,7 @@ export function InstallmentsGroup({ cycle, open, onToggle }: { cycle: Cycle; ope
         <span className={s.mxBillAmt} data-unpaid={!!nextUp || undefined}>
           {(phone ? short : full)(total)}
         </span>
-        <Icon d={IC.chevDown} size={18} color={C.textMuted} style={{ flex: 'none', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease-out' }} />
+        <Icon d={IC.chevDown} size={16} color={C.textMuted} style={{ flex: 'none', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease-out' }} />
       </button>
       {open && (
         <div className={s.mxBillBody}>

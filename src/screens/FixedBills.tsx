@@ -654,8 +654,8 @@ function FixedBillRow({
             onToggle();
           }}
         >
-          <span className={s.mxIcon} style={{ background: cat?.tint ?? 'var(--surface-200)', color: 'var(--ink)' }}>
-            <Icon d={billIcon} size={19} />
+          <span className={s.mxIcon} style={{ background: cat?.tint ?? 'var(--surface-200)', color: cat?.color ?? 'var(--ink)' }}>
+            <Icon d={billIcon} size={17} />
           </span>
           <span className={s.mxTitles} style={{ gap: 4 }}>
             <span className={s.fbNameRow}>
@@ -671,7 +671,7 @@ function FixedBillRow({
           <span className={s.mxBillAmt} data-unpaid={status === 'due' || status === 'overdue' || undefined}>
             {(phone ? short : full)(status === 'paid' ? actual : expected)}
           </span>
-          <Icon d={IC.chevDown} size={18} color={C.textMuted} style={{ flex: 'none', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease-out' }} />
+          <Icon d={IC.chevDown} size={16} color={C.textMuted} style={{ flex: 'none', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease-out' }} />
         </button>
       </div>
 

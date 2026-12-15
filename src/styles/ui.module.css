@@ -4151,37 +4151,67 @@ textarea.input {
 }
 
 /* Categories: the summary on top. */
+.catPage {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
 .sumCard {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 20px 22px;
+  gap: 12px;
+  padding: 18px 20px;
   border-radius: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
 }
-.sumCat {
-  position: relative;
-  flex: none;
-  display: inline-flex;
+.sumTopRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sumTitleBlock {
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.sumHeadingLine {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .sumBig {
   font-family: var(--font-serif);
-  font-size: 30px;
+  font-size: 26px;
   font-weight: 500;
   font-optical-sizing: auto;
   letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
 }
+.sumOfLimit {
+  font-size: 13.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sumFootText {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
 @media (max-width: 759px) {
-  .sumBig { font-size: 24px; }
-  .sumCard { padding: 16px; gap: 12px; }
+  .sumBig { font-size: 22px; }
+  .sumCard { padding: 15px 16px; gap: 10px; }
 }
 .sumTrack {
   position: relative;
   display: block;
-  height: 10px;
+  height: 6px;
   border-radius: 999px;
   background: var(--divider);
 }
@@ -4196,8 +4226,8 @@ textarea.input {
 /* Where spending would be today on plan: a thin line across the bar. */
 .todayMark {
   position: absolute;
-  top: -4px;
-  bottom: -4px;
+  top: -3px;
+  bottom: -3px;
   width: 2px;
   margin-left: -1px;
   border-radius: 1px;
@@ -4205,8 +4235,22 @@ textarea.input {
   opacity: 0.6;
   pointer-events: none;
 }
+.catTabsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.catTabCount {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-left: 5px;
+  font-variant-numeric: tabular-nums;
+}
 .catMain {
-  gap: 24px;
+  gap: 16px;
 }
 .catSection {
   display: flex;
@@ -6128,45 +6172,56 @@ button.sxBarCol:focus-visible .sxBarTrack {
   color: var(--ink-muted);
 }
 
-/* ---------- Monthly spending dashboard (Maxie design): budget cards and the bills list ---------- */
+/* ---------- Categories unified flat hairline list ---------- */
 .mxCards {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-.mxCard {
-  background: var(--surface-000);
-  border: 1px solid var(--line);
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 16px;
   overflow: hidden;
-  box-shadow: var(--card-glow);
+}
+.mxCard {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  box-shadow: none;
+}
+.mxCard + .mxCard,
+.catUnusedToggle + .mxCard {
+  border-top: 1px solid var(--divider);
 }
 .mxHead {
   width: 100%;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 15px 16px 11px;
+  padding: 13px 16px 8px;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+.mxHead:hover {
+  background: var(--hover);
 }
 .mxBill .mxHead {
-  padding: 16px;
+  padding: 13px 16px;
 }
 .mxHead:focus-visible {
   outline: 2px solid var(--clay);
   outline-offset: -2px;
-  border-radius: 16px;
 }
 .mxIcon {
   flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 999px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
 }
@@ -6178,9 +6233,19 @@ button.sxBarCol:focus-visible .sxBarTrack {
   gap: 2px;
 }
 .mxLabel {
-  font-size: 16px;
-  line-height: 22px;
+  font-size: 15px;
+  line-height: 20px;
   font-weight: 600;
+}
+.mxQuestDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--clay);
+  flex: none;
+}
+.mxQuestDot[data-done] {
+  background: var(--good);
 }
 .mxSub {
   font-size: 13px;
@@ -6191,8 +6256,8 @@ button.sxBarCol:focus-visible .sxBarTrack {
 .mxStatus {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 14.5px;
+  gap: 4px;
+  font-size: 14px;
   line-height: 20px;
   font-weight: 500;
   color: var(--ink-muted);
@@ -6216,17 +6281,30 @@ button.sxBarCol:focus-visible .sxBarTrack {
   color: var(--ink-muted);
   font-weight: 500;
 }
+.mxRowProgress {
+  padding: 0 16px 13px 62px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
 .mxMeter {
   position: relative;
-  height: 6px;
-  margin: 0 16px 10px;
+  height: 4px;
+  margin: 0;
   border-radius: 999px;
+  background: var(--divider);
   overflow: visible;
 }
 .mxMeter > span {
   display: block;
   height: 100%;
   border-radius: 999px;
+}
+.mxMetaLine {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 .mxMetaFoot {
   display: flex;
@@ -6258,8 +6336,10 @@ button.sxBarCol:focus-visible .sxBarTrack {
 .mxBody {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 0 16px 16px;
+  gap: 14px;
+  padding: 14px 16px 16px 62px;
+  border-top: 1px solid var(--divider);
+  background: color-mix(in srgb, var(--surface-200) 35%, transparent);
 }
 .mxSummary {
   margin: 0;
@@ -6307,7 +6387,7 @@ button.sxBarCol:focus-visible .sxBarTrack {
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 8px;
   align-items: end;
-  height: 108px;
+  height: 82px;
 }
 .mxDay {
   display: flex;
@@ -6440,33 +6520,48 @@ button.sxBarCol:focus-visible .sxBarTrack {
   text-underline-offset: 3px;
 }
 
-/* Bills list */
-/* Bills read like Everyday spending: each one its own card, the same gap, border and glow (see .mxCards/.mxCard). */
+/* Bills list (unified hairline container matching Everyday) */
 .mxBills {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-.mxBill {
-  background: var(--surface-000);
-  border: 1px solid var(--line);
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 16px;
   overflow: hidden;
-  box-shadow: var(--card-glow);
-  transition: border-color 0.16s ease, box-shadow 0.22s ease;
 }
-.mxBill:hover {
-  border-color: var(--border-strong);
+.mxBill {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  box-shadow: none;
 }
-/* Group labels (Bills, Subscriptions…) and helper boxes sit between the cards, not inside a frame. */
+.mxBill + .mxBill {
+  border-top: 1px solid var(--divider);
+}
 .mxBills .fbGroupLabel {
+  border-top: 1px solid var(--divider);
+  padding: 9px 16px;
+  background: color-mix(in srgb, var(--surface-200) 42%, transparent);
+}
+.mxBills .fbGroupLabel:first-child {
   border-top: 0;
-  padding: 8px 0 0;
+}
+.mxBills .fbGroupLabel + .mxBill {
+  border-top: 1px solid var(--divider);
 }
 .mxBills .fbSuggest,
 .mxBills .billAdd {
-  border: 1px solid var(--line);
-  border-radius: 16px;
+  border: 0;
+  border-bottom: 1px solid var(--divider);
+  border-radius: 0;
+}
+.mxBills .billAdd + .fbGroupLabel,
+.mxBills .fbSuggest + .fbGroupLabel,
+.mxBills .billAdd + .mxBill,
+.mxBills .fbSuggest + .mxBill {
+  border-top: 0;
 }
 .mxMeta {
   display: flex;
@@ -6550,8 +6645,10 @@ button.sxBarCol:focus-visible .sxBarTrack {
 .mxBillBody {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 0 16px 16px 68px;
+  gap: 14px;
+  padding: 14px 16px 16px 62px;
+  border-top: 1px solid var(--divider);
+  background: color-mix(in srgb, var(--surface-200) 35%, transparent);
 }
 .mxItems {
   list-style: none;
@@ -6595,29 +6692,26 @@ button.sxBarCol:focus-visible .sxBarTrack {
 @media (max-width: 759px) {
   .mxHead {
     gap: 10px;
-    padding: 14px 14px 10px;
+    padding: 12px 14px 7px;
   }
   .mxBill .mxHead {
-    padding: 14px;
+    padding: 12px 14px;
   }
   .mxIcon {
-    width: 36px;
-    height: 36px;
+    width: 32px;
+    height: 32px;
   }
   .mxStatus {
-    font-size: 14px;
+    font-size: 13.5px;
   }
   .mxBillAmt {
-    font-size: 15px;
+    font-size: 14px;
   }
-  .mxMeter {
-    margin: 0 14px 10px;
-  }
-  .mxMetaFoot {
-    padding: 0 14px 13px;
+  .mxRowProgress {
+    padding: 0 14px 12px 56px;
   }
   .mxBody {
-    padding: 0 14px 14px;
+    padding: 12px 14px 14px;
   }
   .mxWeek {
     gap: 3px;
@@ -6629,8 +6723,7 @@ button.sxBarCol:focus-visible .sxBarTrack {
     text-overflow: ellipsis;
   }
   .mxBillBody {
-    padding-left: 14px;
-    padding-right: 14px;
+    padding: 12px 14px 14px;
   }
   .mxItemBtn {
     flex-wrap: wrap;
@@ -7316,8 +7409,58 @@ button.sxBarCol:focus-visible .sxBarTrack {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 8px 12px;
   flex-wrap: wrap;
+}
+.catToolbarLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.catSectionMeta {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.catEmptyRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+.catUnusedToggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 16px;
+  border: 0;
+  border-top: 1px solid var(--divider);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.catUnusedToggle:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.catUnusedAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+  color: var(--text-soft);
 }
 .catFilterPills {
   display: flex;
@@ -13578,20 +13721,10 @@ button.sumPulsePill:hover {
 }
 
 .mxCard {
-  transition: border-color 0.16s ease, box-shadow 0.22s ease;
-}
-.mxCard:hover {
-  border-color: var(--border-strong);
-}
-.mxIcon {
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.mxHead:hover .mxIcon {
-  transform: scale(1.06);
+  transition: background-color 0.16s ease;
 }
 .mxCard[data-rebalanced] {
-  border-color: var(--good);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 18%, transparent);
+  background: color-mix(in srgb, var(--good) 8%, transparent);
 }
 .mxQuietPill {
   display: inline-flex;

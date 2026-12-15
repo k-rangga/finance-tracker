@@ -1,7 +1,7 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import s from '../styles/ui.module.css';
 import { Icon, IC } from '../components/Icon';
-import { Logo, type MaxieMood } from '../components/Logo';
+import { type MaxieMood } from '../components/Logo';
 import { useCountUp } from '../components/Delight';
 import type { TxView } from '../lib/budget';
 import { getCycle, type Cycle } from '../lib/cycle';
@@ -23,8 +23,7 @@ export function moodOf(spent: number, limit: number, expected: number): { label:
 }
 
 /**
- * The top of Categories: one big number, warm mood badge, a bar with interactive pace tick for today,
- * how much a day is safe from here, and a quick Ask Maxie button.
+ * The top of Categories: spent vs plan, a slim pace-marked bar, safe daily room, and Cycle | Week switch.
  */
 export function Summary({
   spent,
@@ -33,10 +32,6 @@ export function Summary({
   period,
   footnote,
   switcher,
-  pulse,
-  activeFilter,
-  onSelectPulse,
-  pepTalks,
   onAskMaxie,
 }: {
   spent: number;
@@ -46,60 +41,35 @@ export function Summary({
   period: string;
   footnote: string;
   switcher: ReactNode;
-  pulse?: { cruising: number; watch: number; quests: number; zeroClub: number };
-  activeFilter?: 'all' | 'watch' | 'smooth' | 'untouched' | 'challenges';
-  onSelectPulse?: (target: 'smooth' | 'watch' | 'untouched' | 'challenges') => void;
-  pepTalks?: string[];
   onAskMaxie?: () => void;
 }) {
-  const { full, short, settings } = useSettings();
+  const { full, short } = useSettings();
   const phone = useIsPhone();
   const [showPace, setShowPace] = useState(false);
-  const [pepIdx, setPepIdx] = useState<number | null>(null);
   const shown = useCountUp(spent);
   const expected = limit * todayFrac;
   const mood = moodOf(spent, limit, expected);
   const width = limit > 0 ? Math.min(100, (spent / limit) * 100) : 0;
   const paceDelta = expected - spent;
-  const cyclePep = () => {
-    if (!pepTalks || pepTalks.length === 0) return;
-    haptic('tick', settings.quietMode);
-    setPepIdx(prev => (prev == null ? 0 : (prev + 1) % pepTalks.length));
-  };
   return (
     <section className={s.sumCard} aria-label="This cycle at a glance">
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          className={s.sumCatBtn}
-          onClick={cyclePep}
-          title="Tap Maxie for a warm pep talk"
-          aria-label="Tap Maxie for a warm pep talk"
-        >
-          <Logo size={44} mood={mood.face} followCursor />
-        </button>
-        <span style={{ display: 'flex', flexDirection: 'column', gap: 3, marginRight: 'auto', minWidth: 0, flex: '1 1 180px' }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span className={s.sumBig}>{(phone ? short : full)(shown)} spent</span>
-            <span className={s.catMoodPill} data-tone={mood.tone}>
-              {mood.label}
+      <div className={s.sumTopRow}>
+        <div className={s.sumTitleBlock}>
+          <div className={s.sumHeadingLine}>
+            <span className={s.sumBig}>{(phone ? short : full)(shown)}</span>
+            <span className={s.sumOfLimit}>
+              of {(phone ? short : full)(limit)} {period}
             </span>
-          </span>
-          <span style={{ fontSize: 14, color: C.textMuted }}>
-            of {(phone ? short : full)(limit)} {period}
-          </span>
-        </span>
+          </div>
+        </div>
         {switcher}
       </div>
-      {pepIdx != null && pepTalks && pepTalks[pepIdx] && (
-        <div className={s.sumPepBubble} role="status">
-          <span>{pepTalks[pepIdx]}</span>
-          <button type="button" className={s.textBtnSm} style={{ padding: 0, flex: 'none' }} onClick={cyclePep}>
-            Next →
-          </button>
-        </div>
-      )}
-      <div className={s.sumTrackWrap} onMouseEnter={() => setShowPace(true)} onMouseLeave={() => setShowPace(false)} onClick={() => setShowPace(v => !v)}>
+      <div
+        className={s.sumTrackWrap}
+        onMouseEnter={() => setShowPace(true)}
+        onMouseLeave={() => setShowPace(false)}
+        onClick={() => setShowPace(v => !v)}
+      >
         <span className={s.sumTrack}>
           <span className={s.sumFill} style={{ width: width + '%', background: mood.bar }} />
           {limit > 0 && todayFrac > 0 && todayFrac < 1 && (
@@ -112,42 +82,13 @@ export function Summary({
           </span>
         )}
       </div>
-      {pulse && (pulse.cruising > 0 || pulse.watch > 0 || pulse.zeroClub > 0 || pulse.quests > 0) && (
-        <div className={s.sumPulseRow} data-own-gestures aria-label="Category rhythm overview">
-          {(
-            [
-              pulse.cruising > 0 ? { key: 'smooth' as const, tone: 'good', label: `${pulse.cruising} cruising` } : null,
-              pulse.zeroClub > 0 ? { key: 'untouched' as const, tone: 'calm', label: `${pulse.zeroClub} untouched` } : null,
-              pulse.watch > 0 ? { key: 'watch' as const, tone: 'warn', label: `${pulse.watch} on watch` } : null,
-              pulse.quests > 0 ? { key: 'challenges' as const, tone: 'quest', label: `${pulse.quests} ${pulse.quests === 1 ? 'quest' : 'quests'} live` } : null,
-            ].filter((x): x is { key: 'smooth' | 'untouched' | 'watch' | 'challenges'; tone: string; label: string } => !!x)
-          ).map(pill => {
-            const on = activeFilter === pill.key;
-            return onSelectPulse ? (
-              <button
-                key={pill.key}
-                type="button"
-                className={s.sumPulsePill}
-                data-tone={pill.tone}
-                data-active={on || undefined}
-                aria-pressed={on}
-                onClick={() => onSelectPulse(pill.key)}
-              >
-                {pill.label}
-              </button>
-            ) : (
-              <span key={pill.key} className={s.sumPulsePill} data-tone={pill.tone}>
-                {pill.label}
-              </span>
-            );
-          })}
-        </div>
-      )}
       <div className={s.sumFootRow}>
-        <span style={{ fontSize: 14, color: mood.ink, fontWeight: 500 }}>{footnote}</span>
+        <span className={s.sumFootText} style={{ color: mood.tone === 'over' || mood.tone === 'warn' ? mood.ink : C.textMuted }}>
+          {footnote}
+        </span>
         {onAskMaxie && (
-          <button type="button" className={s.sxAttnPill} onClick={onAskMaxie}>
-            <Icon d={IC.sparkle} size={12} /> Ask Maxie
+          <button type="button" className={s.textBtnSm} style={{ padding: 0, gap: 5 }} onClick={onAskMaxie}>
+            <Icon d={IC.sparkle} size={13} /> Ask Maxie
           </button>
         )}
       </div>
