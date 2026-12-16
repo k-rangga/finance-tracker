@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import s from '../styles/ui.module.css';
 import { IC, Icon } from './Icon';
-import { Logo } from './Logo';
 import { Select } from './Select';
 import type { Cycle } from '../lib/cycle';
 import { cycleKey, type PlannedCost } from '../lib/cyclePlans';
@@ -24,6 +23,8 @@ type Props = {
   compact?: boolean;
   /** Render inside an existing side panel with a hairline divider instead of its own outer card box. */
   embedded?: boolean;
+  /** Render flat inside an existing card header (used inside Summary Activity tabs). */
+  bare?: boolean;
   onDismiss: (b: Bill) => void;
   /** Optional 1-tap mark paid for individual fixed bills right from the list. */
   onMarkPaid?: (b: Bill) => void;
@@ -33,7 +34,7 @@ type Props = {
  * Clean, consistent, minimalistic Upcoming bills card shared by Summary and Transactions:
  * vertically aligned rows, 1-tap or swipe-right mark-paid on fixed bills (with Undo), and an inline "+ Add" form.
  */
-export function UpcomingBills({ id, cycle, bills, limit, compact, embedded, onDismiss, onMarkPaid }: Props) {
+export function UpcomingBills({ id, cycle, bills, limit, compact, embedded, bare, onDismiss, onMarkPaid }: Props) {
   const { settings, update, short, full } = useSettings();
   const phone = useIsPhone();
   const [showAll, setShowAll] = useState(false);
@@ -78,26 +79,31 @@ export function UpcomingBills({ id, cycle, bills, limit, compact, embedded, onDi
     setAdding(false);
   };
 
-  return (
-    <section id={id} className={embedded ? s.sideCard : s.sxChartCard} aria-label="Upcoming bills">
-      <div className={s.sxChartHead}>
-        <h2 className={embedded ? s.sideTitle : s.sxChartTitle}>Upcoming bills</h2>
-        <span className={s.ubHeadRight}>
-          {bills.length > 0 && <span className={s.ubTotal}>{fmt(total)}</span>}
-          <button
-            type="button"
-            className={s.ubAddBtn}
-            aria-expanded={adding}
-            onClick={() => {
-              if (!adding) setDate(defaultDate);
-              setAdding(v => !v);
-            }}
-          >
-            <Icon d={adding ? IC.close : IC.plus} size={13} />
-            {adding ? 'Close' : 'Add'}
-          </button>
-        </span>
-      </div>
+  const addButton = (
+    <button
+      type="button"
+      className={s.ubAddBtn}
+      aria-expanded={adding}
+      onClick={() => {
+        if (!adding) setDate(defaultDate);
+        setAdding(v => !v);
+      }}
+    >
+      <Icon d={adding ? IC.close : IC.plus} size={13} />
+      {adding ? 'Close' : 'Add'}
+    </button>
+  );
+
+  const inner = (
+    <>
+      {bare && (
+        <div className={s.ubBareBar}>
+          <span className={s.ubTotal}>
+            {bills.length > 0 ? `${bills.length} due (${fmt(total)})` : 'All clear'}
+          </span>
+          {addButton}
+        </div>
+      )}
 
       {adding && (
         <form
@@ -145,10 +151,7 @@ export function UpcomingBills({ id, cycle, bills, limit, compact, embedded, onDi
       )}
 
       {bills.length === 0 ? (
-        <div className={s.mxEmptyInline}>
-          <Logo size={26} mood="happy" interactive cheer="Clear skies ahead!" />
-          <span>Clear skies until payday — no bills left.</span>
-        </div>
+        <p className={s.sxEmptyNote}>Clear skies until payday — no bills left.</p>
       ) : (
         <>
           <div className={s.ubList}>
@@ -165,12 +168,27 @@ export function UpcomingBills({ id, cycle, bills, limit, compact, embedded, onDi
             ))}
           </div>
           {limit != null && bills.length > limit && (
-            <button type="button" className={s.textBtnSm} style={{ alignSelf: 'flex-start', padding: 0 }} onClick={() => setShowAll(v => !v)}>
+            <button type="button" className={s.textBtnSm} style={{ alignSelf: 'flex-start', padding: '4px 0 0' }} onClick={() => setShowAll(v => !v)}>
               {showAll ? 'Show fewer' : `Show all ${bills.length} bills`}
             </button>
           )}
         </>
       )}
+    </>
+  );
+
+  if (bare) return inner;
+
+  return (
+    <section id={id} className={embedded ? s.sideCard : s.sxChartCard} aria-label="Upcoming bills">
+      <div className={s.sxChartHead}>
+        <h2 className={embedded ? s.sideTitle : s.sxChartTitle}>Upcoming bills</h2>
+        <span className={s.ubHeadRight}>
+          {bills.length > 0 && <span className={s.ubTotal}>{fmt(total)}</span>}
+          {addButton}
+        </span>
+      </div>
+      {inner}
     </section>
   );
 }
@@ -192,6 +210,7 @@ function UpcomingBillRow({
 }) {
   const canPay = !!(onMarkPaid && x.billId);
   const swipe = useSwipeRight(() => onMarkPaid?.(x), { enabled: canPay, quiet });
+  const cat = categoryByName(x.category);
   const overdue = /\(overdue\)$/i.test(x.title);
   const cleanTitle = tidyName(x.title.replace(/\s*\(overdue\)$/i, ''));
   const inDays = cycle.offsetOf(x.date) - cycle.dayIdx;
@@ -208,14 +227,25 @@ function UpcomingBillRow({
           : undefined
       }
     >
-      <span className={s.sxLegendDot} style={{ background: categoryByName(x.category)?.color ?? C.textSoft }} />
-      <span className={s.ubTitle} title={`${cleanTitle} · ${x.category}`}>
-        {cleanTitle}
+      <span
+        className={s.sxRowIcon}
+        style={{ background: cat?.tint ?? 'var(--surface-200)', color: cat?.color ?? C.textSoft }}
+        aria-hidden="true"
+      >
+        <Icon d={cat?.icon ?? IC.repeat} size={15} />
       </span>
-      <span className={s.ubDate} data-overdue={overdue || undefined}>
-        {dateLabel}
+      <span className={s.sxRowMain}>
+        <span className={s.sxRowTitle} title={`${cleanTitle} (${x.category})`}>
+          {cleanTitle}
+        </span>
+        <span className={s.sxRowSub}>{x.category}</span>
       </span>
-      <span className={s.ubAmt}>{fmt(x.amount)}</span>
+      <span className={s.sxRowEnd}>
+        <span className={s.ubAmt}>{fmt(x.amount)}</span>
+        <span className={s.ubDate} data-overdue={overdue || undefined}>
+          {dateLabel}
+        </span>
+      </span>
       <span className={s.ubActions}>
         {canPay && (
           <button

@@ -65,16 +65,23 @@ export function WealthCompactStrip({
             {isId ? 'Runway & Aset' : 'Runway & assets'}
           </span>
           {!expanded && (
-            <span className={s.wlStripSummary}>
-              <strong style={{ color: wealth.runwayMonths >= wealth.emergencyTargetMonths ? C.good : undefined }}>
-                {wealth.runwayMonths > 0 ? `${wealth.runwayMonths.toFixed(1)} mo` : '—'}
-              </strong>{' '}
-              runway ·{' '}
-              <strong style={{ color: wealth.freedomPct >= 100 ? C.good : undefined }}>
-                {wealth.freedomPct.toFixed(0)}%
-              </strong>{' '}
-              freedom ·{' '}
-              <strong>{short(wealth.assetsTotal)}</strong> assets
+            <span className={s.wlStripMetrics}>
+              <span className={s.wlStripMetric}>
+                <span className={s.wlStripMetricLabel}>Runway</span>{' '}
+                <strong style={{ color: wealth.runwayMonths >= wealth.emergencyTargetMonths ? C.good : undefined }}>
+                  {wealth.runwayMonths > 0 ? `${wealth.runwayMonths.toFixed(1)} mo` : '—'}
+                </strong>
+              </span>
+              <span className={s.wlStripMetric}>
+                <span className={s.wlStripMetricLabel}>Freedom</span>{' '}
+                <strong style={{ color: wealth.freedomPct >= 100 ? C.good : undefined }}>
+                  {wealth.freedomPct.toFixed(0)}%
+                </strong>
+              </span>
+              <span className={s.wlStripMetric}>
+                <span className={s.wlStripMetricLabel}>Assets</span>{' '}
+                <strong>{short(wealth.assetsTotal)}</strong>
+              </span>
             </span>
           )}
           <Icon
@@ -87,7 +94,7 @@ export function WealthCompactStrip({
         <div className={s.wlStripRight}>
           {expanded && pyfStreak >= 1 && !settings.quietMode && (
             <span className={s.wlPillGood}>
-              Pay-Yourself-First · {pyfStreak}×
+              Pay-Yourself-First {pyfStreak}×
             </span>
           )}
           <button type="button" className={s.textBtnSm} style={{ padding: 0 }} onClick={onOpenPlan}>
@@ -104,7 +111,7 @@ export function WealthCompactStrip({
               {wealth.runwayMonths > 0 ? `${wealth.runwayMonths.toFixed(1)} mo` : 'Set fund'}
             </strong>
             <span className={s.wlMetricSub}>
-              {wealth.runwayDays > 0 ? `${wealth.runwayDays} days forward · goal ${wealth.emergencyTargetMonths} mo` : `Goal: ${wealth.emergencyTargetMonths} mo emergency fund`}
+              {wealth.runwayDays > 0 ? `${wealth.runwayDays} days forward, goal ${wealth.emergencyTargetMonths} mo` : `Goal: ${wealth.emergencyTargetMonths} mo emergency fund`}
             </span>
             <span className={s.wlMiniTrack}>
               <span style={{ width: `${Math.max(wealth.runwayMonths > 0 ? 4 : 0, wealth.runwayPct)}%`, background: wealth.runwayMonths >= wealth.emergencyTargetMonths ? 'var(--good)' : 'var(--clay)' }} />
@@ -117,7 +124,7 @@ export function WealthCompactStrip({
               {wealth.freedomPct.toFixed(1)}%
             </strong>
             <span className={s.wlMetricSub}>
-              {wealth.passiveMonthly > 0 ? `${short(wealth.passiveMonthly)}/mo passive · ${wealth.freedomStage}` : `${wealth.freedomStage} · log passive yield`}
+              {wealth.passiveMonthly > 0 ? `${short(wealth.passiveMonthly)}/mo passive, ${wealth.freedomStage}` : `${wealth.freedomStage}, log passive yield`}
             </span>
             <span className={s.wlMiniTrack}>
               <span style={{ width: `${Math.min(100, Math.max(wealth.freedomPct > 0 ? 4 : 0, wealth.freedomPct))}%`, background: 'var(--good)' }} />
@@ -130,7 +137,7 @@ export function WealthCompactStrip({
               {short(wealth.assetsTotal)}
             </strong>
             <span className={s.wlMetricSub}>
-              {wealth.liabilitiesTotal > 0 ? `${short(wealth.liabilitiesTotal)} liabilities · net ${short(wealth.netProductiveWealth)}` : 'Zero tracked liabilities'}
+              {wealth.liabilitiesTotal > 0 ? `${short(wealth.liabilitiesTotal)} liabilities, net ${short(wealth.netProductiveWealth)}` : 'Zero tracked liabilities'}
             </span>
           </button>
         </div>
@@ -169,7 +176,7 @@ export function WealthCompactStrip({
               <Icon d={IC.sparkle} size={13} />
               <span>
                 Impulse leaks: <strong>{short(impulse.skipTotal)}</strong> ({impulse.skipCount}×
-                {impulse.topTrigger ? ` · #1 ${impulse.topTrigger.label}` : ''}) — Ask Maxie
+                {impulse.topTrigger ? `, #1 ${impulse.topTrigger.label}` : ''}) — Ask Maxie
               </span>
             </button>
           )}

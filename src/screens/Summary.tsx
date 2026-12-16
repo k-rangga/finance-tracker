@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import s from '../styles/ui.module.css';
 import { IC, Icon } from '../components/Icon';
-import { Logo, type MaxieMood } from '../components/Logo';
+import { Logo } from '../components/Logo';
 import { MaxieNote } from './categoryCards';
 import { storage } from '../lib/storage';
 import { Celebrate, useCountUp } from '../components/Delight';
@@ -10,7 +10,7 @@ import { cycleKey, hasPlan, nextCycleOf } from '../lib/cyclePlans';
 import { changeBadge, isEverydaySpend, type Budget, type TxView } from '../lib/budget';
 import type { Cycle } from '../lib/cycle';
 import { billLandingDay, paceInsight, weekendSafeSplit } from '../lib/pace';
-import { addDays, dayLabel, dayMonth, fmtApproxRange, fmtShort, pc, sum, tidyName, toISO } from '../lib/format';
+import { dayLabel, dayMonth, fmtApproxRange, fmtShort, sum, tidyName, toISO } from '../lib/format';
 import { haptic } from '../lib/haptics';
 import { useData, useIsBooting } from '../lib/data';
 import { useSettings } from '../lib/settings';
@@ -21,11 +21,9 @@ import type { Bill } from '../data/transactions';
 import { UpcomingBills } from '../components/UpcomingBills';
 import { nextDue } from '../lib/cards';
 import type { ActivityFilter } from './Activity';
-import { TargetIcon } from './categoriesExtras';
-import { CycleStoryModal, resolveVignetteScene, VignetteSvg } from './SummaryRituals';
+import { CycleStoryModal } from './SummaryRituals';
 import { preloadCycleStoryLazy } from './story3d/lazyPreload';
 import { WealthCompactStrip } from './WealthSection';
-import { useLiveAtmosphere } from '../lib/useAtmosphere';
 import type { FortAssetsAlert, ImpulseSummary, LifestyleCreepSignal, WealthSnapshot } from '../lib/wealth';
 
 type TxPatch = Pick<ActivityFilter, 'range'> & Partial<ActivityFilter>;
@@ -86,9 +84,11 @@ type SummaryProps = {
 };
 
 /**
- * The cycle at a glance, charts first: one unified Maxie companion bar (vignette, greeting, and Cycle Story),
- * what's left, three warm interactive tiles, wealth runway pulse, spending by day, where the money went (treemap),
- * upcoming bills, and recent activity.
+ * Ultra-light 3-card Summary (Approach B):
+ * 1) Unified This cycle hero + Saved / Bills / Cards bar,
+ * 2) Spending (By day | By category),
+ * 3) Activity (Recent | Upcoming),
+ * followed by a compact Runway & assets strip at the bottom.
  */
 export function Summary({
   cycle,
@@ -114,10 +114,9 @@ export function Summary({
   const isBooting = useIsBooting();
   const phone = useIsPhone();
   const id = toISO(cycle.start);
-  const todayISO = toISO(cycle.today);
-  const storyKey = `moneyTracker.storySeen.${todayISO}`;
   const [storyOpen, setStoryOpen] = useState(false);
   const [spendTab, setSpendTab] = useState<'day' | 'category'>('day');
+  const [activityTab, setActivityTab] = useState<'recent' | 'upcoming'>('recent');
 
   // Defer 3D valley warm-up until browser idle after boot completes so initial startup stays snappy.
   useEffect(() => {
@@ -146,35 +145,16 @@ export function Summary({
     void preloadCycleStoryLazy();
   };
 
-  // Open the 4-card Cycle Story pop-up gently on desktop first visit of the day (kept user-initiated on phones so boot stays instant).
-  useEffect(() => {
-    if (phone || isBooting || settings.quietMode || b.txs.length === 0) return;
-    if (storage.getRaw(storyKey)) return;
-    const t = setTimeout(() => {
-      storage.setRaw(storyKey, '1');
-      setStoryOpen(true);
-    }, 320);
-    return () => clearTimeout(t);
-  }, [phone, isBooting, storyKey, settings.quietMode, b.txs.length]);
-
   const target = ofIncome(SAVINGS_TARGET_PCT);
-  const scrollToBills = () => document.getElementById('summary-bills')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const openUpcoming = () => {
+    setActivityTab('upcoming');
+    requestAnimationFrame(() => document.getElementById('summary-activity')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
   return (
     <div className={s.sxSumGrid}>
       <Celebrate id={id + '.payday'} when={!isBooting && cycle.dayN === 1} />
       <Celebrate id={id + '.saved'} when={!isBooting && target > 0 && b.saved >= target} />
       <Celebrate id={id + '.under'} when={!isBooting && cycle.daysLeft <= 1 && b.spent <= b.budget} />
-      <MaxieGreeting
-        cycle={cycle}
-        budget={b}
-        target={target}
-        onAskMaxie={onAskMaxie}
-        onOpenStory={() => {
-          haptic('tap', settings.quietMode);
-          setStoryOpen(true);
-        }}
-        onPreloadStory={preloadStory}
-      />
       <QuickStartChecklist
         txCount={b.txs.length}
         onOpenGmail={onOpenGmail}
@@ -182,11 +162,40 @@ export function Summary({
         onAskMaxie={onAskMaxie}
       />
       {cycle.daysLeft <= 4 && <PlanNextNudge cycle={cycle} planned={hasPlan(settings.cyclePlans?.[cycleKey(nextCycleOf(cycle))])} onOpen={onPlanNext} />}
-      <CycleLine cycle={cycle} budget={b} />
-      <Tiles
+      <CycleHero
+        cycle={cycle}
         budget={b}
         onSavings={() => onShowTransactions({ range: 'cycle', cat: b.saved > 0 ? SAVINGS_CATEGORY : TRANSFER_CATEGORY })}
-        onBills={scrollToBills}
+        onBills={openUpcoming}
+        onOpenStory={
+          settings.quietMode
+            ? undefined
+            : () => {
+                haptic('tap', settings.quietMode);
+                setStoryOpen(true);
+              }
+        }
+        onPreloadStory={preloadStory}
+      />
+      <SpendingCard
+        tab={spendTab}
+        onTabChange={setSpendTab}
+        cycle={cycle}
+        budget={b}
+        onOpenDay={iso => onShowTransactions({ range: 'custom', from: iso, to: iso })}
+        onOpenCategory={onOpenCategory}
+        onOpenCategories={onOpenCategories}
+      />
+      <ActivityCard
+        id="summary-activity"
+        tab={activityTab}
+        onTabChange={setActivityTab}
+        budget={b}
+        cycle={cycle}
+        onSeeAll={range => onShowTransactions({ range })}
+        onOpenTx={t => onShowTransactions({ range: 'custom', from: toISO(t.date), to: toISO(t.date), cat: categoryByName(t.cat) ? t.cat : '' })}
+        onDismissBill={onDismissBill}
+        onMarkBillPaid={onMarkBillPaid}
       />
       {wealth && impulse && (
         <WealthCompactStrip
@@ -200,316 +209,8 @@ export function Summary({
           onAskMaxie={onAskMaxie}
         />
       )}
-      <SpendingCard
-        tab={spendTab}
-        onTabChange={setSpendTab}
-        cycle={cycle}
-        budget={b}
-        onOpenDay={iso => onShowTransactions({ range: 'custom', from: iso, to: iso })}
-        onOpenCategory={onOpenCategory}
-        onOpenCategories={onOpenCategories}
-      />
-      <UpcomingBills id="summary-bills" cycle={cycle} bills={b.bills} limit={5} compact onDismiss={onDismissBill} onMarkPaid={onMarkBillPaid} />
-      <Recent
-        budget={b}
-        cycle={cycle}
-        onSeeAll={range => onShowTransactions({ range })}
-        onOpenTx={t => onShowTransactions({ range: 'custom', from: toISO(t.date), to: toISO(t.date), cat: categoryByName(t.cat) ? t.cat : '' })}
-      />
       <CycleStoryModal cycle={cycle} budget={b} wealth={wealth} pyfStreak={pyfStreak} open={storyOpen} onClose={() => setStoryOpen(false)} />
     </div>
-  );
-}
-
-/** Consecutive completed days (ending yesterday) where variable spending stayed within daily target. */
-function smoothStreakDays(cycle: Cycle, b: Budget): number {
-  const varLimit = sum(b.cats.filter(c => c.type === 'variable').map(c => c.limit));
-  const dailyTarget = varLimit > 0 ? varLimit / Math.max(1, cycle.cycleDays) : b.safeDay;
-  if (dailyTarget <= 0 || cycle.dayIdx < 3) return 0;
-  const byDay = new Array<number>(cycle.dayIdx).fill(0);
-  for (const t of b.txs) {
-    if (t.offset >= 0 && t.offset < cycle.dayIdx && isEverydaySpend(t)) {
-      byDay[t.offset] += t.net;
-    }
-  }
-  let streak = 0;
-  for (let d = cycle.dayIdx - 1; d >= 0; d--) {
-    if (byDay[d] <= dailyTarget * 1.05) streak++;
-    else break;
-  }
-  return streak;
-}
-
-/**
- * Unified Maxie Companion Bar: combines Maxie's living Husky window scene, personalized daily greeting,
- * optional zero-spend pledge, and the Cycle Story replay trigger into one clean strip.
- */
-function MaxieGreeting({
-  cycle,
-  budget: b,
-  target,
-  onAskMaxie,
-  onOpenStory,
-  onPreloadStory,
-}: {
-  cycle: Cycle;
-  budget: Budget;
-  target: number;
-  onAskMaxie: (ask?: string) => void;
-  onOpenStory: () => void;
-  onPreloadStory?: () => void;
-}) {
-  const { short, settings } = useSettings();
-  const id = settings.maxieLanguage === 'id';
-  const name = settings.name.trim();
-  const pledgeKey = `moneyTracker.zeroPledge.${toISO(cycle.today)}`;
-  const [pledged, setPledged] = useState(() => storage.get<boolean>(pledgeKey, false));
-  const [pledgePop, setPledgePop] = useState(false);
-  useEffect(() => {
-    setPledged(storage.get<boolean>(pledgeKey, false));
-  }, [pledgeKey]);
-  useEffect(() => {
-    if (!pledgePop) return;
-    const t = setTimeout(() => setPledgePop(false), 1400);
-    return () => clearTimeout(t);
-  }, [pledgePop]);
-
-  const togglePledge = () => {
-    setPledged(prev => {
-      const next = !prev;
-      storage.set(pledgeKey, next);
-      if (next) {
-        haptic('success', settings.quietMode);
-        if (!settings.quietMode) setPledgePop(true);
-      } else {
-        haptic('tick', settings.quietMode);
-        setPledgePop(false);
-      }
-      return next;
-    });
-  };
-
-  const { atmosphere, now } = useLiveAtmosphere();
-  const hr = now.getHours();
-  const isChristmas = atmosphere.season === 'christmas';
-  const baseSalutation = isChristmas
-    ? id
-      ? hr < 11
-        ? 'Selamat pagi Natal'
-        : hr < 18
-          ? 'Selamat hari Natal'
-          : 'Selamat malam Natal'
-      : hr < 12
-        ? 'Warm holiday morning'
-        : hr < 18
-          ? 'Warm holiday afternoon'
-          : 'Cozy holiday evening'
-    : id
-      ? hr < 11
-        ? 'Selamat pagi'
-        : hr < 15
-          ? 'Selamat siang'
-          : hr < 19
-            ? 'Selamat sore'
-            : 'Selamat malam'
-      : hr < 12
-        ? 'Good morning'
-        : hr < 18
-          ? 'Good afternoon'
-          : 'Good evening';
-  const salutation = `${baseSalutation}${name ? `, ${name}` : ''}!`;
-  const left = b.budget - b.spent - b.fixedDue;
-  // Everyday spending only: paying a bill doesn't break a zero-spend day.
-  const todaySpend = sum(b.txs.filter(t => t.offset === cycle.dayIdx && isEverydaySpend(t)).map(t => t.net));
-  const yesterdaySpend =
-    cycle.dayIdx > 0
-      ? sum(b.txs.filter(t => t.offset === cycle.dayIdx - 1 && isEverydaySpend(t)).map(t => t.net))
-      : null;
-  const yesterdayPledged = cycle.dayIdx > 0 && storage.get<boolean>(`moneyTracker.zeroPledge.${toISO(addDays(cycle.today, -1))}`, false);
-  const keptYesterday = yesterdayPledged && yesterdaySpend === 0;
-  const recentSavings = b.txs.some(t => t.isSavings && t.offset >= Math.max(0, cycle.dayIdx - 1));
-  const streak = smoothStreakDays(cycle, b);
-  const sceneInfo = resolveVignetteScene({
-    cycle,
-    budget: b,
-    target,
-    streak,
-    todaySpend,
-    now,
-    weather: atmosphere.weather,
-    season: atmosphere.season,
-  });
-
-  const insight = paceInsight({
-    budget: b.budget,
-    projTotal: b.projTotal,
-    oneOffs: b.proj.oneOffs,
-    remainingVar: b.proj.remainingVar,
-    daysLeft: cycle.daysLeft,
-    dayN: cycle.dayN,
-    cycleDays: cycle.cycleDays,
-    cats: b.cats,
-  });
-
-  let mood: MaxieMood = 'happy';
-  let line = '';
-  let quickAsk: string | undefined;
-  if (cycle.dayN === 1) {
-    mood = 'happy';
-    line = id
-      ? `Selamat gajian${name ? `, ${name}` : ''}. Siklus baru, lembaran bersih — semoga bulan ini terasa ringan.`
-      : `Happy payday${name ? `, ${name}` : ''}. Fresh cycle, clean slate — wishing you a steady month ahead.`;
-  } else if (left < 0) {
-    mood = 'steady';
-    line = id
-      ? `${salutation} Siklus ini sedikit di atas rencana sebesar ${short(-left)} — tidak perlu buru-buru, kita atur pelan-pelan ya.`
-      : `${salutation} Slightly above plan by ${short(-left)} — no rush, we can ease it back one day at a time.`;
-    quickAsk = id ? 'Kenapa siklus ini di atas rencana dan gimana cara aturnya?' : 'Why am I above plan and how do I ease back?';
-  } else if (cycle.daysLeft <= 3 && left >= 0) {
-    mood = 'happy';
-    line = id
-      ? `${salutation} Tinggal ${cycle.daysLeft + 1} hari menuju gajian dengan sisa ${short(left)} — penutup yang tenang dan rapi.`
-      : `${salutation} Just ${cycle.daysLeft + 1} days to payday with ${short(left)} to spare — a calm, steady finish.`;
-  } else if (insight.tier === 'over' && insight.oneOffExplains) {
-    mood = 'happy';
-    line = id
-      ? `${salutation} Ritme harianmu tetap tenang — proyeksi agak tinggi hanya karena transaksi besar ${short(b.proj.oneOffs)} sekali jalan.`
-      : `${salutation} Your everyday pace is steady — the projection only edges over because of ${short(b.proj.oneOffs)} in one-offs.`;
-  } else if (insight.tier === 'over' && insight.trimPerDay > 0) {
-    mood = 'steady';
-    const driverNoteId = insight.topDriver ? ` (terutama ${insight.topDriver.name})` : '';
-    const driverNoteEn = insight.topDriver ? ` (mostly ${insight.topDriver.name})` : '';
-    line = id
-      ? `${salutation} Proyeksi sedikit di atas rencana — kurangi sekitar ${short(insight.trimPerDay)}/hari${driverNoteId} supaya finis tetap aman.`
-      : `${salutation} Heading a touch above plan — easing back ~${short(insight.trimPerDay)}/day${driverNoteEn} brings you right back on track.`;
-    quickAsk = id ? 'Gimana cara ngerem pengeluaran dengan santai sampai gajian?' : 'How can I gently ease back spending until payday?';
-  } else if (SAVINGS_TARGET_PCT > 0 && b.savedPct >= SAVINGS_TARGET_PCT && (cycle.dayN <= 4 || recentSavings)) {
-    mood = 'happy';
-    line = id
-      ? `${salutation} Target tabungan ${SAVINGS_TARGET_PCT}% siklus ini sudah tercapai — langkah yang mantap.`
-      : `${salutation} Savings goal reached — ${Math.round(b.savedPct)}% already set aside this cycle.`;
-  } else if (streak >= 4) {
-    mood = 'happy';
-    line = id
-      ? `${salutation} ${streak} hari berturut-turut berjalan mulus — ruang lega masih ${short(b.safeDay)} per hari.`
-      : `${salutation} ${streak} calm days in a row — steady room ahead at ${short(b.safeDay)} a day.`;
-  } else if (yesterdaySpend === 0 && cycle.dayN >= 2) {
-    mood = 'happy';
-    line = id
-      ? `${salutation} Kemarin nol pengeluaran — ritme yang tenang untuk dibawa ke hari ini.`
-      : `${salutation} Zero spend yesterday — quiet momentum to carry into today.`;
-  } else if (insight.tier === 'calm' && b.budget > 0 && insight.spareBy >= b.budget * 0.08 && cycle.dayN >= 4) {
-    mood = 'happy';
-    line = id
-      ? `${salutation} Ritmemu terasa tenang — proyeksi masih punya ruang lega ${short(insight.spareBy)} sampai gajian.`
-      : `${salutation} Nicely paced — on track to finish with ${short(insight.spareBy)} to spare by payday.`;
-  } else {
-    mood = 'happy';
-    line = id
-      ? `${salutation} Semua masih lega di ${short(b.safeDay)} per hari sampai gajian nanti — semoga harimu tenang.`
-      : `${salutation} Looking steady at ${short(b.safeDay)} a day until payday — hope today feels light.`;
-  }
-
-  const cheer =
-    pledged && todaySpend === 0
-      ? id
-        ? 'Mode nol pengeluaran aktif.'
-        : 'Zero-spend day active.'
-      : left < 0
-        ? id
-          ? 'Pelan-pelan kita rapikan bersama.'
-          : 'Easy to ease back together.'
-        : streak >= 3
-          ? id
-            ? `${streak} hari berjalan mulus.`
-            : `${streak} calm days in a row.`
-          : id
-            ? `Masih ada ${short(left)} ruang lega.`
-            : `${short(left)} of breathing room.`;
-
-  const hasActions = !settings.quietMode || todaySpend === 0 || !!quickAsk || keptYesterday;
-
-  return (
-    <section
-      className={s.vigCard}
-      data-wide
-      data-scene={sceneInfo.scene}
-      data-weather={sceneInfo.weather}
-      data-season={sceneInfo.season}
-      aria-label={`Maxie: ${sceneInfo.label}`}
-    >
-      {settings.quietMode ? (
-        <Logo size={36} mood={mood} interactive followCursor cheer={cheer} />
-      ) : (
-        <button
-          type="button"
-          className={s.vigArtBtn}
-          onMouseEnter={onPreloadStory}
-          onFocus={onPreloadStory}
-          onClick={onOpenStory}
-          title={`${sceneInfo.label} — open Cycle story`}
-          aria-label={`Open Cycle story (${sceneInfo.label})`}
-        >
-          <VignetteSvg
-            scene={sceneInfo.scene}
-            weather={sceneInfo.weather}
-            plantStage={sceneInfo.plantStage}
-            plantWilted={sceneInfo.plantWilted}
-            isChristmas={sceneInfo.isChristmas}
-          />
-        </button>
-      )}
-      <div className={s.vigBody}>
-        {!settings.quietMode && <span className={s.vigTag}>{sceneInfo.label}</span>}
-        <p className={s.mxGreetingText}>{line}</p>
-        {hasActions && (
-          <div className={s.vigMetaRow}>
-            {!settings.quietMode && (
-              <button
-                type="button"
-                className={s.vigStoryBtn}
-                onMouseEnter={onPreloadStory}
-                onFocus={onPreloadStory}
-                onClick={onOpenStory}
-              >
-                <Icon d={IC.sparkle} size={13} />
-                {id ? 'Cerita siklus' : 'Cycle story'}
-              </button>
-            )}
-            {todaySpend === 0 && (
-              <button
-                type="button"
-                className={s.mxPledgeBtn}
-                data-active={pledged || undefined}
-                data-pop={pledgePop || undefined}
-                aria-pressed={pledged}
-                onClick={togglePledge}
-              >
-                {pledged ? <Icon d={IC.check} size={12} strokeWidth={2.4} /> : <TargetIcon size={13} />}
-                {pledged
-                  ? id
-                    ? 'Hari nol pengeluaran aktif'
-                    : 'Zero-spend day active'
-                  : id
-                    ? 'Target nol pengeluaran'
-                    : 'Zero-spend day'}
-              </button>
-            )}
-            {keptYesterday && (
-              <span className={s.pledgeKeptBadge}>
-                <Icon d={IC.check} size={11} strokeWidth={2.5} />
-                {id ? 'Target kemarin tercapai' : 'Pledge kept yesterday'}
-              </span>
-            )}
-            {quickAsk && (
-              <button type="button" className={s.sxAttnPill} onClick={() => onAskMaxie(quickAsk)}>
-                <Icon d={IC.sparkle} size={12} /> {id ? 'Tanya Maxie' : 'Ask Maxie'}
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-    </section>
   );
 }
 
@@ -563,14 +264,31 @@ const CW = 320;
 const CH = 120;
 
 /**
- * What's left on top; below it, the running total of what you've spent (solid), an ideal-pace reference diagonal,
- * a dashed projection to payday at your pace so far plus the bills still to come, and your plan as a flat line.
+ * Unified Card 1 (`CycleHero`): remaining budget, expandable safe daily cap, 3-column Spent / Plan / Projected
+ * metrics, interactive pace curve, and integrated 3-column Saved / Bills / Cards bar at the bottom.
  */
-function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
-  const { settings, short, full } = useSettings();
+function CycleHero({
+  cycle,
+  budget: b,
+  onSavings,
+  onBills,
+  onOpenStory,
+  onPreloadStory,
+}: {
+  cycle: Cycle;
+  budget: Budget;
+  onSavings: () => void;
+  onBills: () => void;
+  onOpenStory?: () => void;
+  onPreloadStory?: () => void;
+}) {
+  const { settings, short, full, ofIncome } = useSettings();
+  const phone = useIsPhone();
+  const { cardStatements } = useData();
   const idr = settings.currency === 'IDR';
   const [hover, setHover] = useState<number | null>(null);
   const [showTip, setShowTip] = useState(false);
+  const [cardsOpen, setCardsOpen] = useState(false);
   const left = b.budget - b.spent - b.fixedDue;
   const shownLeft = useCountUp(Math.abs(left), 700, 'summary.left');
   const tone = paceTone(b.spent, b.budget, b.paceToday);
@@ -582,17 +300,12 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
   const perDay = new Array<number>(days).fill(0);
   for (const t of b.txs) {
     if (t.offset >= 0 && t.offset < days && categoryByName(t.cat)) {
-      // Fold any post-dated already-counted cycle transaction into today so the curve always reconciles with b.spent.
       perDay[Math.min(t.offset, today)] += t.net;
     }
   }
   const cum: number[] = [];
   perDay.reduce((acc, v, i) => (cum[i] = acc + v), 0);
   const spentNow = cum[today] ?? b.spent;
-  const todaySpend = sum(b.txs.filter(t => t.offset === today && isEverydaySpend(t)).map(t => t.net));
-  const todayCap = Math.max(0, b.safeDay);
-  const todayPct = todayCap > 0 ? (todaySpend / todayCap) * 100 : todaySpend > 0 ? 100 : 0;
-  const todayTone: 'calm' | 'near' | 'over' = todayCap > 0 && todaySpend > todayCap ? 'over' : todayPct >= 82 ? 'near' : 'calm';
   const end = Math.max(b.projTotal, spentNow);
   const endLow = Math.max(spentNow, spentNow + (b.proj.bandLow[days - 1] ?? 0));
   const endHigh = Math.max(end, spentNow + (b.proj.bandHigh[days - 1] ?? 0));
@@ -602,7 +315,6 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
   const actual = cum.slice(0, today + 1).map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ');
   const area = `${actual} L${x(today).toFixed(1)} ${CH} L0 ${CH} Z`;
 
-  // 3-tier calm tone: neutral (<= plan), warm amber (within 5% over), soft red (>5% over).
   const insight = paceInsight({
     budget: b.budget,
     projTotal: end,
@@ -621,7 +333,6 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
   const shownFuture = hover != null && hover > today && hover < days ? hover : null;
   const activeDay = shownPast ?? shownFuture;
   const projAt = (i: number) => spentNow + (b.proj.add[i] ?? 0);
-  // Projected path: everyday spend follows your rhythm; bills step up on the day they're due.
   let projPath = `M${x(today).toFixed(1)} ${y(spentNow).toFixed(1)}`;
   const hiPts: string[] = [`${x(today).toFixed(1)} ${y(spentNow).toFixed(1)}`];
   const loPts: string[] = [`${x(today).toFixed(1)} ${y(spentNow).toFixed(1)}`];
@@ -653,7 +364,6 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
     .join(', ');
 
   const cur = settings.currency;
-  // Crisp one-line guidance with essential numbers only.
   const minSpare = Math.max(b.budget * 0.05, idr ? 100_000 : 10);
   const guidance: { tone?: 'good' | 'near' | 'over'; node: ReactNode } | null = (() => {
     if (b.budget <= 0 || cycle.daysLeft <= 0) return null;
@@ -661,7 +371,7 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
       return {
         node: (
           <>
-            Steady pace · <strong>{fmtShort(b.proj.oneOffs, cur)}</strong> one-off
+            Steady pace, <strong>{fmtShort(b.proj.oneOffs, cur)}</strong> one-off
           </>
         ),
       };
@@ -688,7 +398,7 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
         tone: 'good',
         node: (
           <>
-            On track · <strong>{fmtShort(insight.spareBy, cur)}</strong> spare
+            On track, <strong>{fmtShort(insight.spareBy, cur)}</strong> spare
           </>
         ),
       };
@@ -697,7 +407,7 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
       return {
         node: (
           <>
-            On pace · watch <strong>{insight.topDriver.name}</strong>
+            Watch <strong>{insight.topDriver.name}</strong>
           </>
         ),
       };
@@ -715,213 +425,8 @@ function CycleLine({ cycle, budget: b }: { cycle: Cycle; budget: Budget }) {
     setHover(Math.round(frac * (days - 1)));
   };
   const estLabel = showRange ? fmtApproxRange(endLow, endHigh, cur) : fmtShort(end, cur);
-  return (
-    <ChartCard hero title="This cycle" right={`${cycle.daysLeft + 1}d left`}>
-      <div className={s.sxLeftHead}>
-        <span className={s.sxLeftBig} style={{ color: left < 0 ? C.redInk : C.text }}>
-          {short(shownLeft)}
-        </span>
-        <span className={s.sxLeftLabel}>{left < 0 ? 'over' : 'left'}</span>
-        {hasDayTip ? (
-          <button
-            type="button"
-            className={s.sxLeftDayBtn}
-            aria-expanded={showTip}
-            onClick={() => setShowTip(v => !v)}
-            title={`Safe daily cap: ${full(b.safeDay)}/day`}
-          >
-            <span>
-              <strong style={{ color: tone.ink }}>{fmtShort(b.safeDay, cur)}</strong>/day
-            </span>
-            <span className={s.sxDayChev} data-open={showTip || undefined} aria-hidden="true">
-              <Icon d={IC.chevDown} size={13} strokeWidth={2.2} />
-            </span>
-          </button>
-        ) : (
-          <span className={s.sxLeftDay}>
-            <strong style={{ color: tone.ink }}>{fmtShort(b.safeDay, cur)}</strong>/day
-          </span>
-        )}
-      </div>
-      {showTip && hasDayTip && (
-        <span className={s.sxPaceBonus}>
-          {wkSplit && (
-            <>
-              Weekdays <strong>{fmtShort(wkSplit.weekdaySafe, cur)}</strong> · Weekends <strong>{fmtShort(wkSplit.weekendSafe, cur)}</strong>
-              {tomorrowSafe > b.safeDay + 1 ? ' · ' : ''}
-            </>
-          )}
-          {tomorrowSafe > b.safeDay + 1 && (
-            <>
-              Zero-spend today → <strong>{fmtShort(tomorrowSafe, cur)}</strong> tomorrow
-            </>
-          )}
-        </span>
-      )}
-      <div className={s.sxParamWrap}>
-        <div
-          className={s.sxParamRow}
-          role="group"
-          aria-label={`Today ${full(todaySpend)} of ${full(todayCap)}, Plan ${full(b.budget)}, Estimated ${estLabel}`}
-        >
-          {todayCap > 0 && (
-            <span className={s.sxParamItem} data-tone={todayTone}>
-              Today <strong>{fmtShort(todaySpend, cur)}</strong>/{fmtShort(todayCap, cur)}
-            </span>
-          )}
-          {todayCap > 0 && b.budget > 0 && <span className={s.sxParamDot} aria-hidden="true">·</span>}
-          {b.budget > 0 && (
-            <span className={s.sxParamItem}>
-              Plan <strong>{fmtShort(b.budget, cur)}</strong>
-            </span>
-          )}
-          <span className={s.sxParamDot} aria-hidden="true">·</span>
-          <span className={s.sxParamItem} title={projNote}>
-            Est. <strong style={{ color: projInk }}>{estLabel}</strong>
-          </span>
-        </div>
-        {todayCap > 0 && (
-          <span className={s.sxTodayBar} aria-hidden="true">
-            <span className={s.sxTodayFill} data-tone={todayTone} style={{ width: pc(todayPct) }} />
-          </span>
-        )}
-      </div>
-      <div className={s.sxLine} data-own-gestures onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setHover(null)} onPointerCancel={() => setHover(null)}>
-        <svg viewBox={`0 0 ${CW} ${CH}`} preserveAspectRatio="none" role="img" aria-label={`Spent ${full(spentNow)} so far; heading for ${full(end)} by payday, plan ${full(b.budget)}`}>
-          <defs>
-            <linearGradient id="sxCycleFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--clay)" stopOpacity="0.28" />
-              <stop offset="100%" stopColor="var(--clay)" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          <path d={area} fill="url(#sxCycleFill)" />
-          {b.budget > 0 && (
-            <line
-              x1={0}
-              x2={CW}
-              y1={y(b.budget)}
-              y2={y(b.budget)}
-              stroke="var(--line-strong)"
-              strokeWidth={1}
-              strokeDasharray="3 4"
-              opacity={0.55}
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-          {b.budget > 0 && (
-            <line
-              x1={0}
-              y1={y(0)}
-              x2={CW}
-              y2={y(b.budget)}
-              stroke="var(--line-strong)"
-              strokeWidth={1}
-              strokeDasharray="2 4"
-              opacity={0.32}
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-          {showBand && <path d={bandPath} fill={bandFill} opacity={0.11} />}
-          {today < days - 1 && (
-            <path
-              d={projPath}
-              fill="none"
-              stroke={projStroke}
-              strokeWidth={1.8}
-              strokeDasharray="5 4"
-              strokeLinejoin="round"
-              opacity={insight.tier === 'calm' ? 0.72 : 0.88}
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-          <path d={actual} fill="none" stroke="var(--clay)" strokeWidth={2.2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-          {activeDay != null && <line x1={x(activeDay)} x2={x(activeDay)} y1={0} y2={CH} stroke="var(--line-strong)" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
-        </svg>
-        <span
-          className={s.sxLineDot}
-          data-future={shownFuture != null || undefined}
-          data-near={shownFuture != null && insight.tier === 'near' ? true : undefined}
-          data-over={shownFuture != null && insight.tier === 'over' ? true : undefined}
-          style={{ left: `${(x(dotDay) / CW) * 100}%`, top: `${(y(dotVal) / CH) * 100}%` }}
-        />
-        {activeDay == null && (
-          <span
-            className={s.sxLineToday}
-            data-below={y(cum[today]) < CH * 0.34 || undefined}
-            style={{
-              left: `${Math.max(8, Math.min(92, (x(today) / CW) * 100))}%`,
-              top: `${(y(cum[today]) / CH) * 100}%`,
-            }}
-            aria-hidden="true"
-          >
-            Today
-          </span>
-        )}
-        {b.budget > 0 && (
-          <span className={s.sxLinePlan} style={{ top: `${(y(b.budget) / CH) * 100}%` }} aria-hidden="true">
-            Plan
-          </span>
-        )}
-      </div>
-      <div className={s.sxDayAxis} aria-hidden="true">
-        <span>{dayMonth(cycle.start)}</span>
-        <span>{dayMonth(cycle.next)}</span>
-      </div>
-      <div className={s.sxPaceInsight} data-tone={activeDay != null ? undefined : guidance?.tone}>
-        {shownPast != null ? (
-          <span>
-            {dayMonth(cycle.dateOf(shownPast))} · <strong>{fmtShort(cum[shownPast], cur)}</strong> spent
-          </span>
-        ) : shownFuture != null ? (
-          (() => {
-            const val = projAt(shownFuture);
-            const rem = b.budget - val;
-            const due = billsOnDay(shownFuture);
-            return (
-              <span>
-                {dayMonth(cycle.dateOf(shownFuture))} · Est. <strong style={{ color: projInk }}>{fmtShort(val, cur)}</strong>
-                {b.budget > 0 && (
-                  <>
-                    {' ('}
-                    <strong style={{ color: rem >= 0 ? C.good : rem >= -b.budget * 0.05 ? C.amberInk : C.redInk }}>
-                      {rem >= 0 ? `${fmtShort(rem, cur)} left` : `${fmtShort(-rem, cur)} over`}
-                    </strong>
-                    {due.length > 0 ? ` · ${due.join(', ')}` : ''}
-                    {')'}
-                  </>
-                )}
-              </span>
-            );
-          })()
-        ) : (
-          <span className={s.sxLineFootRow}>
-            <span>
-              <strong>{fmtShort(spentNow, cur)}</strong> spent
-              {guidance ? (
-                <>
-                  {' · '}
-                  {guidance.node}
-                </>
-              ) : null}
-            </span>
-            {vsLast && (
-              <span className={s.sxDeltaText} style={{ color: vsLast.ink }} title="Compared to the same point last cycle">
-                {vsLast.label} vs last
-              </span>
-            )}
-          </span>
-        )}
-      </div>
-    </ChartCard>
-  );
-}
 
-/** Unified 3-column summary bar: Saved (% + goal), Bills to come, and Card bill (with expandable breakdown). */
-function Tiles({ budget: b, onSavings, onBills }: { budget: Budget; onSavings: () => void; onBills: () => void }) {
-  const { short, full, ofIncome, settings } = useSettings();
-  const phone = useIsPhone();
-  const { cardStatements } = useData();
-  const [cardsOpen, setCardsOpen] = useState(false);
+  // Integrated 3-column KPI bar data (Saved, Bills, Cards)
   const bills = b.bills;
   const billTotal = sum(bills.map(x => x.amount));
   const nextBill = [...bills].sort((a, z) => a.date.getTime() - z.date.getTime())[0];
@@ -937,13 +442,12 @@ function Tiles({ budget: b, onSavings, onBills }: { budget: Budget; onSavings: (
         : 'Not set'
     : target > 0
       ? savedShare >= 1
-        ? `Goal reached, ${short(b.saved)} set aside`
-        : `${short(b.saved)} of ${short(target)} goal`
+        ? `Goal reached, ${short(b.saved)}`
+        : `${short(b.saved)} of ${short(target)}`
       : b.saved > 0
         ? `${short(b.saved)} set aside`
-        : 'No savings goal set';
+        : 'No goal set';
   const activeCards = b.cards.filter(c => c.owed > 0 || c.spent > 0 || c.lastBill > 0 || c.paid > 0);
-  // Each card's next due date (from its statement email or the due day in Settings) and when you last paid it.
   const dueOf = (account: string) => nextDue(account, settings.cards, cardStatements);
   const nextCardDue = activeCards
     .filter(c => c.owed > 0)
@@ -954,15 +458,15 @@ function Tiles({ budget: b, onSavings, onBills }: { budget: Budget; onSavings: (
     ? bills.length === 0
       ? 'All clear'
       : nextBill
-        ? `${bills.length} · ${dayMonth(nextBill.date)}`
+        ? `Next ${dayMonth(nextBill.date)}`
         : `${bills.length} due`
     : bills.length === 0
       ? 'All clear until payday'
       : bills.length === 1 && nextBill
-        ? `${tidyName(nextBill.title)} on ${dayMonth(nextBill.date)}`
+        ? `${tidyName(nextBill.title)}, ${dayMonth(nextBill.date)}`
         : nextBill
-          ? `${bills.length} scheduled, next on ${dayMonth(nextBill.date)}`
-          : `${bills.length} scheduled before payday`;
+          ? `${bills.length} due, next ${dayMonth(nextBill.date)}`
+          : `${bills.length} scheduled`;
   const cardsNote = phone
     ? owed <= 0
       ? 'Settled'
@@ -972,18 +476,239 @@ function Tiles({ budget: b, onSavings, onBills }: { budget: Budget; onSavings: (
     : owed <= 0
       ? 'All settled'
       : nextCardDue
-        ? `${activeCards.length > 1 ? nextCardDue.account + ' due' : 'Due'} ${dayMonth(nextCardDue.due)}${cardInstallments > 0 ? ` (${short(cardInstallments)} installments)` : ''}`
-      : cardInstallments > 0
-        ? `Includes ${short(cardInstallments)} in installments`
-        : activeCards.length > 1
-          ? `Across ${activeCards.length} cards this cycle`
-          : activeCards[0]
-            ? `On ${activeCards[0].account} this cycle`
-            : 'On your cards this cycle';
+        ? `${activeCards.length > 1 ? nextCardDue.account + ' due' : 'Due'} ${dayMonth(nextCardDue.due)}${cardInstallments > 0 ? ` (${short(cardInstallments)} inst.)` : ''}`
+        : cardInstallments > 0
+          ? `${short(cardInstallments)} in installments`
+          : activeCards.length > 1
+            ? `${activeCards.length} cards this cycle`
+            : activeCards[0]
+              ? activeCards[0].account
+              : 'This cycle';
 
   return (
-    <section className={s.sxTilesCard} aria-label="Cycle overview">
-      <div className={s.sxTilesBar}>
+    <section className={s.sxHeroCard} data-wide aria-label="This cycle">
+      <div className={s.sxHeroTop}>
+        <div className={s.sxChartHead}>
+          <div className={s.sxChartTitleGroup}>
+            <h2 className={s.sxChartTitle}>This cycle</h2>
+            <span className={s.sxSpendDateSpan}>{cycle.daysLeft + 1}d left</span>
+          </div>
+          {onOpenStory && (
+            <button
+              type="button"
+              className={s.sxStoryTrigger}
+              onMouseEnter={onPreloadStory}
+              onFocus={onPreloadStory}
+              onClick={onOpenStory}
+            >
+              <Icon d={IC.sparkle} size={12} />
+              Story
+            </button>
+          )}
+        </div>
+
+        <div className={s.sxLeftHead}>
+          <span className={s.sxLeftBig} style={{ color: left < 0 ? C.redInk : C.text }}>
+            {short(shownLeft)}
+          </span>
+          <span className={s.sxLeftLabel}>{left < 0 ? 'over' : 'left'}</span>
+          {hasDayTip ? (
+            <button
+              type="button"
+              className={s.sxLeftDayBtn}
+              aria-expanded={showTip}
+              onClick={() => setShowTip(v => !v)}
+              title={`Safe daily cap: ${full(b.safeDay)}/day`}
+            >
+              <span>
+                <strong style={{ color: tone.ink }}>{fmtShort(b.safeDay, cur)}</strong>/day
+              </span>
+              <span className={s.sxDayChev} data-open={showTip || undefined} aria-hidden="true">
+                <Icon d={IC.chevDown} size={13} strokeWidth={2.2} />
+              </span>
+            </button>
+          ) : (
+            <span className={s.sxLeftDay}>
+              <strong style={{ color: tone.ink }}>{fmtShort(b.safeDay, cur)}</strong>/day
+            </span>
+          )}
+        </div>
+
+        {showTip && hasDayTip && (
+          <div className={s.sxPaceBonus}>
+            {wkSplit && (
+              <>
+                <span>
+                  Weekdays <strong>{fmtShort(wkSplit.weekdaySafe, cur)}</strong>
+                </span>
+                <span>
+                  Weekends <strong>{fmtShort(wkSplit.weekendSafe, cur)}</strong>
+                </span>
+              </>
+            )}
+            {tomorrowSafe > b.safeDay + 1 && (
+              <span>
+                Zero-spend today → <strong>{fmtShort(tomorrowSafe, cur)}</strong> tomorrow
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className={s.sxCycleStats} role="group" aria-label={`Spent ${full(spentNow)}, Plan ${full(b.budget)}, Projected ${estLabel}`}>
+          <div className={s.sxCycleStat}>
+            <span className={s.sxCycleStatLabel}>Spent</span>
+            <span className={s.sxCycleStatVal}>{fmtShort(spentNow, cur)}</span>
+          </div>
+          <div className={s.sxCycleStat}>
+            <span className={s.sxCycleStatLabel}>Plan</span>
+            <span className={s.sxCycleStatVal}>{b.budget > 0 ? fmtShort(b.budget, cur) : 'Not set'}</span>
+          </div>
+          <div className={s.sxCycleStat} title={projNote}>
+            <span className={s.sxCycleStatLabel}>Projected</span>
+            <span className={s.sxCycleStatVal} style={{ color: projInk }}>
+              {estLabel}
+            </span>
+          </div>
+        </div>
+
+        <div className={s.sxLine} data-own-gestures onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setHover(null)} onPointerCancel={() => setHover(null)}>
+          <svg viewBox={`0 0 ${CW} ${CH}`} preserveAspectRatio="none" role="img" aria-label={`Spent ${full(spentNow)} so far; heading for ${full(end)} by payday, plan ${full(b.budget)}`}>
+            <defs>
+              <linearGradient id="sxCycleFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--clay)" stopOpacity="0.24" />
+                <stop offset="100%" stopColor="var(--clay)" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            <path d={area} fill="url(#sxCycleFill)" />
+            {b.budget > 0 && (
+              <line
+                x1={0}
+                x2={CW}
+                y1={y(b.budget)}
+                y2={y(b.budget)}
+                stroke="var(--line-strong)"
+                strokeWidth={1}
+                strokeDasharray="3 4"
+                opacity={0.55}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            {b.budget > 0 && (
+              <line
+                x1={0}
+                y1={y(0)}
+                x2={CW}
+                y2={y(b.budget)}
+                stroke="var(--line-strong)"
+                strokeWidth={1}
+                strokeDasharray="2 4"
+                opacity={0.32}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            {showBand && <path d={bandPath} fill={bandFill} opacity={0.11} />}
+            {today < days - 1 && (
+              <path
+                d={projPath}
+                fill="none"
+                stroke={projStroke}
+                strokeWidth={1.8}
+                strokeDasharray="5 4"
+                strokeLinejoin="round"
+                opacity={insight.tier === 'calm' ? 0.72 : 0.88}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            <path d={actual} fill="none" stroke="var(--clay)" strokeWidth={2.2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            {activeDay != null && <line x1={x(activeDay)} x2={x(activeDay)} y1={0} y2={CH} stroke="var(--line-strong)" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+          </svg>
+          <span
+            className={s.sxLineDot}
+            data-future={shownFuture != null || undefined}
+            data-near={shownFuture != null && insight.tier === 'near' ? true : undefined}
+            data-over={shownFuture != null && insight.tier === 'over' ? true : undefined}
+            style={{ left: `${(x(dotDay) / CW) * 100}%`, top: `${(y(dotVal) / CH) * 100}%` }}
+          />
+          {activeDay == null && (
+            <span
+              className={s.sxLineToday}
+              data-below={y(cum[today]) < CH * 0.34 || undefined}
+              style={{
+                left: `${Math.max(8, Math.min(92, (x(today) / CW) * 100))}%`,
+                top: `${(y(cum[today]) / CH) * 100}%`,
+              }}
+              aria-hidden="true"
+            >
+              Today
+            </span>
+          )}
+          {b.budget > 0 && (
+            <span className={s.sxLinePlan} style={{ top: `${(y(b.budget) / CH) * 100}%` }} aria-hidden="true">
+              Plan
+            </span>
+          )}
+        </div>
+        <div className={s.sxDayAxis} aria-hidden="true">
+          <span>{dayMonth(cycle.start)}</span>
+          <span>{dayMonth(cycle.next)}</span>
+        </div>
+
+        <div className={s.sxPaceInsight} data-tone={activeDay != null ? undefined : guidance?.tone}>
+          {shownPast != null ? (
+            <span className={s.sxLineFootRow}>
+              <span>{dayMonth(cycle.dateOf(shownPast))}</span>
+              <span>
+                <strong>{fmtShort(cum[shownPast], cur)}</strong> spent
+              </span>
+            </span>
+          ) : shownFuture != null ? (
+            (() => {
+              const val = projAt(shownFuture);
+              const rem = b.budget - val;
+              const due = billsOnDay(shownFuture);
+              return (
+                <span className={s.sxLineFootRow}>
+                  <span>
+                    {dayMonth(cycle.dateOf(shownFuture))}
+                    {due.length > 0 ? ` (${due.join(', ')})` : ''}
+                  </span>
+                  <span>
+                    Est. <strong style={{ color: projInk }}>{fmtShort(val, cur)}</strong>
+                    {b.budget > 0 && (
+                      <>
+                        {' ('}
+                        <strong style={{ color: rem >= 0 ? C.good : rem >= -b.budget * 0.05 ? C.amberInk : C.redInk }}>
+                          {rem >= 0 ? `${fmtShort(rem, cur)} left` : `${fmtShort(-rem, cur)} over`}
+                        </strong>
+                        {')'}
+                      </>
+                    )}
+                  </span>
+                </span>
+              );
+            })()
+          ) : (
+            <span className={s.sxLineFootRow}>
+              <span>
+                {guidance ? (
+                  guidance.node
+                ) : (
+                  <>
+                    <strong>{fmtShort(spentNow, cur)}</strong> spent
+                  </>
+                )}
+              </span>
+              {vsLast && (
+                <span className={s.sxDeltaText} style={{ color: vsLast.ink }} title="Compared to the same point last cycle">
+                  {vsLast.label} vs last
+                </span>
+              )}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className={s.sxHeroKpiBar} role="group" aria-label="Cycle key figures">
         <button
           type="button"
           className={s.sxTileCell}
@@ -1037,6 +762,7 @@ function Tiles({ budget: b, onSavings, onBills }: { budget: Budget; onSavings: (
           <span className={s.sxTileNote}>{cardsNote}</span>
         </button>
       </div>
+
       {cardsOpen && activeCards.length > 0 && (
         <div className={s.sxCardBreakdown} role="region" aria-label="Card bills breakdown">
           {activeCards.map(c => {
@@ -1415,9 +1141,8 @@ function DailyBars({
         <div className={s.sxDayReadoutLeft}>
           <span className={s.sxDayReadoutDot} style={activeDotStyle} aria-hidden="true" />
           <span className={s.sxDayReadoutDate}>
-            {!activeIsPast ? `Projected · ${dayMonth(cycle.dateOf(activeIdx))}` : dayMonth(cycle.dateOf(activeIdx))}
+            {!activeIsPast ? `Projected ${dayMonth(cycle.dateOf(activeIdx))}` : dayMonth(cycle.dateOf(activeIdx))}
           </span>
-          <span aria-hidden="true">·</span>
           <span className={s.sxDayReadoutDesc} title={activeDesc}>
             {activeDesc}
           </span>
@@ -1870,85 +1595,132 @@ function useWidth(el: HTMLElement | null) {
   return w;
 }
 
-// ---- today / recent activity ----
+// ---- Card 3: Unified Activity (Recent | Upcoming) ----
 
-function Recent({
+function ActivityCard({
+  id,
+  tab,
+  onTabChange,
   budget: b,
   cycle,
   onSeeAll,
   onOpenTx,
+  onDismissBill,
+  onMarkBillPaid,
 }: {
+  id?: string;
+  tab: 'recent' | 'upcoming';
+  onTabChange: (t: 'recent' | 'upcoming') => void;
   budget: Budget;
   cycle: Cycle;
   onSeeAll: (range: 'today' | 'cycle') => void;
   onOpenTx: (t: TxView) => void;
+  onDismissBill: (b: Bill) => void;
+  onMarkBillPaid?: (b: Bill) => void;
 }) {
-  const { full } = useSettings();
+  const { full, settings } = useSettings();
   const todayAll = b.txs.filter(t => t.offset === cycle.dayIdx && !t.isTransfer);
   const cycleAll = b.txs.filter(t => !t.isTransfer);
   const hasToday = todayAll.length > 0;
-  const rows = (hasToday ? todayAll : cycleAll).slice(0, 4);
+  const rows = (hasToday ? todayAll : cycleAll).slice(0, 5);
   const relDate = (t: TxView) => (t.offset === cycle.dayIdx ? 'Today' : t.offset === cycle.dayIdx - 1 ? 'Yesterday' : dayMonth(t.date));
 
   return (
     <ChartCard
-      title={hasToday ? 'Today' : 'Recent'}
-      sub={!hasToday && rows.length > 0 ? 'Quiet day so far — nothing spent today.' : undefined}
+      id={id}
+      title="Activity"
+      wide
       right={
-        rows.length > 0 ? (
-          <button type="button" className={s.textBtnSm} style={{ padding: 0 }} onClick={() => onSeeAll(hasToday ? 'today' : 'cycle')}>
-            {hasToday && todayAll.length > 4 ? `+${todayAll.length - 4} more` : 'See all'}
+        <div className={s.sxMiniSeg} role="tablist" aria-label="Activity view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'recent'}
+            aria-pressed={tab === 'recent'}
+            onClick={() => {
+              haptic('tick', settings.quietMode);
+              onTabChange('recent');
+            }}
+          >
+            {hasToday ? 'Today' : 'Recent'}
           </button>
-        ) : undefined
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'upcoming'}
+            aria-pressed={tab === 'upcoming'}
+            onClick={() => {
+              haptic('tick', settings.quietMode);
+              onTabChange('upcoming');
+            }}
+          >
+            Upcoming
+            {b.bills.length > 0 && <span className={s.sxTabCount}>{b.bills.length}</span>}
+          </button>
+        </div>
       }
     >
-      {rows.length === 0 ? (
-        <div className={s.mxEmptyInline}>
-          <Logo size={28} mood="happy" interactive cheer="Quiet and steady!" />
-          <span>Quiet cycle so far — nothing spent yet.</span>
-        </div>
+      {tab === 'recent' ? (
+        rows.length === 0 ? (
+          <p className={s.sxEmptyNote}>Quiet cycle so far — nothing spent yet.</p>
+        ) : (
+          <>
+            <div className={s.sxActivityList}>
+              {rows.map(t => {
+                const cat = categoryByName(t.cat);
+                return (
+                  <button key={t.id} type="button" className={s.sxActivityRow} onClick={() => onOpenTx(t)}>
+                    <span
+                      className={s.sxRowIcon}
+                      style={{ background: cat?.tint ?? 'var(--surface-200)', color: cat?.color ?? C.textSoft }}
+                      aria-hidden="true"
+                    >
+                      <Icon d={cat?.icon ?? IC.tag} size={15} />
+                    </span>
+                    <span className={s.sxRowMain}>
+                      <span className={s.sxRowTitle}>{tidyName(t.title)}</span>
+                      <span className={s.sxRowSub}>{cat?.name ?? t.cat}</span>
+                    </span>
+                    <span className={s.sxRowEnd}>
+                      <span className={s.sxRowAmt} style={{ color: t.isIncome ? C.good : C.text }}>
+                        {t.isIncome ? '+' : '−'}
+                        {full(t.isIncome ? t.amount : t.net)}
+                      </span>
+                      <span className={s.sxRowDate}>{relDate(t)}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className={s.sxActivityFoot}>
+              <button type="button" className={s.textBtnSm} style={{ padding: 0 }} onClick={() => onSeeAll(hasToday ? 'today' : 'cycle')}>
+                {hasToday && todayAll.length > 5 ? `See all ${todayAll.length} today →` : 'See all transactions →'}
+              </button>
+            </div>
+          </>
+        )
       ) : (
-        <div className={s.sxRecentList}>
-          {rows.map(t => (
-            <button key={t.id} type="button" className={s.sxRecentBtn} onClick={() => onOpenTx(t)}>
-              <span className={s.sxLegendDot} style={{ background: categoryByName(t.cat)?.color ?? C.textFaint }} />
-              <span className={s.ellipsis} style={{ marginRight: 'auto', minWidth: 0 }}>
-                {tidyName(t.title)}
-              </span>
-              {!hasToday && <span className={s.sxRecentDate}>{relDate(t)}</span>}
-              <span style={{ fontWeight: 600, whiteSpace: 'nowrap', color: t.isIncome ? C.good : C.text }}>
-                {t.isIncome ? '+' : '−'}
-                {full(t.isIncome ? t.amount : t.net)}
-              </span>
-            </button>
-          ))}
-        </div>
+        <UpcomingBills bare cycle={cycle} bills={b.bills} limit={5} compact onDismiss={onDismissBill} onMarkPaid={onMarkBillPaid} />
       )}
     </ChartCard>
   );
 }
 
 /** Near payday: plan the next cycle before it starts (or look over the plan already made). */
-/** Maxie speaking up (InsightCard): one serif sentence and one next step. */
 function PlanNextNudge({ cycle, planned, onOpen }: { cycle: Cycle; planned: boolean; onOpen: () => void }) {
   return (
-    <aside className={s.insightCard} data-wide aria-label="Maxie noticed">
-      <span className={s.insightHead}>
-        <Logo size={28} mood="happy" interactive cheer="Almost payday!" /> Maxie noticed
+    <aside className={s.sxSlimBanner} data-wide aria-label="Plan next cycle">
+      <span className={s.sxSlimText}>
+        {planned ? `Next cycle planned, payday ${dayLabel(cycle.next)}.` : `Payday ${dayLabel(cycle.next)} — set up next cycle.`}
       </span>
-      <p className={s.insightBody}>
-        {planned ? `Next cycle is planned, and payday is ${dayLabel(cycle.next)}. Want to look it over?` : `Payday is ${dayLabel(cycle.next)}. Want to plan the next cycle now?`}
-      </p>
-      <div>
-        <button type="button" className={s.btnPrimarySm} onClick={onOpen}>
-          {planned ? 'Review plan' : 'Plan next cycle'}
-        </button>
-      </div>
+      <button type="button" className={s.btnOutlineSm} onClick={onOpen}>
+        {planned ? 'Review plan' : 'Plan next cycle'}
+      </button>
     </aside>
   );
 }
 
-/** Calm, dismissible Quick Start checklist for new users so initial onboarding stays under 20 seconds. */
+/** Calm, dismissible Quick Start checklist for new users. */
 function QuickStartChecklist({
   txCount,
   onOpenGmail,
@@ -1996,13 +1768,10 @@ function QuickStartChecklist({
   if (doneCount === items.length) return null;
 
   return (
-    <aside className={s.insightCard} data-wide aria-label="Getting started with Maxie">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-        <span className={s.insightHead}>
-          <Logo size={24} mood="happy" interactive />
-          {isId ? `Langkah pertama (${doneCount}/${items.length})` : `Quick start (${doneCount}/${items.length})`}
-        </span>
-        <button type="button" className={s.textBtnSm} onClick={() => update({ quickStartDismissed: true })}>
+    <aside className={s.sxSlimBanner} data-wide data-stack aria-label="Getting started">
+      <div className={s.sxSlimHead}>
+        <span className={s.sxSlimTitle}>{isId ? `Langkah pertama (${doneCount}/${items.length})` : `Quick start (${doneCount}/${items.length})`}</span>
+        <button type="button" className={s.textBtnSm} style={{ padding: 0 }} onClick={() => update({ quickStartDismissed: true })}>
           {isId ? 'Tutup' : 'Dismiss'}
         </button>
       </div>
