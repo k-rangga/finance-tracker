@@ -697,7 +697,8 @@ function ManualLedgerEditor({
         <span className={s.reviewLabel}>Chart URL</span>
         <input
           className={s.input}
-          type="url"
+          type="text"
+          inputMode="url"
           defaultValue={meta?.chartUrl ?? ''}
           onBlur={e => onSaveMeta({ chartUrl: e.target.value.trim() })}
           placeholder="https://www.tradingview.com/x/..."

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import s from '../../styles/ui.module.css';
-import { Modal, Options } from '../../components/ui';
+import { ConfirmDialog, Modal, Options } from '../../components/ui';
+import { DatePicker } from '../../components/DatePicker';
 import { C, plInk } from '../../lib/tokens';
 import { addFee, dirOf, isAdd, isTrim, nat, numIn, positionHistory, trimFee, UPDATE_LABEL, type PosState, type Trade, type TradeUpdate, type UpdateKind } from './model';
 
@@ -81,6 +82,7 @@ export function UpdateDetail({ t, updates, update, last, onEdit, onDelete, onClo
   onDelete: () => void;
   onClose: () => void;
 }) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const h = positionHistory(t, updates).find(x => x.u.id === update.id);
   if (!h) return null;
   const { u, before, after } = h;
@@ -138,11 +140,21 @@ export function UpdateDetail({ t, updates, update, last, onEdit, onDelete, onClo
           type="button"
           className={s.btnGhost}
           style={{ color: C.redInk }}
-          onClick={() => window.confirm('Delete this update? The position goes back to how it was without it.') && onDelete()}
+          onClick={() => setConfirmDelete(true)}
         >
           Delete
         </button>
       </div>
+      {confirmDelete && (
+        <ConfirmDialog
+          title="Delete update?"
+          body="The position goes back to how it was without it."
+          confirmLabel="Delete"
+          tone="danger"
+          onConfirm={onDelete}
+          onClose={() => setConfirmDelete(false)}
+        />
+      )}
     </Modal>
   );
 }
@@ -219,10 +231,10 @@ export function UpdateForm({ t, avg, last, editing, onClose, onSave }: {
           </span>
         )}
       </div>
-      <label className={s.field}>
-        Date and time
-        <input className={s.input} type="datetime-local" value={at} onChange={e => setAt(e.target.value)} />
-      </label>
+      <div className={s.field}>
+        <span>Date and time</span>
+        <DatePicker mode="datetime" value={at} onChange={setAt} ariaLabel="Date and time" />
+      </div>
       {hasQty && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 12 }}>
           <label className={s.field}>

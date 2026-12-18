@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import s from '../styles/ui.module.css';
 import { Modal, Options } from './ui';
+import { DatePicker } from './DatePicker';
 import { addMonths, billDue, firstStatement, priceParts, type InstallmentPlan } from '../data/transactions';
 import { getCycle } from '../lib/cycle';
 import { dayMonth, fullDate, parseISO, sum, tidyName, toISO } from '../lib/format';
@@ -94,9 +95,9 @@ export function InstallmentDialog({ tx, plan, onSave, onUndo, onClose }: Props) 
         </div>
       </div>
 
-      <label className={s.field}>
-        First payment
-        <input className={s.input} type="date" value={start} onChange={e => setStart(e.target.value)} style={{ maxWidth: 220 }} />
+      <div className={s.field}>
+        <span>First payment</span>
+        <DatePicker value={start} onChange={setStart} ariaLabel="First payment" style={{ maxWidth: 220 }} />
         {start && (
           <span style={{ fontWeight: 500 }}>
             {(() => {
@@ -115,7 +116,7 @@ export function InstallmentDialog({ tx, plan, onSave, onUndo, onClose }: Props) 
             {!card && isCardAccount && <>, set {tx.account}'s statement day in Settings to date this exactly</>}
           </span>
         )}
-      </label>
+      </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 12 }}>
         <label className={s.field}>

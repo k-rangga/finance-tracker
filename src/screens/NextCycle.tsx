@@ -4,6 +4,7 @@ import { Card, Dot, Toast } from '../components/ui';
 import { Celebrate } from '../components/Delight';
 import { IC, Icon } from '../components/Icon';
 import { Select } from '../components/Select';
+import { DatePicker } from '../components/DatePicker';
 import { builtInCategory, CATEGORIES, categoryByName, type Category } from '../data/categories';
 import type { Bill } from '../data/transactions';
 import { perMonth, type Suggestion } from '../lib/subscriptions';
@@ -1492,6 +1493,7 @@ function OneOffs({
         ))}
       {adding ? (
         <form
+          noValidate
           className={s.costForm}
           onSubmit={e => {
             e.preventDefault();
@@ -1512,10 +1514,10 @@ function OneOffs({
               placeholder={idr ? 'e.g. 500.000' : 'e.g. 50'}
             />
           </label>
-          <label className={s.field}>
+          <div className={s.field}>
             <span>When</span>
-            <input className={s.input} type="date" value={date} min={toISO(first)} max={toISO(next.end)} onChange={e => setDate(e.target.value)} />
-          </label>
+            <DatePicker value={date} min={toISO(first)} max={toISO(next.end)} onChange={setDate} ariaLabel="When" />
+          </div>
           <label className={s.field}>
             <span>Category</span>
             <Select value={category} onChange={setCategory} ariaLabel="Category" options={CATEGORIES.filter(c => !c.auto).map(c => ({ value: c.name, label: c.name, dot: c.color }))} />

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { Modal, Options } from '../../components/ui';
+import { DatePicker } from '../../components/DatePicker';
 import { IC, Icon } from '../../components/Icon';
 import { haptic } from '../../lib/haptics';
 import { useSettings } from '../../lib/settings';
@@ -182,10 +183,10 @@ export function EntryModal({ todayISO, portfolioValue, editing, onClose, onSave 
         )}
         <div style={grid(140)}>
           {text('tk', 'Ticker', { placeholder: D.mk === 'IDX' ? 'BBCA' : D.mk === 'US' ? 'AAPL' : 'BTC', upper: true })}
-          <label className={s.field}>
-            Buy date
-            <input className={s.input} type="date" value={D.d} onChange={e => set('d', e.target.value)} />
-          </label>
+          <div className={s.field}>
+            <span>Buy date</span>
+            <DatePicker value={D.d} onChange={v => set('d', v)} ariaLabel="Buy date" />
+          </div>
           {text('px', `Price (${cur})`, { numeric: true })}
           {text('q', D.mk === 'IDX' ? 'Lots (100 shares)' : D.mk === 'US' ? 'Shares' : 'Units', { numeric: true })}
         </div>
@@ -278,10 +279,10 @@ export function EntryModal({ todayISO, portfolioValue, editing, onClose, onSave 
           </div>
           <div style={grid(180)}>
             {text('cat', 'Catalyst (optional)', { placeholder: 'Earnings, dividend, RUPS' })}
-            <label className={s.field}>
-              Catalyst date (optional)
-              <input className={s.input} type="date" value={D.cd} onChange={e => set('cd', e.target.value)} />
-            </label>
+            <div className={s.field}>
+              <span>Catalyst date (optional)</span>
+              <DatePicker value={D.cd} onChange={v => set('cd', v)} clearable placeholder="Optional" ariaLabel="Catalyst date" />
+            </div>
           </div>
           {text('tags', 'Tags (optional)', { placeholder: 'bank, dividend' })}
         </div>
@@ -298,10 +299,10 @@ export function EntryModal({ todayISO, portfolioValue, editing, onClose, onSave 
                   setErr('');
                 }} />
             </label>
-            <label className={s.field}>
-              Exit date
-              <input className={s.input} type="date" value={X.d} onChange={e => setX({ ...X, d: e.target.value })} />
-            </label>
+            <div className={s.field}>
+              <span>Exit date</span>
+              <DatePicker value={X.d} onChange={v => setX({ ...X, d: v })} ariaLabel="Exit date" />
+            </div>
           </div>
           <div className={s.field}>
             <span>Followed plan?</span>

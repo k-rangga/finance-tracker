@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import s from '../styles/ui.module.css';
 import { IC, Icon } from './Icon';
 import { dayMonth, pc } from '../lib/format';
@@ -188,6 +189,80 @@ export function Modal({ title, onClose, children, width = 520 }: { title: string
         {children}
       </div>
     </div>
+  );
+}
+
+/** Maxie ConfirmDialog: compact confirmation dialog layered cleanly above modals (replaces window.confirm). */
+export function ConfirmDialog({
+  title,
+  body,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  tone = 'default',
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  body: ReactNode;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: 'default' | 'danger';
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const id = useId();
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    ref.current?.querySelector<HTMLElement>('[data-confirm]')?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeRef.current();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      prev?.focus();
+    };
+  }, []);
+
+  return createPortal(
+    <div className={s.confirmOverlay} onMouseDown={e => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} role="alertdialog" aria-modal="true" aria-labelledby={id} className={`${s.dialog} fade-in`} style={{ maxWidth: 420 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <h2 id={id} className={s.h2} style={{ flex: 1, minWidth: 0 }}>
+            {title}
+          </h2>
+          <button type="button" className={s.iconBtn} onClick={onClose} aria-label="Close" title="Close">
+            <Icon d={IC.close} size={18} />
+          </button>
+        </div>
+        <div style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--text-soft)' }}>{body}</div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 2 }}>
+          <button type="button" className={s.btnOutline} onClick={onClose}>
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            data-confirm
+            className={tone === 'danger' ? s.btnDanger : s.btnPrimary}
+            onClick={() => {
+              onConfirm();
+              onClose();
+            }}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

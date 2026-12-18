@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import s from '../../styles/ui.module.css';
 import { Dot } from '../../components/ui';
+import { DatePicker } from '../../components/DatePicker';
 import { isPreTradeEntry, type JournalEntry } from '../../lib/journal';
 import { usd } from '../../lib/perps';
 import { IC, Icon } from '../../components/Icon';
@@ -510,10 +511,10 @@ export function Journal({
                             }}
                           />
                         </label>
-                        <label className={s.field}>
-                          Exit date
-                          <input className={s.input} type="date" value={cd.d} onChange={e => setCd({ ...cd, d: e.target.value })} />
-                        </label>
+                        <div className={s.field}>
+                          <span>Exit date</span>
+                          <DatePicker value={cd.d} onChange={v => setCd({ ...cd, d: v })} ariaLabel="Exit date" />
+                        </div>
                       </div>
                       {isClosingLoss && (
                         <div style={{ background: C.amberTint, color: C.amberInk, borderRadius: 10, padding: '10px 14px', fontSize: 13, lineHeight: 1.45 }}>

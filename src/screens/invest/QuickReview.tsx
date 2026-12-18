@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import s from '../../styles/ui.module.css';
-import { Modal } from '../../components/ui';
+import { ConfirmDialog, Modal } from '../../components/ui';
 import { Celebrate } from '../../components/Delight';
 import { Logo } from '../../components/Logo';
 import { usd } from '../../lib/perps';
@@ -27,6 +27,7 @@ type Props = {
  */
 export function QuickReview({ queue, hl, onSaveManual, onClose }: Props) {
   const [i, setI] = useState(0);
+  const [confirmSkip, setConfirmSkip] = useState(false);
   const t = queue[i];
   const rest = queue.slice(i).filter(x => x.perp);
 
@@ -56,11 +57,7 @@ export function QuickReview({ queue, hl, onSaveManual, onClose }: Props) {
                 type="button"
                 className={s.btnGhost}
                 style={{ marginRight: 'auto', fontSize: 13 }}
-                onClick={() => {
-                  if (!window.confirm(`Mark the remaining ${rest.length} Hyperliquid trades as reviewed, without notes? They'll stop showing as "to review".`)) return;
-                  hl.skip(rest.map(x => x.perp!.id));
-                  setI(queue.length);
-                }}
+                onClick={() => setConfirmSkip(true)}
               >
                 Mark the rest reviewed
               </button>
@@ -72,6 +69,18 @@ export function QuickReview({ queue, hl, onSaveManual, onClose }: Props) {
               Next →
             </button>
           </div>
+          {confirmSkip && (
+            <ConfirmDialog
+              title="Mark remaining as reviewed?"
+              body={`Mark the remaining ${rest.length} Hyperliquid trades as reviewed without notes? They'll stop showing as "to review".`}
+              confirmLabel="Mark reviewed"
+              onConfirm={() => {
+                hl.skip(rest.map(x => x.perp!.id));
+                setI(queue.length);
+              }}
+              onClose={() => setConfirmSkip(false)}
+            />
+          )}
         </>
       )}
     </Modal>

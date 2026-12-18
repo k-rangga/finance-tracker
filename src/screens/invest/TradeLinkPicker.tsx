@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { Dot } from '../../components/ui';
+import { DatePicker } from '../../components/DatePicker';
 import { extractLinkedTradeIds, isPreTradeEntry, type JournalEntry } from '../../lib/journal';
 import { usd } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
@@ -349,13 +350,12 @@ export function TradeLinkPicker({
                           )}
                         </select>
                       ) : (
-                        <input
-                          type="date"
-                          className={s.subFilterCtrl}
-                          style={{ flex: '1 1 130px' }}
-                          aria-label="Date value"
+                        <DatePicker
+                          compact
                           value={rule.value}
-                          onChange={e => updateRule(rule.id, { ...rule, value: e.target.value })}
+                          onChange={v => updateRule(rule.id, { ...rule, value: v })}
+                          ariaLabel="Date value"
+                          style={{ flex: '1 1 130px' }}
                         />
                       )}
                     </>

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import s from '../styles/ui.module.css';
 import { IC, Icon } from './Icon';
 import { Select } from './Select';
+import { DatePicker } from './DatePicker';
 import type { Cycle } from '../lib/cycle';
 import { cycleKey, type PlannedCost } from '../lib/cyclePlans';
 import { addDays, dayMonth, sum, tidyName, toISO } from '../lib/format';
@@ -107,6 +108,7 @@ export function UpcomingBills({ id, cycle, bills, limit, compact, embedded, bare
 
       {adding && (
         <form
+          noValidate
           className={s.ubAddForm}
           onSubmit={e => {
             e.preventDefault();
@@ -131,14 +133,12 @@ export function UpcomingBills({ id, cycle, bills, limit, compact, embedded, bare
               placeholder={idr ? 'Amount (Rp)' : 'Amount ($)'}
               aria-label="Amount"
             />
-            <input
-              type="date"
-              className={s.input}
+            <DatePicker
               value={date}
               min={toISO(cycle.start)}
               max={toISO(cycle.end)}
-              onChange={e => setDate(e.target.value)}
-              aria-label="Due date"
+              onChange={setDate}
+              ariaLabel="Due date"
             />
           </div>
           <div className={s.ubAddRow}>

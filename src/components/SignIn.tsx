@@ -208,6 +208,7 @@ function ChangePinScreen({ email, onDone }: { email: string; onDone: () => void 
         </span>
       </div>
       <form
+        noValidate
         className={s.authForm}
         onSubmit={e => {
           e.preventDefault();
@@ -648,6 +649,7 @@ function SignIn() {
               )}
             </span>
             <form
+              noValidate
               style={{ display: 'flex', gap: 8, width: '100%' }}
               onSubmit={e => {
                 e.preventDefault();
@@ -754,6 +756,7 @@ function SignIn() {
                 </div>
 
                 <form
+                  noValidate
                   className={s.authForm}
                   onSubmit={e => {
                     e.preventDefault();
@@ -821,6 +824,7 @@ function SignIn() {
 
                 {signInMethod === 'pin' ? (
                   <form
+                    noValidate
                     className={s.authForm}
                     onSubmit={e => {
                       e.preventDefault();
@@ -877,6 +881,7 @@ function SignIn() {
                   </form>
                 ) : (
                   <form
+                    noValidate
                     className={s.authForm}
                     onSubmit={e => {
                       e.preventDefault();

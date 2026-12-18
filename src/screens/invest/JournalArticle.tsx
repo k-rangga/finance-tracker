@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { ReflectionsSkeleton } from '../../components/LoadingPrimitives';
-import { Dot } from '../../components/ui';
+import { Dot, Modal } from '../../components/ui';
 import {
   addJournalComment,
   deleteJournalComment,
@@ -864,6 +864,7 @@ export function JournalReader({
   const [confirmDel, setConfirmDel] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyFallback, setCopyFallback] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ url: string; caption: string } | null>(null);
   const [linkModalOpen, setLinkModalOpen] = useState(false);
   const [savingLinks, setSavingLinks] = useState(false);
@@ -906,7 +907,7 @@ export function JournalReader({
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      window.prompt('Copy entry:', md);
+      setCopyFallback(md);
     }
   };
 
@@ -1218,6 +1219,24 @@ export function JournalReader({
           }}
           onClose={() => setLinkModalOpen(false)}
         />
+      )}
+      {copyFallback !== null && (
+        <Modal title="Copy entry" onClose={() => setCopyFallback(null)} width={520}>
+          <textarea
+            className={s.input}
+            readOnly
+            rows={10}
+            value={copyFallback}
+            aria-label="Entry markdown"
+            onFocus={e => e.currentTarget.select()}
+            style={{ width: '100%', fontSize: 13, lineHeight: 1.5 }}
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="button" className={s.btnPrimary} onClick={() => setCopyFallback(null)}>
+              Done
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   );

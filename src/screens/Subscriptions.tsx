@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import s from '../styles/ui.module.css';
 import { Card, DueChip, IconChip, Modal, Options } from '../components/ui';
+import { DatePicker } from '../components/DatePicker';
 import { IC, Icon } from '../components/Icon';
 import { useData } from '../lib/data';
 import { useSettings } from '../lib/settings';
@@ -300,10 +301,10 @@ function SubscriptionDialog({
           Amount
           <input className={s.input} inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} placeholder={idr ? '59.990' : '9.99'} />
         </label>
-        <label className={s.field}>
-          {status === 'trial' ? 'Trial ends (first charge)' : 'Next billing date'}
-          <input className={s.input} type="date" value={next} onChange={e => setNext(e.target.value)} />
-        </label>
+        <div className={s.field}>
+          <span>{status === 'trial' ? 'Trial ends (first charge)' : 'Next billing date'}</span>
+          <DatePicker value={next} onChange={setNext} ariaLabel={status === 'trial' ? 'Trial ends' : 'Next billing date'} />
+        </div>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <span className={s.label}>Bills</span>

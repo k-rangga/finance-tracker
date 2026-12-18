@@ -18430,6 +18430,194 @@ button.sumPulsePill:hover {
   }
 }
 
+/* ---------- Maxie DatePicker & ConfirmDialog ---------- */
+.dpTrigger {
+  composes: input;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 140ms ease;
+}
+.dpTrigger:hover:not(:disabled) {
+  border-color: var(--line-strong);
+}
+.dpTrigger:focus-visible {
+  outline: 2px solid var(--clay);
+  outline-offset: 2px;
+}
+.dpTrigger:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.dpTriggerCompact {
+  composes: subFilterCtrl;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dpTriggerCompact:hover:not(:disabled) {
+  border-color: var(--line-strong);
+}
+.dpTriggerCompact:focus-visible {
+  outline: 2px solid var(--clay);
+  outline-offset: 1px;
+}
+.dpPlaceholder {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.dpBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 88;
+  background: rgba(20, 18, 16, 0.42);
+}
+.dpPop {
+  position: fixed;
+  z-index: 90;
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dpGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: 3px;
+  justify-items: center;
+}
+.dpDayToday {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--clay) 55%, transparent);
+  color: var(--clay-ink);
+  font-weight: 600;
+}
+.dpTimeBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+.dpTimeLabel {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.dpTimeInputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dpTimeStepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.dpStepBtn {
+  width: 24px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.dpStepBtn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.dpTimeBox {
+  width: 32px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  padding: 0;
+}
+.dpTimeBox:focus {
+  outline: none;
+  background: var(--surface-200);
+}
+.dpTimeSep {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.dpFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+}
+.dpFootRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.confirmOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(20, 18, 16, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px;
+}
+@media (max-width: 759px) {
+  .dpPop {
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    top: auto !important;
+    width: auto;
+    max-width: none;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    border-bottom: none;
+    padding: 12px 20px calc(20px + env(safe-area-inset-bottom));
+    gap: 12px;
+  }
+  .dpPop .sheetHeadMobile {
+    padding: 0;
+  }
+  .dpPop .mxPopTitle {
+    font-size: 15px;
+    line-height: 20px;
+    color: var(--ink);
+  }
+  .confirmOverlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+}
+
 
 
 

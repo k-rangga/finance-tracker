@@ -212,7 +212,8 @@ export function ReviewFields({
             <span className={s.reviewLabel}>Chart URL</span>
             <input
               className={s.input}
-              type="url"
+              type="text"
+              inputMode="url"
               value={v.chartUrl ?? ''}
               onChange={e => set({ chartUrl: e.target.value })}
               placeholder="https://www.tradingview.com/x/..."
