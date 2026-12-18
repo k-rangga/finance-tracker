@@ -18192,12 +18192,19 @@ button.sumPulsePill:hover {
 }
 
 /* ---------- Trading Recap Header, Next-Trade Risk Helper & Ledger Table ---------- */
-.rcCard,
-.rcLedgerCard {
+.rcCard {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.rcLedgerCard {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: visible;
   display: flex;
   flex-direction: column;
 }
@@ -18405,7 +18412,7 @@ button.sumPulsePill:hover {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 10px 14px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--divider);
 }
 .rcWeekBar {
@@ -18417,7 +18424,7 @@ button.sumPulsePill:hover {
 .rcWeekPill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 28px;
   padding: 0 10px;
   border-radius: 999px;
@@ -18435,9 +18442,16 @@ button.sumPulsePill:hover {
   color: var(--clay-ink);
   font-weight: 600;
 }
+.rcWeekCount {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
 .rcTableWrap {
   width: 100%;
   overflow-x: auto;
+  border-radius: 0 0 15px 15px;
   -webkit-overflow-scrolling: touch;
 }
 .rcTable {
@@ -18448,17 +18462,28 @@ button.sumPulsePill:hover {
   font-size: 13px;
 }
 .rcTable th {
-  padding: 9px 12px;
-  font-size: 11px;
+  padding: 10px 12px;
+  font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--text-muted);
   border-bottom: 1px solid var(--divider);
   white-space: nowrap;
 }
+.rcTable th:first-child,
+.rcRow td:first-child {
+  padding-left: 16px;
+}
+.rcTable th:last-child,
+.rcRow td:last-child {
+  padding-right: 16px;
+}
 .rcNumCol {
   text-align: right;
+}
+.rcNumCol .rcCellSub {
+  justify-content: flex-end;
 }
 .rcPlanCol {
   text-align: right;
@@ -18469,9 +18494,15 @@ button.sumPulsePill:hover {
   transition: background-color 0.12s ease;
 }
 .rcRow td {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--divider);
+  padding: 11px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--divider) 65%, transparent);
   vertical-align: middle;
+}
+.rcRow:last-child td {
+  border-bottom: 0;
+}
+.rcRow[data-live] td {
+  background: color-mix(in srgb, var(--clay-soft) 18%, transparent);
 }
 .rcRow:hover td,
 .rcRow[data-open] td {
@@ -18494,6 +18525,30 @@ button.sumPulsePill:hover {
   font-size: 11.5px;
   color: var(--text-muted);
   white-space: nowrap;
+  margin-top: 1px;
+}
+.rcEmptyDash {
+  color: var(--text-faint);
+  font-size: 13px;
+}
+.rcOpenSub {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--clay-ink);
+  font-weight: 500;
+}
+.rcOpenDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--clay);
+}
+.rcRiskPct {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 .rcNr {
   color: var(--text-muted);
@@ -18520,14 +18575,6 @@ button.sumPulsePill:hover {
 .rcSideBadge[data-side='Short'] {
   background: var(--red-tint);
   color: var(--red-ink);
-}
-.rcAutoTag {
-  padding: 0 4px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 600;
-  background: var(--clay-soft);
-  color: var(--clay-ink);
 }
 .rcOutcome {
   display: inline-flex;
@@ -18563,12 +18610,14 @@ button.sumPulsePill:hover {
   font-size: 10.5px;
   font-weight: 600;
   color: var(--text-faint);
-  border: 1px solid var(--divider);
+  border: 1px solid transparent;
+  opacity: 0.42;
 }
 .rcPlanFlag[data-on] {
   color: var(--good);
   border-color: color-mix(in srgb, var(--good) 35%, transparent);
   background: var(--good-soft);
+  opacity: 1;
 }
 .rcChartLink {
   display: inline-grid;

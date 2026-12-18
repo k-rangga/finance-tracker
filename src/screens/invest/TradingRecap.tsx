@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
+import { Select } from '../../components/Select';
 import { dayMonth, fmtPct } from '../../lib/format';
 import type { JournalEntry } from '../../lib/journal';
 import { TIMEFRAMES, usd, type PerpNote } from '../../lib/perps';
@@ -320,6 +321,8 @@ export function TradingLedger({
   }, [rows]);
 
   const effectiveWeek = weekFilter === 'all' || weeks.some(w => w.key === weekFilter) ? weekFilter : 'all';
+  const recentWeeks = weeks.slice(0, 4);
+  const olderWeeks = weeks.slice(4);
   const visible = useMemo(() => {
     const list = effectiveWeek === 'all' ? rows : rows.filter(r => r.weekKey === effectiveWeek);
     return [...list].sort((a, b) => b.nr - a.nr);
@@ -352,9 +355,10 @@ export function TradingLedger({
             aria-selected={effectiveWeek === 'all'}
             onClick={() => setWeekFilter('all')}
           >
-            All ({rows.length})
+            All
+            <span className={s.rcWeekCount}>{rows.length}</span>
           </button>
-          {weeks.slice(0, 8).map(w => (
+          {recentWeeks.map(w => (
             <button
               key={w.key}
               type="button"
@@ -364,9 +368,21 @@ export function TradingLedger({
               onClick={() => setWeekFilter(w.key)}
             >
               {w.label}
-              <span style={{ color: w.pnl !== 0 ? plInk(w.pnl) : undefined }}>{w.count}</span>
+              <span className={s.rcWeekCount} style={{ color: w.pnl !== 0 ? plInk(w.pnl) : undefined }}>
+                {w.count}
+              </span>
             </button>
           ))}
+          {olderWeeks.length > 0 && (
+            <Select
+              size="sm"
+              value={olderWeeks.some(w => w.key === effectiveWeek) ? effectiveWeek : ''}
+              onChange={v => setWeekFilter(v)}
+              placeholder={`Older (${olderWeeks.length})`}
+              options={olderWeeks.map(w => ({ value: w.key, label: `${w.label} (${w.count})` }))}
+              ariaLabel="Older weeks"
+            />
+          )}
         </div>
         {rows.length > 0 && (
           <button type="button" className={s.textBtnSm} onClick={downloadCsv} title="Export recap CSV">
@@ -385,9 +401,9 @@ export function TradingLedger({
                 <th># / Date</th>
                 <th>Asset</th>
                 <th>Setup</th>
-                <th>Entry / SL</th>
-                <th className={s.rcNumCol}>Risk</th>
+                <th className={s.rcNumCol}>Entry / Exit</th>
                 <th className={s.rcNumCol}>Size</th>
+                <th className={s.rcNumCol}>Risk / SL</th>
                 <th className={s.rcNumCol}>R</th>
                 <th className={s.rcNumCol}>P/L</th>
                 <th className={s.rcPlanCol}>Plan</th>
@@ -460,13 +476,20 @@ function LedgerRowGroup({
   const { outcome } = r;
   return (
     <>
-      <tr className={s.rcRow} data-open={isOpen || undefined} onClick={onToggle}>
+      <tr className={s.rcRow} data-open={isOpen || undefined} data-live={outcome === 'OPEN' || undefined} onClick={onToggle}>
         <td>
           <span className={s.rcCellTop}>
             <span className={s.rcNr}>#{r.nr}</span> {dayMonth(r.trade.opened)} {r.hour}
           </span>
           <span className={s.rcCellSub}>
-            {r.trade.closed ? dayMonth(r.trade.closed) : 'Open'}
+            {r.trade.closed ? (
+              dayMonth(r.trade.closed)
+            ) : (
+              <span className={s.rcOpenSub}>
+                <span className={s.rcOpenDot} aria-hidden="true" />
+                Open
+              </span>
+            )}
           </span>
         </td>
         <td>
@@ -476,32 +499,43 @@ function LedgerRowGroup({
               {isShort ? 'S' : 'L'}
             </span>
           </span>
-          <span className={s.rcCellSub}>{r.weekLabel}</span>
         </td>
         <td>
-          <span className={s.rcCellTop}>{r.setup || '—'}</span>
-          <span className={s.rcCellSub}>{r.tf || '—'}</span>
-        </td>
-        <td className={s.rcMono}>
-          <span className={s.rcCellTop}>{fmtPx(r.entryPrice)}</span>
-          <span className={s.rcCellSub}>
-            {r.stopLoss != null ? (
-              <>
-                {fmtPx(r.stopLoss)}
-                {r.stopSource === 'auto' && <span className={s.rcAutoTag}>auto</span>}
-              </>
-            ) : (
-              'No SL'
-            )}
-          </span>
+          {!r.setup && !r.tf ? (
+            <span className={s.rcEmptyDash}>—</span>
+          ) : (
+            <>
+              <span className={s.rcCellTop}>{r.setup || '—'}</span>
+              {r.tf && <span className={s.rcCellSub}>{r.tf}</span>}
+            </>
+          )}
         </td>
         <td className={`${s.rcNumCol} ${s.rcMono}`}>
-          <span className={s.rcCellTop}>{r.riskValue != null ? fmtMoney(r.riskValue) : '—'}</span>
-          <span className={s.rcCellSub}>{r.riskPct != null ? `${r.riskPct.toFixed(2)}%` : '—'}</span>
+          <span className={s.rcCellTop}>{fmtPx(r.entryPrice)}</span>
+          <span className={s.rcCellSub}>{r.exitPrice != null ? fmtPx(r.exitPrice) : 'Live'}</span>
         </td>
         <td className={`${s.rcNumCol} ${s.rcMono}`}>
           <span className={s.rcCellTop}>{fmtNum(r.positionSize)}</span>
-          <span className={s.rcCellSub}>{r.exitPrice != null ? fmtPx(r.exitPrice) : 'Live'}</span>
+        </td>
+        <td className={`${s.rcNumCol} ${s.rcMono}`}>
+          {r.riskValue == null && r.stopLoss == null ? (
+            <span className={s.rcEmptyDash}>—</span>
+          ) : (
+            <>
+              <span className={s.rcCellTop}>
+                {r.riskValue != null ? fmtMoney(r.riskValue) : '—'}
+                {r.riskPct != null && <span className={s.rcRiskPct}>{r.riskPct.toFixed(1)}%</span>}
+              </span>
+              {r.stopLoss != null && (
+                <span
+                  className={s.rcCellSub}
+                  title={r.stopSource === 'auto' ? 'Auto-detected stop loss from Hyperliquid' : 'Manual stop loss'}
+                >
+                  SL {fmtPx(r.stopLoss)}
+                </span>
+              )}
+            </>
+          )}
         </td>
         <td className={`${s.rcNumCol} ${s.rcMono}`}>
           <span className={s.rcOutcome} data-outcome={outcome}>
@@ -512,9 +546,11 @@ function LedgerRowGroup({
           <span className={s.rcCellTop} style={{ color: r.outcome === 'OPEN' && r.pnl === 0 ? C.textMuted : plInk(r.pnl), fontWeight: 600 }}>
             {r.outcome === 'OPEN' && r.pnl === 0 ? '—' : fmtMoney(r.pnl, true)}
           </span>
-          <span className={s.rcCellSub} style={{ color: r.profitPct != null ? plInk(r.profitPct) : undefined }}>
-            {fmtSignedPct(r.profitPct)}
-          </span>
+          {r.profitPct != null && (
+            <span className={s.rcCellSub} style={{ color: plInk(r.profitPct) }}>
+              {fmtSignedPct(r.profitPct)}
+            </span>
+          )}
         </td>
         <td className={s.rcPlanCol} onClick={e => e.stopPropagation()}>
           <div className={s.rcPlanWrap}>

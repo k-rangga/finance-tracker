@@ -160,3 +160,96 @@ test('buildRecapRows and summarizeRecap compute W/L/BE, auto SL priority, R mult
   assert.ok(csv.startsWith('Nr,Year,Week,'));
   assert.ok(csv.includes('Shark'));
 });
+
+test('buildRecapRows ignores wrong-side and outlier autoSl values while preserving manual sl', () => {
+  const items: AnyTrade[] = [
+    mkPerp({
+      id: 'short_wrong_side',
+      coin: 'BTC',
+      side: 'Short',
+      opened: '2026-12-18T00:08:00',
+      closed: null,
+      entry: 46300,
+      exit: null,
+      size: 0.02323,
+      pnl: 0,
+    }),
+    mkPerp({
+      id: 'short_outlier',
+      coin: 'ETH',
+      side: 'Short',
+      opened: '2026-12-17T08:07:00',
+      closed: '2026-12-17T08:15:00',
+      entry: 2000,
+      exit: 1995,
+      size: 1,
+      pnl: 5,
+    }),
+    mkPerp({
+      id: 'long_wrong_side',
+      coin: 'SOL',
+      side: 'Long',
+      opened: '2026-12-17T09:00:00',
+      closed: '2026-12-17T09:10:00',
+      entry: 150,
+      exit: 155,
+      size: 2,
+      pnl: 10,
+    }),
+    mkPerp({
+      id: 'manual_override',
+      coin: 'HYPE',
+      side: 'Short',
+      opened: '2026-12-17T10:00:00',
+      closed: '2026-12-17T10:20:00',
+      entry: 50,
+      exit: 48,
+      size: 10,
+      pnl: 20,
+    }),
+  ];
+
+  const rows = buildRecapRows({
+    items,
+    source: 'perp',
+    initialCapital: 1000,
+    fxRate: 16_000,
+    currency: 'USD',
+    perpNotes: {
+      // Trigger below entry on Short is a Take Profit, not Stop Loss
+      short_wrong_side: { setup: '', mistakes: '', rating: 0, note: '', autoSl: 45527, autoStopSet: true },
+      // >35% away autoSl should be ignored as unrelated/outlier
+      short_outlier: { setup: '', mistakes: '', rating: 0, note: '', autoSl: 2900, autoStopSet: true },
+      // Trigger above entry on Long is a Take Profit, not Stop Loss
+      long_wrong_side: { setup: '', mistakes: '', rating: 0, note: '', autoSl: 160, autoStopSet: true },
+      // Manual SL must always be trusted even if wide
+      manual_override: { setup: '', mistakes: '', rating: 0, note: '', sl: 75 },
+    },
+    openTriggers: {
+      BTC: { sl: 45527, stopSet: true, targetSet: true },
+    },
+  });
+
+  const byId = new Map(rows.map(r => [r.trade.perp!.id, r]));
+  const rWrongShort = byId.get('short_wrong_side')!;
+  const rOutlierShort = byId.get('short_outlier')!;
+  const rWrongLong = byId.get('long_wrong_side')!;
+  const rManual = byId.get('manual_override')!;
+
+  assert.equal(rWrongShort.stopLoss, null);
+  assert.equal(rWrongShort.riskValue, null);
+  assert.equal(rWrongShort.stopSet, false);
+  assert.equal(rWrongShort.targetSet, true);
+
+  assert.equal(rOutlierShort.stopLoss, null);
+  assert.equal(rOutlierShort.riskValue, null);
+  assert.equal(rOutlierShort.stopSet, false);
+
+  assert.equal(rWrongLong.stopLoss, null);
+  assert.equal(rWrongLong.stopSet, false);
+
+  assert.equal(rManual.stopLoss, 75);
+  assert.equal(rManual.stopSource, 'manual');
+  assert.equal(rManual.riskValue, 250);
+  assert.equal(rManual.stopSet, true);
+});

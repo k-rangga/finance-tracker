@@ -89,6 +89,13 @@ export function extractChartUrl(entries?: JournalEntry[]): string | null {
 const fmtHour = (d: Date) =>
   d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
 
+function isValidAutoSl(sl: number | null | undefined, entry: number, side: 'Long' | 'Short'): sl is number {
+  if (sl == null || !(sl > 0) || !(entry > 0)) return false;
+  const correctSide = side === 'Long' ? sl < entry : sl > entry;
+  if (!correctSide) return false;
+  return Math.abs(entry - sl) / entry <= 0.35;
+}
+
 /**
  * Builds chronological (#1..#N) recap rows combining execution fills/entries with risk, stop-loss, R-multiple,
  * and journal chart metadata. Money fields are expressed in USD when `source === 'perp'` or `currency === 'USD'`.
@@ -150,11 +157,11 @@ export function buildRecapRows({
       if (pNote?.sl != null && pNote.sl > 0) {
         stopLoss = pNote.sl;
         stopSource = 'manual';
-      } else if (pNote?.autoSl != null && pNote.autoSl > 0) {
-        stopLoss = pNote.autoSl;
+      } else if (isValidAutoSl(pNote?.autoSl, entryPrice, t.side)) {
+        stopLoss = pNote!.autoSl!;
         stopSource = 'auto';
-      } else if (openTrig?.sl != null && openTrig.sl > 0) {
-        stopLoss = openTrig.sl;
+      } else if (isValidAutoSl(openTrig?.sl, entryPrice, t.side)) {
+        stopLoss = openTrig!.sl!;
         stopSource = 'auto';
       }
     } else if (m?.sl != null && m.sl > 0) {
@@ -162,8 +169,11 @@ export function buildRecapRows({
       stopSource = 'manual';
     }
 
+    const autoSlRejected = pNote?.autoSl != null && pNote.autoSl > 0 && !isValidAutoSl(pNote.autoSl, entryPrice, t.side);
+    const openSlRejected = openTrig?.sl != null && openTrig.sl > 0 && !isValidAutoSl(openTrig.sl, entryPrice, t.side);
+    const validAutoStop = (!!pNote?.autoStopSet && !autoSlRejected) || (!!openTrig?.stopSet && !openSlRejected);
     const stopSet = p
-      ? (pNote?.stopSet ?? !!(pNote?.autoStopSet || openTrig?.stopSet || stopLoss != null))
+      ? (pNote?.stopSet ?? (stopLoss != null || validAutoStop))
       : (mMeta?.stopSet ?? m?.sl != null);
     const targetSet = p
       ? (pNote?.targetSet ?? !!(pNote?.autoTargetSet || openTrig?.targetSet))

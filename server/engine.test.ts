@@ -284,5 +284,54 @@ await ok('Hyperliquid trigger orders and ledger net deposits auto-populate perpS
   assert.equal(state.notes['501'].autoTargetSet, true);
 });
 
+await ok('syncPerpOrdersMeta_ rejects wrong-side SL, isolates closed windows from openOrders, and clears stale invalid cache', () => {
+  const { ctx, store } = fresh();
+  const addr = '0x' + 'ef'.repeat(20);
+  runAction(ctx, 'setPerpAddress', { address: addr });
+  // Closed Short trade #612 (entry 44689, 17 Dec 08:07..08:15)
+  store.upsert('perp_fills', 'tid', { tid: '612', time: 1700000000000, coin: 'BTC', dir: 'Open Short', px: 44689, sz: 0.04, fee: 0.1, closed_pnl: -0.1, start_position: 0, hash: 'h1' });
+  store.upsert('perp_fills', 'tid', { tid: '612b', time: 1700000480000, coin: 'BTC', dir: 'Close Short', px: 44651, sz: 0.04, fee: 0.1, closed_pnl: 1.4, start_position: -0.04, hash: 'h2' });
+  // Open Short trade #620 (entry 46300, 18 Dec)
+  store.upsert('perp_fills', 'tid', { tid: '620', time: 1700050000000, coin: 'BTC', dir: 'Open Short', px: 46300, sz: 0.02, fee: 0.1, closed_pnl: -0.1, start_position: 0, hash: 'h3' });
+
+  const box = load(ctx);
+  // Seed stale corrupted cache on #612 and #620
+  vm.runInContext(
+    `savePerpMeta_({ '612': { autoSl: 49144, autoStopSet: true }, '620': { autoSl: 45527, autoStopSet: true } });
+     hlPost_ = body => {
+       // Live open stop at 49144 has no timestamp and must ONLY match open trade or later window, never closed #612
+       if (body.type === 'frontendOpenOrders') return [
+         { coin: 'BTC', orderType: 'Stop Market', isTrigger: true, triggerPx: '49144' },
+         // Wrong-side "Stop Market" below Short entry 46300 must be ignored
+         { coin: 'BTC', orderType: 'Stop Market', isTrigger: true, triggerPx: '45527' }
+       ];
+       if (body.type === 'historicalOrders') return [
+         // Valid hist order inside window for #612
+         { status: 'filled', order: { coin: 'BTC', orderType: 'Stop Market', isTrigger: true, triggerPx: '44900', timestamp: 1700000100000 } },
+         // Unrelated hist order outside closed window
+         { status: 'canceled', order: { coin: 'BTC', orderType: 'Stop Market', isTrigger: true, triggerPx: '49144', timestamp: 1700020000000 } }
+       ];
+       return [];
+     };`,
+    box,
+  );
+  vm.runInContext(`syncPerpOrdersMeta_('${addr}');`, box);
+  const state = runAction(ctx, 'getPerps', {});
+  assert.equal(state.notes['612'].autoSl, 44900);
+  assert.equal(state.notes['612'].autoStopSet, true);
+  assert.equal(state.notes['620'].autoSl, 49144);
+  assert.equal(state.notes['620'].autoStopSet, true);
+
+  // Also test stale invalid autoSl heals cleanly when orders are empty for an open trade
+  vm.runInContext(
+    `savePerpMeta_({ '620': { autoSl: 45527, autoStopSet: true } });
+     hlPost_ = body => [];
+     syncPerpOrdersMeta_('${addr}');`,
+    box,
+  );
+  const cleared = runAction(ctx, 'getPerps', {});
+  assert.equal(cleared.notes['620'], undefined);
+});
+
 console.log(`\nall passed (${n})`);
 process.exit(0);

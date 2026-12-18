@@ -128,12 +128,26 @@ function buildPerpWindows_(fills) {
   return out;
 }
 
+/** Returns true if an auto-detected trigger price lies on the losing side of entry within a 35% sanity cap. */
+function isValidAutoSl_(sl, entryPx, side) {
+  if (!(sl > 0) || !(entryPx > 0)) return false;
+  const isStopSide = side === 'Long' ? sl < entryPx : sl > entryPx;
+  if (!isStopSide) return false;
+  return Math.abs(sl - entryPx) / entryPx <= 0.35;
+}
+
 /** Classifies trigger/SL/TP orders for one coin against an entry price and side. */
 function classifyTriggers_(orders, entryPx, side) {
   let sl = null;
   let tp = null;
   let stopSet = false;
   let targetSet = false;
+  const pickSl = pxVal => {
+    if (!(pxVal > 0)) return;
+    if (sl == null || (entryPx > 0 && Math.abs(pxVal - entryPx) < Math.abs(sl - entryPx))) {
+      sl = pxVal;
+    }
+  };
   for (let i = 0; i < orders.length; i++) {
     const raw = orders[i];
     const o = raw && raw.order ? raw.order : raw;
@@ -143,18 +157,35 @@ function classifyTriggers_(orders, entryPx, side) {
     const trigPx = Number(o.triggerPx || 0);
     if (!isTrig && !/stop|take profit/i.test(type)) continue;
     const pxVal = trigPx > 0 ? trigPx : Number(o.limitPx || 0);
+    const isStopSide = entryPx > 0 && pxVal > 0 ? (side === 'Long' ? pxVal < entryPx : pxVal > entryPx) : false;
+    const isTpSide = entryPx > 0 && pxVal > 0 ? (side === 'Long' ? pxVal > entryPx : pxVal < entryPx) : false;
+    const withinCap = entryPx > 0 && pxVal > 0 ? Math.abs(pxVal - entryPx) / entryPx <= 0.35 : false;
+
     if (/stop/i.test(type)) {
-      stopSet = true;
-      if (pxVal > 0 && sl == null) sl = pxVal;
-    } else if (/take profit/i.test(type)) {
-      targetSet = true;
-      if (pxVal > 0 && tp == null) tp = pxVal;
-    } else if (pxVal > 0 && entryPx > 0) {
-      const isStopSide = side === 'Long' ? pxVal < entryPx : pxVal > entryPx;
-      if (isStopSide) {
-        stopSet = true;
-        if (sl == null) sl = pxVal;
+      if (entryPx > 0) {
+        if (pxVal > 0 && isStopSide && withinCap) {
+          stopSet = true;
+          pickSl(pxVal);
+        }
       } else {
+        stopSet = true;
+        if (pxVal > 0 && sl == null) sl = pxVal;
+      }
+    } else if (/take profit/i.test(type)) {
+      if (entryPx > 0) {
+        if (pxVal <= 0 || isTpSide) {
+          targetSet = true;
+          if (pxVal > 0 && tp == null) tp = pxVal;
+        }
+      } else {
+        targetSet = true;
+        if (pxVal > 0 && tp == null) tp = pxVal;
+      }
+    } else if (pxVal > 0 && entryPx > 0) {
+      if (isStopSide && withinCap) {
+        stopSet = true;
+        pickSl(pxVal);
+      } else if (isTpSide) {
         targetSet = true;
         if (tp == null) tp = pxVal;
       }
@@ -165,7 +196,7 @@ function classifyTriggers_(orders, entryPx, side) {
       const sub = classifyTriggers_(kids, entryPx, side);
       if (sub.stopSet) stopSet = true;
       if (sub.targetSet) targetSet = true;
-      if (sl == null && sub.sl != null) sl = sub.sl;
+      if (sub.sl != null) pickSl(sub.sl);
       if (tp == null && sub.tp != null) tp = sub.tp;
     }
   }
@@ -202,44 +233,87 @@ function syncPerpOrdersMeta_(address) {
   if (!windows.length) return;
   const openOrders = hlPost_({ type: 'frontendOpenOrders', user: address }) || [];
   const histOrders = hlPost_({ type: 'historicalOrders', user: address }) || [];
-  const allOrders = openOrders.concat(histOrders);
-  if (!allOrders.length) return;
 
-  const byCoin = {};
-  for (let i = 0; i < allOrders.length; i++) {
-    const item = allOrders[i];
+  const openByCoin = {};
+  for (let i = 0; i < openOrders.length; i++) {
+    const item = openOrders[i];
     const o = item && item.order ? item.order : item;
     if (!o) continue;
-    const coin = perpCoin_(String(o.coin || ''), null);
-    const ts = Number(o.timestamp || item.statusTimestamp || 0);
     const status = String(item.status || 'open');
     if (status === 'rejected' || status === 'marginCanceled' || status === 'reduceOnlyRejected') continue;
-    if (!byCoin[coin]) byCoin[coin] = [];
-    byCoin[coin].push({ item: item, ts: ts });
+    const coin = perpCoin_(String(o.coin || ''), null);
+    if (!openByCoin[coin]) openByCoin[coin] = [];
+    openByCoin[coin].push(item);
+  }
+
+  const histByCoin = {};
+  let minHistTs = Infinity;
+  for (let i = 0; i < histOrders.length; i++) {
+    const item = histOrders[i];
+    const o = item && item.order ? item.order : item;
+    if (!o) continue;
+    const status = String(item.status || 'open');
+    if (status === 'rejected' || status === 'marginCanceled' || status === 'reduceOnlyRejected') continue;
+    const ts = Number(o.timestamp || item.statusTimestamp || 0);
+    if (!(ts > 0)) continue;
+    if (ts < minHistTs) minHistTs = ts;
+    const coin = perpCoin_(String(o.coin || ''), null);
+    if (!histByCoin[coin]) histByCoin[coin] = [];
+    histByCoin[coin].push({ item: item, ts: ts });
   }
 
   const meta = perpMeta_();
   let changed = false;
   for (let i = 0; i < windows.length; i++) {
     const w = windows[i];
-    const list = byCoin[w.coin];
-    if (!list || !list.length) continue;
-    const from = w.openedMs - 180000;
-    const to = (w.closedMs || Date.now()) + 180000;
+    const from = w.openedMs - 30000;
+    const histList = histByCoin[w.coin] || [];
     const matched = [];
-    for (let j = 0; j < list.length; j++) {
-      const x = list[j];
-      if (!x.ts || (x.ts >= from && x.ts <= to)) matched.push(x.item);
+    if (w.closedMs == null) {
+      const openList = openByCoin[w.coin] || [];
+      for (let j = 0; j < openList.length; j++) matched.push(openList[j]);
+      for (let j = 0; j < histList.length; j++) {
+        if (histList[j].ts >= from) matched.push(histList[j].item);
+      }
+    } else {
+      const to = w.closedMs + 5000;
+      for (let j = 0; j < histList.length; j++) {
+        const x = histList[j];
+        if (x.ts >= from && x.ts <= to) matched.push(x.item);
+      }
     }
-    if (!matched.length) continue;
-    const res = classifyTriggers_(matched, w.entry, w.side);
-    if (!res.stopSet && !res.targetSet && res.sl == null) continue;
+
+    const res = matched.length
+      ? classifyTriggers_(matched, w.entry, w.side)
+      : { sl: null, tp: null, stopSet: false, targetSet: false };
     const cur = meta[w.id] || {};
     const next = Object.assign({}, cur);
-    if (res.sl != null) next.autoSl = res.sl;
-    if (res.stopSet) next.autoStopSet = true;
-    if (res.targetSet) next.autoTargetSet = true;
-    if (JSON.stringify(cur) !== JSON.stringify(next)) {
+
+    if (cur.autoSl != null && !isValidAutoSl_(Number(cur.autoSl), w.entry, w.side)) {
+      delete next.autoSl;
+      if (!res.stopSet) delete next.autoStopSet;
+    }
+
+    const covered = w.closedMs == null || (minHistTs < Infinity && w.openedMs >= minHistTs);
+    if (covered) {
+      if (res.sl != null) next.autoSl = res.sl;
+      else delete next.autoSl;
+      if (res.stopSet) next.autoStopSet = true;
+      else delete next.autoStopSet;
+      if (res.targetSet) next.autoTargetSet = true;
+      else delete next.autoTargetSet;
+    } else {
+      if (res.sl != null) next.autoSl = res.sl;
+      if (res.stopSet) next.autoStopSet = true;
+      if (res.targetSet) next.autoTargetSet = true;
+    }
+
+    if (Object.keys(next).length === 0) {
+      if (Object.prototype.hasOwnProperty.call(meta, w.id)) {
+        delete meta[w.id];
+        changed = true;
+      }
+    } else if (JSON.stringify(cur) !== JSON.stringify(next)) {
       meta[w.id] = next;
       changed = true;
     }
