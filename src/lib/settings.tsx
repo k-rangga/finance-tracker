@@ -107,6 +107,16 @@ export type Settings = {
   syncIntervalMin?: SyncIntervalMin;
   /** Local YYYY-MM-DD dates marked as "Logged on paper" in the Investment Journal daily habit grid. */
   paperJournalDates?: string[];
+  /** Custom setup tags added by the user alongside default setups (e.g. Shark, SFP, SS). */
+  customSetups?: string[];
+  /** Manual override for Perps starting investment / capital baseline (USD). */
+  perpInitialCapital?: number;
+  /** Default risk % per trade on Perps for the Next trade Risk helper (default 0.5%). */
+  perpDefaultRiskPct?: number;
+  /** Default risk % per trade on Stocks & crypto (default 1%). */
+  manualDefaultRiskPct?: number;
+  /** Recap metadata (timeframe, stop/target flags, TradingView URL) for typed-in trades by trade id. */
+  manualTradeMeta?: Record<string, { tf?: string; stopSet?: boolean; targetSet?: boolean; chartUrl?: string }>;
 };
 
 export type MaxieInsightLevel = 'companion' | 'strategist';

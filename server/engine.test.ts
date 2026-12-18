@@ -232,5 +232,57 @@ await ok('syncFunding_ keeps distinct funding events that share a zero hash', ()
   assert.equal(store.read('perp_funding').length, 2);
 });
 
+await ok('setPerpNote persists recap fields in perpMeta prop and merges into getPerps without new table columns', () => {
+  const { ctx } = fresh();
+  runAction(ctx, 'setPerpNote', {
+    tradeId: '1001',
+    note: {
+      setup: 'Shark',
+      mistakes: '',
+      rating: 0,
+      note: 'Clean breakout',
+      followed: 'Yes',
+      tf: '1h',
+      sl: 1601.58,
+      stopSet: true,
+      targetSet: true,
+      chartUrl: 'https://www.tradingview.com/x/abc123',
+    },
+  });
+  const state = runAction(ctx, 'getPerps', {});
+  assert.equal(state.notes['1001'].setup, 'Shark');
+  assert.equal(state.notes['1001'].tf, '1h');
+  assert.equal(state.notes['1001'].sl, 1601.58);
+  assert.equal(state.notes['1001'].stopSet, true);
+  assert.equal(state.notes['1001'].targetSet, true);
+  assert.equal(state.notes['1001'].chartUrl, 'https://www.tradingview.com/x/abc123');
+});
+
+await ok('Hyperliquid trigger orders and ledger net deposits auto-populate perpState', () => {
+  const { ctx, store } = fresh();
+  const addr = '0x' + 'cd'.repeat(20);
+  runAction(ctx, 'setPerpAddress', { address: addr });
+  store.upsert('perp_fills', 'tid', { tid: '501', time: 1700000000000, coin: 'BTC', dir: 'Open Long', px: 50000, sz: 0.2, fee: 2, closed_pnl: -2, start_position: 0, hash: 'h1' });
+  const box = load(ctx);
+  vm.runInContext(
+    `hlPost_ = body => {
+      if (body.type === 'frontendOpenOrders') return [{ coin: 'BTC', orderType: 'Stop Market', isTrigger: true, triggerPx: '49000', timestamp: 1700000010000 }];
+      if (body.type === 'historicalOrders') return [{ status: 'open', order: { coin: 'BTC', orderType: 'Take Profit Market', isTrigger: true, triggerPx: '54000', timestamp: 1700000020000 } }];
+      if (body.type === 'userNonFundingLedgerUpdates') return [
+        { time: 1699990000000, hash: 'd1', delta: { type: 'deposit', usdc: '5000' } },
+        { time: 1699995000000, hash: 'w1', delta: { type: 'withdraw', usdc: '1000' } }
+      ];
+      return [];
+    };`,
+    box,
+  );
+  vm.runInContext(`syncPerpOrdersMeta_('${addr}'); syncPerpLedger_('${addr}');`, box);
+  const state = runAction(ctx, 'getPerps', {});
+  assert.equal(state.netDeposits, 4000);
+  assert.equal(state.notes['501'].autoSl, 49000);
+  assert.equal(state.notes['501'].autoStopSet, true);
+  assert.equal(state.notes['501'].autoTargetSet, true);
+});
+
 console.log(`\nall passed (${n})`);
 process.exit(0);

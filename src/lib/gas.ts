@@ -233,7 +233,17 @@ async function devApi(action: string, p: unknown): Promise<unknown> {
     case 'getPerps':
     case 'syncPerps':
       await new Promise(r => setTimeout(r, action === 'syncPerps' ? 600 : 0));
-      return { address: d.perpAddress ?? '', syncedAt: d.perpAddress ? Date.now() : null, fills: d.perpFills ?? [], funding: d.perpFunding ?? [], positions: d.perpPositions ?? [], equity: d.perpEquity ?? null, notes: d.perpNotes ?? {} };
+      return {
+        address: d.perpAddress ?? '',
+        syncedAt: d.perpAddress ? Date.now() : null,
+        fills: d.perpFills ?? [],
+        funding: d.perpFunding ?? [],
+        positions: d.perpPositions ?? [],
+        equity: d.perpEquity ?? null,
+        netDeposits: (d as { perpNetDeposits?: number | null }).perpNetDeposits ?? null,
+        openTriggers: {},
+        notes: d.perpNotes ?? {},
+      };
     case 'skipPerpNotes': {
       const notes = (d.perpNotes ??= {});
       for (const id of q.ids as string[]) notes[id] ??= { setup: '', mistakes: '', rating: 0, note: '', skipped: true };

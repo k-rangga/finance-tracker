@@ -184,7 +184,7 @@ export function PerpDetail({ t, note, onSave }: { t: PerpTrade; note?: PerpNote;
       </div>
 
       <ReviewBox label={label}>
-        <ReviewFields value={draft} onChange={change} />
+        <ReviewFields value={draft} onChange={change} showPlanFields />
       </ReviewBox>
     </div>
   );

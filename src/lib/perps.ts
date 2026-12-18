@@ -3,8 +3,27 @@ import { run } from './gas';
 /** One Hyperliquid fill as the perp_fills tab keeps it (`time` in ms, money in USDC). `pnl` is already net of its fee. */
 export type Fill = { tid: string; time: number; coin: string; dir: string; px: number; sz: number; fee: number; pnl: number };
 
-/** Your review of a trade, the same fields as a typed-in entry's. `mistakes` is a comma-separated list. */
-export type PerpNote = { setup: string; mistakes: string; rating: number; note: string; followed?: '' | 'Yes' | 'Partly' | 'No'; skipped?: boolean };
+/** Your review + recap metadata of a trade. `mistakes` is a comma-separated list. */
+export type PerpNote = {
+  setup: string;
+  mistakes: string;
+  rating: number;
+  note: string;
+  followed?: '' | 'Yes' | 'Partly' | 'No';
+  skipped?: boolean;
+  tf?: string;
+  sl?: number | null;
+  riskPct?: number | null;
+  stopSet?: boolean | null;
+  targetSet?: boolean | null;
+  chartUrl?: string;
+  autoSl?: number | null;
+  autoStopSet?: boolean;
+  autoTargetSet?: boolean;
+};
+
+/** Trigger orders currently resting on an open perp coin. */
+export type OpenTrigger = { sl?: number; tp?: number; stopSet?: boolean; targetSet?: boolean };
 
 /** A funding payment on an open position: negative when you paid it. */
 export type Funding = { time: number; coin: string; usdc: number };
@@ -20,6 +39,10 @@ export type PerpState = {
   positions?: Position[];
   /** Account value in USDC: margin on every perp market plus spot USDC (null when it couldn't be read). */
   equity?: number | null;
+  /** Net USDC deposited minus withdrawn, auto-computed from Hyperliquid ledger updates. */
+  netDeposits?: number | null;
+  /** Live resting SL/TP trigger orders per coin. */
+  openTriggers?: Record<string, OpenTrigger>;
   notes: Record<string, PerpNote>;
 };
 
@@ -37,6 +60,7 @@ export const draftJournalMonth = (summary: string) => run<{ text?: string; error
 
 export const SETUPS = ['Breakout', 'Pullback', 'Range', 'Reversal', 'News', 'Scalp'];
 export const MISTAKES = ['FOMO', 'No stop', 'Moved stop', 'Oversized', 'Revenge', 'Early exit', 'Late entry'];
+export const TIMEFRAMES = ['5m', '15m', '1h', '2h', '4h', '1D'] as const;
 
 /**
  * One trade: every fill from the position opening (from zero) to it being back at zero, however many entries and

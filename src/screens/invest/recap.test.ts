@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { PerpNote, PerpTrade } from '../../lib/perps';
+import type { AnyTrade } from './trades';
+import { buildRecapRows, calcPositionSize, exportRecapCsv, isoWeekOf, summarizeRecap } from './recap';
+
+const mkPerp = (opts: {
+  id: string;
+  coin: string;
+  side: 'Long' | 'Short';
+  opened: string;
+  closed: string | null;
+  entry: number;
+  exit: number | null;
+  size: number;
+  pnl: number;
+  setup?: string;
+}): AnyTrade => {
+  const opened = new Date(opts.opened);
+  const closed = opts.closed ? new Date(opts.closed) : null;
+  const perp: PerpTrade = {
+    id: opts.id,
+    coin: opts.coin,
+    side: opts.side,
+    opened,
+    closed,
+    fills: [],
+    entry: opts.entry,
+    exit: opts.exit,
+    maxSize: opts.size,
+    maxNotional: opts.entry * opts.size,
+    fees: 0,
+    funding: 0,
+    pnl: opts.pnl,
+    liquidated: false,
+  };
+  return {
+    key: 'p:' + opts.id,
+    source: 'perp',
+    name: opts.coin,
+    side: opts.side,
+    opened,
+    closed,
+    pnl: opts.pnl * 16_000,
+    ret: closed ? (opts.pnl / (opts.entry * opts.size)) * 100 : null,
+    r: null,
+    fees: 0,
+    funding: 0,
+    liquidated: false,
+    setup: opts.setup,
+    mistakes: [],
+    perp,
+  };
+};
+
+test('isoWeekOf computes ISO week and year across boundaries', () => {
+  const w = isoWeekOf(new Date('2026-12-09T12:42:00'));
+  assert.equal(w.year, 2026);
+  assert.equal(w.week, 50);
+  assert.equal(w.label, 'Wk 50');
+});
+
+test('buildRecapRows and summarizeRecap compute W/L/BE, auto SL priority, R multiples, and risk helper', () => {
+  const items: AnyTrade[] = [
+    mkPerp({
+      id: 't1',
+      coin: 'ETH',
+      side: 'Long',
+      opened: '2026-12-02T10:51:00',
+      closed: '2026-12-03T08:00:00',
+      entry: 1628.88,
+      exit: 1601.58,
+      size: 7.58,
+      pnl: -206.96,
+      setup: 'Shark',
+    }),
+    mkPerp({
+      id: 't2',
+      coin: 'HYPE',
+      side: 'Long',
+      opened: '2026-12-02T11:08:00',
+      closed: '2026-12-03T09:00:00',
+      entry: 60.007,
+      exit: 60.007,
+      size: 73.3,
+      pnl: 0,
+      setup: 'Shark',
+    }),
+    mkPerp({
+      id: 't3',
+      coin: 'BTC',
+      side: 'Long',
+      opened: '2026-12-03T22:16:00',
+      closed: '2026-12-04T09:00:00',
+      entry: 51301.5,
+      exit: 53199,
+      size: 0.468,
+      pnl: 888,
+      setup: 'SS',
+    }),
+    mkPerp({
+      id: 't4',
+      coin: 'BTC',
+      side: 'Long',
+      opened: '2026-12-16T17:24:00',
+      closed: null,
+      entry: 43053.3,
+      exit: null,
+      size: 0.2126,
+      pnl: 0,
+      setup: 'SS',
+    }),
+  ];
+
+  const perpNotes: Record<string, PerpNote> = {
+    t1: { setup: 'Shark', mistakes: '', rating: 0, note: '', tf: '1h', autoSl: 1601.58, autoStopSet: true, autoTargetSet: true },
+    t2: { setup: 'Shark', mistakes: '', rating: 0, note: '', tf: '4h', sl: 56.915, stopSet: true },
+    t3: { setup: 'SS', mistakes: '', rating: 0, note: '', tf: '5', sl: 50815.1, stopSet: true, targetSet: true },
+  };
+
+  const rows = buildRecapRows({
+    items,
+    source: 'perp',
+    initialCapital: 41_392.2,
+    fxRate: 16_000,
+    currency: 'USD',
+    perpNotes,
+    openPositions: [{ coin: 'BTC', size: 0.2126, entry: 43053.3, unrealized: 55 }],
+    openTriggers: { BTC: { sl: 41987, stopSet: true, targetSet: true } },
+  });
+
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0].nr, 1);
+  assert.equal(rows[0].outcome, 'L');
+  assert.equal(rows[0].stopSource, 'auto');
+  assert.equal(rows[0].stopSet, true);
+  assert.ok(Math.abs((rows[0].rr ?? 0) - -1) < 0.05);
+
+  assert.equal(rows[1].outcome, 'BE');
+  assert.equal(rows[2].outcome, 'W');
+  assert.ok((rows[2].rr ?? 0) > 3.5);
+
+  assert.equal(rows[3].outcome, 'OPEN');
+  assert.equal(rows[3].stopLoss, 41987);
+  assert.equal(rows[3].stopSource, 'auto');
+  assert.equal(rows[3].pnl, 55);
+
+  const sum = summarizeRecap(rows, { initialCapital: 41_392.2, currentValue: 45_330.65, defaultRiskPct: 0.5 });
+  assert.equal(sum.wins, 1);
+  assert.equal(sum.losses, 1);
+  assert.equal(sum.breakeven, 1);
+  assert.equal(sum.openTrades, 1);
+  assert.equal(sum.winRate, 50);
+  assert.ok(Math.abs(sum.nextRiskValue - 226.65325) < 0.001);
+
+  const sizer = calcPositionSize(sum.nextRiskValue, 43053.3, 41987);
+  assert.ok(sizer && Math.abs(sizer.size - 226.65325 / (43053.3 - 41987)) < 1e-6);
+
+  const csv = exportRecapCsv(rows);
+  assert.ok(csv.startsWith('Nr,Year,Week,'));
+  assert.ok(csv.includes('Shark'));
+});

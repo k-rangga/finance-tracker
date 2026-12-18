@@ -63,6 +63,226 @@ function perpCoin_(coin, spot) {
   return m ? m[2] + ' (' + m[1] + ')' : coin;
 }
 
+const HL_SIGN = {
+  'Open Long': 1, 'Close Short': 1, 'Short > Long': 1, Buy: 1,
+  'Market Order Liquidation: Close Short': 1, 'Open Long (Price Improved)': 1,
+  'Open Short': -1, 'Close Long': -1, 'Long > Short': -1, Sell: -1,
+  'Market Order Liquidation: Close Long': -1,
+};
+
+function perpMeta_() {
+  return props_('perpMeta', {});
+}
+
+function savePerpMeta_(meta) {
+  setProps_('perpMeta', meta);
+}
+
+/** Reconstructs trade time windows and entry prices from saved fills so historical trigger orders can match. */
+function buildPerpWindows_(fills) {
+  const sorted = fills
+    .filter(f => HL_SIGN[f.dir] && !/\?| - (Yes|No)$|^#/.test(String(f.coin || '')))
+    .sort((a, b) => Number(a.time) - Number(b.time) || Number(a.tid) - Number(b.tid));
+  const pos = {};
+  const open = {};
+  const out = [];
+  const start = (f, side) => ({
+    id: String(f.tid), coin: String(f.coin), side: side, openedMs: Number(f.time), closedMs: null,
+    inQty: 0, inCost: 0, entry: 0,
+  });
+  for (let i = 0; i < sorted.length; i++) {
+    const f = sorted[i];
+    const c = String(f.coin);
+    const prev = pos[c] || 0;
+    const d = HL_SIGN[f.dir] * Number(f.sz);
+    const next = Math.abs(prev + d) < 1e-9 ? 0 : prev + d;
+    if (!open[c]) open[c] = start(f, d > 0 ? 'Long' : 'Short');
+    const tr = open[c];
+    if (prev !== 0 && prev * next < 0) {
+      const part = Math.abs(prev);
+      tr.closedMs = Number(f.time);
+      tr.entry = tr.inQty ? tr.inCost / tr.inQty : Number(f.px);
+      out.push(tr);
+      const rest = Math.abs(next);
+      const nt = start(f, next > 0 ? 'Long' : 'Short');
+      nt.inQty = rest;
+      nt.inCost = rest * Number(f.px);
+      nt.entry = Number(f.px);
+      open[c] = nt;
+    } else {
+      const into = prev === 0 || prev * d > 0;
+      if (into) {
+        tr.inQty += Number(f.sz);
+        tr.inCost += Number(f.sz) * Number(f.px);
+        tr.entry = tr.inQty ? tr.inCost / tr.inQty : Number(f.px);
+      }
+      if (next === 0) {
+        tr.closedMs = Number(f.time);
+        out.push(tr);
+        delete open[c];
+      }
+    }
+    pos[c] = next;
+  }
+  Object.keys(open).forEach(k => out.push(open[k]));
+  return out;
+}
+
+/** Classifies trigger/SL/TP orders for one coin against an entry price and side. */
+function classifyTriggers_(orders, entryPx, side) {
+  let sl = null;
+  let tp = null;
+  let stopSet = false;
+  let targetSet = false;
+  for (let i = 0; i < orders.length; i++) {
+    const raw = orders[i];
+    const o = raw && raw.order ? raw.order : raw;
+    if (!o) continue;
+    const type = String(o.orderType || '');
+    const isTrig = !!o.isTrigger || /stop|take profit/i.test(type);
+    const trigPx = Number(o.triggerPx || 0);
+    if (!isTrig && !/stop|take profit/i.test(type)) continue;
+    const pxVal = trigPx > 0 ? trigPx : Number(o.limitPx || 0);
+    if (/stop/i.test(type)) {
+      stopSet = true;
+      if (pxVal > 0 && sl == null) sl = pxVal;
+    } else if (/take profit/i.test(type)) {
+      targetSet = true;
+      if (pxVal > 0 && tp == null) tp = pxVal;
+    } else if (pxVal > 0 && entryPx > 0) {
+      const isStopSide = side === 'Long' ? pxVal < entryPx : pxVal > entryPx;
+      if (isStopSide) {
+        stopSet = true;
+        if (sl == null) sl = pxVal;
+      } else {
+        targetSet = true;
+        if (tp == null) tp = pxVal;
+      }
+    }
+    // Check nested bracket children (e.g. normal TP/SL attached to an order).
+    const kids = o.children || (raw && raw.children) || [];
+    if (kids && kids.length) {
+      const sub = classifyTriggers_(kids, entryPx, side);
+      if (sub.stopSet) stopSet = true;
+      if (sub.targetSet) targetSet = true;
+      if (sl == null && sub.sl != null) sl = sub.sl;
+      if (tp == null && sub.tp != null) tp = sub.tp;
+    }
+  }
+  return { sl: sl, tp: tp, stopSet: stopSet, targetSet: targetSet };
+}
+
+function perpOpenTriggers_(address, positions) {
+  const out = {};
+  const open = hlPost_({ type: 'frontendOpenOrders', user: address }) || [];
+  const posByCoin = {};
+  (positions || []).forEach(p => {
+    posByCoin[p.coin] = { entry: Number(p.entry || 0), side: Number(p.size) >= 0 ? 'Long' : 'Short' };
+  });
+  const byCoin = {};
+  for (let i = 0; i < open.length; i++) {
+    const o = open[i];
+    const c = perpCoin_(String(o.coin || ''), null);
+    if (!byCoin[c]) byCoin[c] = [];
+    byCoin[c].push(o);
+  }
+  Object.keys(byCoin).forEach(c => {
+    const info = posByCoin[c] || { entry: 0, side: 'Long' };
+    const res = classifyTriggers_(byCoin[c], info.entry, info.side);
+    if (res.stopSet || res.targetSet) out[c] = res;
+  });
+  return out;
+}
+
+/** Matches historical & open trigger orders against synced trades to auto-populate Stop Loss, Stop set, and Target set. */
+function syncPerpOrdersMeta_(address) {
+  const fills = readTable_('perp_fills');
+  if (!fills.length) return;
+  const windows = buildPerpWindows_(fills);
+  if (!windows.length) return;
+  const openOrders = hlPost_({ type: 'frontendOpenOrders', user: address }) || [];
+  const histOrders = hlPost_({ type: 'historicalOrders', user: address }) || [];
+  const allOrders = openOrders.concat(histOrders);
+  if (!allOrders.length) return;
+
+  const byCoin = {};
+  for (let i = 0; i < allOrders.length; i++) {
+    const item = allOrders[i];
+    const o = item && item.order ? item.order : item;
+    if (!o) continue;
+    const coin = perpCoin_(String(o.coin || ''), null);
+    const ts = Number(o.timestamp || item.statusTimestamp || 0);
+    const status = String(item.status || 'open');
+    if (status === 'rejected' || status === 'marginCanceled' || status === 'reduceOnlyRejected') continue;
+    if (!byCoin[coin]) byCoin[coin] = [];
+    byCoin[coin].push({ item: item, ts: ts });
+  }
+
+  const meta = perpMeta_();
+  let changed = false;
+  for (let i = 0; i < windows.length; i++) {
+    const w = windows[i];
+    const list = byCoin[w.coin];
+    if (!list || !list.length) continue;
+    const from = w.openedMs - 180000;
+    const to = (w.closedMs || Date.now()) + 180000;
+    const matched = [];
+    for (let j = 0; j < list.length; j++) {
+      const x = list[j];
+      if (!x.ts || (x.ts >= from && x.ts <= to)) matched.push(x.item);
+    }
+    if (!matched.length) continue;
+    const res = classifyTriggers_(matched, w.entry, w.side);
+    if (!res.stopSet && !res.targetSet && res.sl == null) continue;
+    const cur = meta[w.id] || {};
+    const next = Object.assign({}, cur);
+    if (res.sl != null) next.autoSl = res.sl;
+    if (res.stopSet) next.autoStopSet = true;
+    if (res.targetSet) next.autoTargetSet = true;
+    if (JSON.stringify(cur) !== JSON.stringify(next)) {
+      meta[w.id] = next;
+      changed = true;
+    }
+  }
+  if (changed) savePerpMeta_(meta);
+}
+
+/** Computes net USDC deposits minus withdrawals from Hyperliquid non-funding ledger updates. */
+function syncPerpLedger_(address) {
+  let start = 0;
+  let net = 0;
+  let count = 0;
+  const me = address.toLowerCase();
+  for (let page = 0; page < 10; page++) {
+    const rows = hlPost_({ type: 'userNonFundingLedgerUpdates', user: address, startTime: start }) || [];
+    if (!rows.length) break;
+    let maxT = start;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (Number(r.time) > maxT) maxT = Number(r.time);
+      const d = r && r.delta;
+      if (!d) continue;
+      count++;
+      if (d.type === 'deposit') {
+        net += Number(d.usdc || 0);
+      } else if (d.type === 'withdraw') {
+        net -= Number(d.usdc || 0);
+      } else if (d.type === 'subAccountTransfer' || d.type === 'internalTransfer') {
+        const amt = Number(d.usdc || 0);
+        if (String(d.destination || '').toLowerCase() === me) net += amt;
+        else if (String(d.user || '').toLowerCase() === me) net -= amt;
+      } else if (d.type === 'spotTransfer' && d.token === 'USDC') {
+        const amt = Number(d.amount || 0);
+        if (String(d.destination || '').toLowerCase() === me) net += amt;
+        else if (String(d.user || '').toLowerCase() === me) net -= amt;
+      }
+    }
+    if (rows.length < 500 || maxT <= start) break;
+    start = maxT + 1;
+  }
+  if (count > 0) setProps_('perpLedger', { netDeposits: net, updatedAt: Date.now() });
+}
+
 /** New fills and funding since the newest saved. Returns { added, address }. */
 function syncPerps_() {
   const address = perpAddress_();
@@ -104,6 +324,8 @@ function syncPerps_() {
     start = last;
   }
   syncFunding_(address);
+  try { syncPerpOrdersMeta_(address); } catch (e) { console.log('Hyperliquid orders meta failed: ' + e); }
+  try { syncPerpLedger_(address); } catch (e) { console.log('Hyperliquid ledger failed: ' + e); }
   setProps_('perpSyncedAt', Date.now());
   return { added: added, address: address };
 }
@@ -181,24 +403,40 @@ function perpState_() {
   readTable_('perp_notes').forEach(r => {
     notes[r.trade_id] = { setup: r.setup || '', mistakes: r.mistakes || '', rating: r.rating || 0, note: r.note || '', followed: r.followed || '', skipped: r.skipped === '1' };
   });
+  const meta = perpMeta_();
+  Object.keys(meta).forEach(id => {
+    const m = meta[id];
+    if (!m) return;
+    const base = notes[id] || { setup: '', mistakes: '', rating: 0, note: '', followed: '' };
+    notes[id] = Object.assign({}, base, m);
+  });
   const address = perpAddress_();
   let positions = [];
   let equity = null;
+  let openTriggers = {};
   try {
     if (address) {
       const p = perpPositions_(address);
       positions = p.positions;
       equity = p.equity;
+      try {
+        openTriggers = perpOpenTriggers_(address, positions);
+      } catch (e2) {
+        console.log('Hyperliquid open triggers failed: ' + e2);
+      }
     }
   } catch (e) {
     console.log('Hyperliquid positions failed: ' + e);
   }
+  const ledger = props_('perpLedger', null);
   return {
     address: address,
     syncedAt: Number(props_('perpSyncedAt', 0)) || null,
     funding: readTable_('perp_funding').map(r => ({ time: r.time, coin: r.coin, usdc: r.usdc })),
     positions: positions,
     equity: equity,
+    netDeposits: ledger && ledger.netDeposits != null ? Number(ledger.netDeposits) : null,
+    openTriggers: openTriggers,
     fills: readTable_('perp_fills').map(r => ({
       tid: r.tid, time: r.time, coin: r.coin, dir: r.dir, px: r.px, sz: r.sz, fee: r.fee, pnl: r.closed_pnl,
     })),
@@ -220,5 +458,24 @@ function setPerpNote_(p) {
       trade_id: p.tradeId, setup: n.setup || '', mistakes: n.mistakes || '', rating: n.rating || '', note: n.note || '', updated_at: new Date().toISOString(),
       followed: n.followed || '',
     });
+
+  // Save recap fields (tf, sl, riskPct, stopSet, targetSet, chartUrl) in props without requiring new SQL columns.
+  const meta = perpMeta_();
+  const prev = meta[p.tradeId] || {};
+  const next = {};
+  if (prev.autoSl != null) next.autoSl = prev.autoSl;
+  if (prev.autoStopSet) next.autoStopSet = true;
+  if (prev.autoTargetSet) next.autoTargetSet = true;
+  if (n) {
+    if (n.tf) next.tf = String(n.tf);
+    if (n.sl != null && Number(n.sl) > 0) next.sl = Number(n.sl);
+    if (n.riskPct != null && Number(n.riskPct) > 0) next.riskPct = Number(n.riskPct);
+    if (n.stopSet != null) next.stopSet = !!n.stopSet;
+    if (n.targetSet != null) next.targetSet = !!n.targetSet;
+    if (n.chartUrl && String(n.chartUrl).trim()) next.chartUrl = String(n.chartUrl).trim();
+  }
+  if (Object.keys(next).length) meta[p.tradeId] = next;
+  else delete meta[p.tradeId];
+  savePerpMeta_(meta);
   return true;
 }

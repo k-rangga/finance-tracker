@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import s from '../../styles/ui.module.css';
-import { MISTAKES, SETUPS } from '../../lib/perps';
+import { MISTAKES, SETUPS, TIMEFRAMES } from '../../lib/perps';
+import { useSettings } from '../../lib/settings';
 import { C } from '../../lib/tokens';
 import type { FollowedPlan } from './model';
 
@@ -8,7 +9,22 @@ import type { FollowedPlan } from './model';
  * A trade's review, the same for typed-in entries and Hyperliquid trades. `rating` is kept from older reviews but no
  * longer asked: followed plan says the same thing more plainly.
  */
-export type ReviewDraft = { followed: FollowedPlan | ''; rating: number; setup: string; mistakes: string[]; note: string };
+export type ReviewDraft = {
+  followed: FollowedPlan | '';
+  rating: number;
+  setup: string;
+  mistakes: string[];
+  note: string;
+  tf?: string;
+  sl?: string;
+  stopSet?: boolean;
+  targetSet?: boolean;
+  chartUrl?: string;
+  autoSl?: number | null;
+  autoStopSet?: boolean;
+  autoTargetSet?: boolean;
+  riskPct?: number | null;
+};
 
 export const emptyReview = (): ReviewDraft => ({ followed: '', rating: 0, setup: '', mistakes: [], note: '' });
 
@@ -18,12 +34,26 @@ const FIRST_MISTAKES = 4;
 
 const LESSON_STARTERS = ['Worked because ', "Next time I'll ", 'Felt rushed when '];
 
-/** Followed plan, tags (setup, then mistakes) and a one-line lesson: three compact rows. */
-export function ReviewFields({ value: v, onChange }: { value: ReviewDraft; onChange: (v: ReviewDraft) => void }) {
+/** Followed plan, tags (setup, mistakes, optional timeframe/SL/chart), and a one-line lesson. */
+export function ReviewFields({
+  value: v,
+  onChange,
+  showPlanFields = false,
+}: {
+  value: ReviewDraft;
+  onChange: (v: ReviewDraft) => void;
+  showPlanFields?: boolean;
+}) {
+  const { settings, update } = useSettings();
   const set = (patch: Partial<ReviewDraft>) => onChange({ ...v, ...patch });
-  // Show every tag when one past the first few is already picked.
-  const [more, setMore] = useState(() => SETUPS.indexOf(v.setup) >= FIRST_SETUPS || v.mistakes.some(m => MISTAKES.indexOf(m) >= FIRST_MISTAKES));
-  const setups = more ? SETUPS : SETUPS.slice(0, FIRST_SETUPS);
+  const customSetups = settings.customSetups ?? [];
+  const allSetups = [...new Set([...SETUPS, ...customSetups, ...(v.setup ? [v.setup] : [])])];
+  const setupIdx = allSetups.indexOf(v.setup);
+  // Show every tag when a custom/later setup or later mistake is already picked.
+  const [more, setMore] = useState(() => setupIdx >= FIRST_SETUPS || customSetups.length > 0 || v.mistakes.some(m => MISTAKES.indexOf(m) >= FIRST_MISTAKES));
+  const [addingSetup, setAddingSetup] = useState(false);
+  const [newSetup, setNewSetup] = useState('');
+  const setups = more ? allSetups : allSetups.slice(0, FIRST_SETUPS);
   const mistakes = more ? MISTAKES : MISTAKES.slice(0, FIRST_MISTAKES);
   const note = useRef<HTMLTextAreaElement>(null);
   // The lesson box grows with what's typed, from one line.
@@ -39,6 +69,24 @@ export function ReviewFields({ value: v, onChange }: { value: ReviewDraft; onCha
     set({ note: cur ? `${cur} ${s0}` : s0 });
     note.current?.focus();
   };
+
+  const commitCustomSetup = () => {
+    const name = newSetup.trim();
+    if (!name) {
+      setAddingSetup(false);
+      return;
+    }
+    if (!allSetups.some(x => x.toLowerCase() === name.toLowerCase())) {
+      update({ customSetups: [...customSetups, name] });
+    }
+    set({ setup: name });
+    setNewSetup('');
+    setAddingSetup(false);
+    setMore(true);
+  };
+
+  const stopSetVal = v.stopSet ?? !!v.autoStopSet;
+  const targetSetVal = v.targetSet ?? !!v.autoTargetSet;
 
   return (
     <div className={s.reviewForm}>
@@ -60,6 +108,35 @@ export function ReviewFields({ value: v, onChange }: { value: ReviewDraft; onCha
               {x}
             </button>
           ))}
+          {addingSetup ? (
+            <span className={s.rcInlineAdd}>
+              <input
+                className={s.rcMiniInput}
+                value={newSetup}
+                onChange={e => setNewSetup(e.target.value)}
+                placeholder="e.g. Shark, SFP"
+                aria-label="New setup tag"
+                maxLength={24}
+                autoFocus
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitCustomSetup();
+                  } else if (e.key === 'Escape') {
+                    setAddingSetup(false);
+                    setNewSetup('');
+                  }
+                }}
+              />
+              <button type="button" className={s.tagMore} onClick={commitCustomSetup}>
+                Add
+              </button>
+            </span>
+          ) : (
+            <button type="button" className={s.tagMore} onClick={() => setAddingSetup(true)} title="Add a custom setup name">
+              + Setup
+            </button>
+          )}
           <span className={s.tagDivider} aria-hidden="true" />
           {mistakes.map(x => {
             const on = v.mistakes.includes(x);
@@ -81,6 +158,70 @@ export function ReviewFields({ value: v, onChange }: { value: ReviewDraft; onCha
           </button>
         </div>
       </div>
+      {showPlanFields && (
+        <>
+          <div className={s.reviewRow}>
+            <span className={s.reviewLabel}>Time frame</span>
+            <div className={s.tagRow} role="group" aria-label="Time frame">
+              {TIMEFRAMES.map(tf => (
+                <button
+                  key={tf}
+                  type="button"
+                  className={s.tag}
+                  aria-pressed={v.tf === tf}
+                  onClick={() => set({ tf: v.tf === tf ? '' : tf })}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className={s.reviewRow}>
+            <span className={s.reviewLabel}>Execution</span>
+            <div className={s.rcExecFields}>
+              <label className={s.rcFieldChip}>
+                <span>Stop loss</span>
+                <input
+                  className={s.rcFieldInput}
+                  inputMode="decimal"
+                  value={v.sl ?? ''}
+                  onChange={e => set({ sl: e.target.value })}
+                  placeholder={v.autoSl ? `Auto ${v.autoSl}` : 'Price'}
+                  aria-label="Stop loss price"
+                />
+              </label>
+              <button
+                type="button"
+                className={s.tag}
+                aria-pressed={stopSetVal}
+                onClick={() => set({ stopSet: !stopSetVal })}
+              >
+                Stop set {stopSetVal ? 'YES' : 'NO'}
+              </button>
+              <button
+                type="button"
+                className={s.tag}
+                aria-pressed={targetSetVal}
+                onClick={() => set({ targetSet: !targetSetVal })}
+              >
+                Target set {targetSetVal ? 'YES' : 'NO'}
+              </button>
+            </div>
+          </div>
+          <div className={s.reviewRow}>
+            <span className={s.reviewLabel}>Chart URL</span>
+            <input
+              className={s.input}
+              type="url"
+              value={v.chartUrl ?? ''}
+              onChange={e => set({ chartUrl: e.target.value })}
+              placeholder="https://www.tradingview.com/x/..."
+              aria-label="TradingView chart URL"
+              style={{ flex: 1, minHeight: 34, padding: '6px 10px', fontSize: 13 }}
+            />
+          </div>
+        </>
+      )}
       <div className={s.reviewRow}>
         <span className={s.reviewLabel}>Lesson</span>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -109,7 +250,7 @@ export function ReviewFields({ value: v, onChange }: { value: ReviewDraft; onCha
 }
 
 /**
- * Saves a review as you go: taps at once, typing after a short pause. Shows "Saving…" / "Saved ✓".
+ * Saves a review as you go: taps at once, typing after a short pause. Shows "Saving…" / "Saved".
  * `save` gets the draft; give the component a `key` per trade so another trade starts fresh.
  */
 export function useAutosave(initial: ReviewDraft, save: (d: ReviewDraft) => void) {
@@ -131,7 +272,7 @@ export function useAutosave(initial: ReviewDraft, save: (d: ReviewDraft) => void
     }
   };
   const change = (d: ReviewDraft) => {
-    const typing = d.note !== draft.note;
+    const typing = d.note !== draft.note || d.sl !== draft.sl || d.chartUrl !== draft.chartUrl;
     setDraft(d);
     pending.current = d;
     clearTimeout(timer.current);

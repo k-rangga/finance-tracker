@@ -55,10 +55,33 @@ export const perpDraft = (n?: PerpNote): ReviewDraft => ({
   setup: n?.setup ?? '',
   mistakes: splitTags(n?.mistakes),
   note: n?.note ?? '',
+  tf: n?.tf ?? '',
+  sl: n?.sl != null && n.sl > 0 ? String(n.sl) : '',
+  stopSet: n?.stopSet ?? undefined,
+  targetSet: n?.targetSet ?? undefined,
+  chartUrl: n?.chartUrl ?? '',
+  autoSl: n?.autoSl ?? null,
+  autoStopSet: n?.autoStopSet,
+  autoTargetSet: n?.autoTargetSet,
+  riskPct: n?.riskPct ?? null,
 });
 export const perpNoteOf = (d: ReviewDraft): PerpNote | null => {
-  const n: PerpNote = { followed: d.followed, rating: d.rating, setup: d.setup, mistakes: d.mistakes.join(','), note: d.note.trim() };
-  return n.followed || n.rating || n.setup || n.mistakes || n.note ? n : null;
+  const slNum = parseFloat(String(d.sl ?? '').replace(/[^\d.]/g, ''));
+  const sl = Number.isFinite(slNum) && slNum > 0 ? slNum : null;
+  const n: PerpNote = {
+    followed: d.followed,
+    rating: d.rating,
+    setup: d.setup,
+    mistakes: d.mistakes.join(','),
+    note: d.note.trim(),
+    ...(d.tf ? { tf: d.tf } : {}),
+    ...(sl != null ? { sl } : {}),
+    ...(d.riskPct != null && d.riskPct > 0 ? { riskPct: d.riskPct } : {}),
+    ...(d.stopSet != null ? { stopSet: d.stopSet } : {}),
+    ...(d.targetSet != null ? { targetSet: d.targetSet } : {}),
+    ...(d.chartUrl?.trim() ? { chartUrl: d.chartUrl.trim() } : {}),
+  };
+  return n.followed || n.rating || n.setup || n.mistakes || n.note || n.tf || n.sl != null || n.riskPct != null || n.stopSet != null || n.targetSet != null || n.chartUrl ? n : null;
 };
 
 /** A typed-in trade's review as a draft, and the exit with a draft's review in it. */
@@ -99,6 +122,8 @@ export function allTrades(P: Portfolio, journal: Trade[], perps: PerpTrade[], no
   });
   const hl = perps.map((t): AnyTrade => {
     const n = notes[t.id];
+    const sl = n?.sl && n.sl > 0 ? n.sl : n?.autoSl && n.autoSl > 0 ? n.autoSl : null;
+    const riskUsd = sl != null && t.entry > 0 && t.maxSize > 0 ? Math.abs(t.entry - sl) * t.maxSize : 0;
     return {
       key: 'p:' + t.id,
       source: 'perp',
@@ -108,7 +133,7 @@ export function allTrades(P: Portfolio, journal: Trade[], perps: PerpTrade[], no
       closed: t.closed,
       pnl: t.closed ? t.pnl * fx : 0,
       ret: t.closed && t.maxNotional > 0 ? (t.pnl / t.maxNotional) * 100 : null,
-      r: null,
+      r: t.closed && riskUsd > 0 ? t.pnl / riskUsd : null,
       fees: t.fees * fx,
       funding: t.funding * fx,
       liquidated: t.liquidated,

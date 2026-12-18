@@ -30,6 +30,8 @@ import { PriceModal } from './PriceModal';
 import { EntryModal } from './EntryModal';
 import { ConnectWallet, usePerps } from './Perps';
 import { allTrades, needsReview, type AnyTrade, type Source } from './trades';
+import { buildRecapRows, summarizeRecap, type ManualTradeMeta } from './recap';
+import { RecapHeaderCard, TradingLedger } from './TradingRecap';
 import { buildEntriesByTradeKey, summarizeLinkedTrades } from './tradeJournal';
 import { AttachToJournalModal } from './TradeLinkPicker';
 import { QuickReview } from './QuickReview';
@@ -46,6 +48,7 @@ type Status = 'all' | 'open' | 'closed';
 type Period = 'all' | 'year' | '30' | '7';
 type InsightsScope = 'all' | Source;
 const WORLD_KEY = 'moneyTracker.investWorld';
+const TRADE_VIEW_KEY = 'moneyTracker.tradeView';
 const WORLDS: [Source, string][] = [
   ['manual', 'Stocks & crypto'],
   ['perp', 'Perps'],
@@ -77,13 +80,18 @@ export function Invest({
   budget?: Budget;
   impulse?: ImpulseSummary;
 }) {
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const todayISO = toISO(cycle.today);
   const { journal: stored, updates, prices, snaps, saveTrade, saveUpdate, deleteUpdate, savePrices, saveSnapshot } = useData();
   // Positions with their avg ups/downs folded in; the stored entries stay as first bought.
   const journal = useMemo(() => stored.map(t => effectiveTrade(t, updates)), [stored, updates]);
   const [editing, setEditing] = useState<Trade | null>(null);
   const [world, setWorldState] = useState<Source>(() => (storage.getRaw(WORLD_KEY) === 'perp' ? 'perp' : 'manual'));
+  const [tradeView, setTradeViewState] = useState<'list' | 'ledger'>(() => (storage.getRaw(TRADE_VIEW_KEY) === 'ledger' ? 'ledger' : 'list'));
+  const setTradeView = (next: 'list' | 'ledger') => {
+    storage.setRaw(TRADE_VIEW_KEY, next);
+    setTradeViewState(next);
+  };
   const [insightsScope, setInsightsScope] = useState<InsightsScope>('all');
   const [jTemplatesOpen, setJTemplatesOpen] = useState(false);
   const jTemplatesRef = useRef<HTMLDivElement>(null);
@@ -386,6 +394,73 @@ export function Invest({
     insightsScope === 'perp' ? usd(idr / settings.fxRate, signed) : dS(idr, signed);
   const curMonthLabel = new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 
+  const recapBundle = useMemo(() => {
+    const isPerp = world === 'perp';
+    const toDisp = (idr: number) => (settings.currency === 'USD' ? idr / settings.fxRate : idr);
+    const perpEquity = hl.state?.equity ?? 0;
+    const perpClosedUsd = items.filter(t => t.source === 'perp' && t.closed).reduce((a, t) => a + t.perp!.pnl, 0);
+    const perpAutoBase =
+      hl.state?.netDeposits != null && hl.state.netDeposits > 0
+        ? hl.state.netDeposits
+        : Math.max(0, perpEquity - perpClosedUsd - hlOpen);
+    const manualAutoBase = toDisp(P.cost > 0 ? P.cost : Math.max(0, P.tot - P.realized - P.upl));
+    const autoBaseline = isPerp ? perpAutoBase : manualAutoBase;
+    const initialCapital = isPerp
+      ? settings.perpInitialCapital && settings.perpInitialCapital > 0
+        ? settings.perpInitialCapital
+        : autoBaseline
+      : autoBaseline;
+    const currentValue = isPerp ? (perpEquity > 0 ? perpEquity : initialCapital + perpClosedUsd + hlOpen) : toDisp(P.tot);
+    const defaultRiskPct = isPerp ? (settings.perpDefaultRiskPct ?? 0.5) : (settings.manualDefaultRiskPct ?? 1);
+
+    const allRows = buildRecapRows({
+      items,
+      source: world,
+      initialCapital,
+      fxRate: settings.fxRate,
+      currency: settings.currency,
+      perpNotes: hl.notes,
+      openPositions: hl.state?.positions ?? [],
+      openTriggers: hl.state?.openTriggers ?? {},
+      manualMeta: settings.manualTradeMeta ?? {},
+      entriesByTradeKey,
+    });
+    const shownKeys = new Set(shown.map(t => t.key));
+    const filteredRows = allRows.filter(r => shownKeys.has(r.trade.key));
+    const summary = summarizeRecap(filteredRows, { initialCapital, currentValue, defaultRiskPct });
+    return { rows: filteredRows, summary, autoBaseline };
+  }, [
+    world,
+    settings.currency,
+    settings.fxRate,
+    settings.perpInitialCapital,
+    settings.perpDefaultRiskPct,
+    settings.manualDefaultRiskPct,
+    settings.manualTradeMeta,
+    hl.state?.equity,
+    hl.state?.netDeposits,
+    hl.state?.positions,
+    hl.state?.openTriggers,
+    hl.notes,
+    hlOpen,
+    items,
+    P.cost,
+    P.tot,
+    P.realized,
+    P.upl,
+    entriesByTradeKey,
+    shown,
+  ]);
+
+  const saveManualMeta = useCallback(
+    (tradeId: string, patch: ManualTradeMeta) => {
+      const cur = settings.manualTradeMeta?.[tradeId] ?? {};
+      const next = { ...cur, ...patch };
+      update({ manualTradeMeta: { ...(settings.manualTradeMeta ?? {}), [tradeId]: next } });
+    },
+    [settings.manualTradeMeta, update],
+  );
+
   return (
     <div className={s.fadeReveal} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Current portfolio & daily history, account trades, editorial journal, and insights. */}
@@ -523,30 +598,49 @@ export function Invest({
         />
       ) : (
         <>
-          {/* What's in the account now, in its own currency. */}
-          <div className={s.invStrip}>
-            {activeStrip.map(x => (
-              <span key={x.label} className={s.invStat}>
-                <span className={s.invStatLabel}>{x.label}</span>
-                <span className={s.invStatValue} style={{ color: x.ink }}>
-                  {x.value}
+          {view === 'insights' ? (
+            <div className={s.invStrip}>
+              {activeStrip.map(x => (
+                <span key={x.label} className={s.invStat}>
+                  <span className={s.invStatLabel}>{x.label}</span>
+                  <span className={s.invStatValue} style={{ color: x.ink }}>
+                    {x.value}
+                  </span>
+                </span>
+              ))}
+              <span className={s.invStatus}>
+                <span style={{ color: hl.error && activePerpOnly ? C.redInk : px.stale && !activePerpOnly ? C.amberInk : undefined }}>
+                  {status_}
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  {accountScope !== 'all' && <span>All accounts {dS(allAccounts)}</span>}
                 </span>
               </span>
-            ))}
-            <span className={s.invStatus}>
-              <span style={{ color: hl.error && activePerpOnly ? C.redInk : px.stale && !activePerpOnly ? C.amberInk : undefined }}>
-                {status_}
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                {accountScope !== 'all' && <span>All accounts {dS(allAccounts)}</span>}
+            </div>
+          ) : (
+            <>
+              <div className={s.invPortStatus}>
+                <span style={{ color: hl.error && activePerpOnly ? C.redInk : px.stale && !activePerpOnly ? C.amberInk : undefined }}>
+                  {status_}
+                </span>
                 {!activePerpOnly && (
                   <button type="button" className={s.linkBtn} style={{ fontSize: 12.5 }} onClick={() => setPxOpen(true)}>
                     Enter prices
                   </button>
                 )}
-              </span>
-            </span>
-          </div>
+              </div>
+              {!(activePerpOnly && hl.state && !hl.state.address) && (
+                <RecapHeaderCard
+                  source={world}
+                  summary={recapBundle.summary}
+                  autoBaseline={recapBundle.autoBaseline}
+                  onSetInitialCapital={activePerpOnly ? v => update({ perpInitialCapital: v }) : undefined}
+                  onChangeRiskPct={pct => update(activePerpOnly ? { perpDefaultRiskPct: pct } : { manualDefaultRiskPct: pct })}
+                  fmtMoney={activePerpOnly ? usd : dS}
+                />
+              )}
+            </>
+          )}
 
           {/* One filter bar: account scope, open or closed, period, search, and review. */}
           <div className={s.invFilters} data-own-gestures>
@@ -575,6 +669,22 @@ export function Invest({
                     }}
                   >
                     {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {view === 'trades' && (
+              <div className={s.sxMiniSeg} role="tablist" aria-label="Trades display">
+                {(['list', 'ledger'] as const).map(k => (
+                  <button
+                    key={k}
+                    type="button"
+                    role="tab"
+                    aria-selected={tradeView === k}
+                    aria-pressed={tradeView === k}
+                    onClick={() => setTradeView(k)}
+                  >
+                    {k === 'list' ? 'List' : 'Ledger'}
                   </button>
                 ))}
               </div>
@@ -663,37 +773,59 @@ export function Invest({
             <ConnectWallet hl={hl} />
           ) : view === 'trades' ? (
             <>
-              <Journal
-                today={cycle.today}
-                todayISO={todayISO}
-                P={P}
-                items={shown}
-                hl={hl}
-                openId={jOpen}
-                setOpenId={setJOpen}
-                onClose={(id, ex) => {
-                  const t = stored.find(x => x.id === id);
-                  if (t) saveTrade({ ...t, ex });
-                }}
-                stored={stored}
-                updates={updates}
-                onEdit={setEditing}
-                onSaveUpdate={saveUpdate}
-                onDeleteUpdate={deleteUpdate}
-                selectedKeys={selectedTradeKeys}
-                selectMode={selectMode}
-                onToggleSelect={toggleSelectTrade}
-                entriesByTradeKey={entriesByTradeKey}
-                onOpenJournalEntry={entryId => {
-                  setOpenJournalTarget({ id: entryId, mode: 'read' });
-                  setView('journal');
-                }}
-                onJournalTrade={item => {
-                  setJournalDraftTrades([item]);
-                  setView('journal');
-                }}
-                onLinkTradeToExisting={item => setAttachModalTrades([item])}
-              />
+              {tradeView === 'ledger' ? (
+                <TradingLedger
+                  rows={recapBundle.rows}
+                  source={world}
+                  hl={hl}
+                  fmtMoney={activePerpOnly ? usd : dS}
+                  entriesByTradeKey={entriesByTradeKey}
+                  manualMeta={settings.manualTradeMeta ?? {}}
+                  onSaveManualMeta={saveManualMeta}
+                  onEditManual={setEditing}
+                  onOpenJournalEntry={entryId => {
+                    setOpenJournalTarget({ id: entryId, mode: 'read' });
+                    setView('journal');
+                  }}
+                  onJournalTrade={item => {
+                    setJournalDraftTrades([item]);
+                    setView('journal');
+                  }}
+                  onLinkTradeToExisting={item => setAttachModalTrades([item])}
+                />
+              ) : (
+                <Journal
+                  today={cycle.today}
+                  todayISO={todayISO}
+                  P={P}
+                  items={shown}
+                  hl={hl}
+                  openId={jOpen}
+                  setOpenId={setJOpen}
+                  onClose={(id, ex) => {
+                    const t = stored.find(x => x.id === id);
+                    if (t) saveTrade({ ...t, ex });
+                  }}
+                  stored={stored}
+                  updates={updates}
+                  onEdit={setEditing}
+                  onSaveUpdate={saveUpdate}
+                  onDeleteUpdate={deleteUpdate}
+                  selectedKeys={selectedTradeKeys}
+                  selectMode={selectMode}
+                  onToggleSelect={toggleSelectTrade}
+                  entriesByTradeKey={entriesByTradeKey}
+                  onOpenJournalEntry={entryId => {
+                    setOpenJournalTarget({ id: entryId, mode: 'read' });
+                    setView('journal');
+                  }}
+                  onJournalTrade={item => {
+                    setJournalDraftTrades([item]);
+                    setView('journal');
+                  }}
+                  onLinkTradeToExisting={item => setAttachModalTrades([item])}
+                />
+              )}
               {selectedTrades.length > 0 && (
                 <div className={s.invBulkBar} role="region" aria-label="Selected trades actions">
                   <div className={s.invBulkInfo}>
