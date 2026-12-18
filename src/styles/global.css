@@ -401,6 +401,11 @@ button {
   cursor: pointer;
 }
 
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* Calm, silk-smooth feedback on everything you can press or type in. */
 button,
 a,

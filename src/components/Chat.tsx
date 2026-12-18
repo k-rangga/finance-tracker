@@ -827,7 +827,15 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
 
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, busy, streamingText, problem, vp.keyboardOpen]);
+  }, [messages, busy, problem, vp.keyboardOpen]);
+
+  useEffect(() => {
+    if (!streamingText) return;
+    const el = list.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distFromBottom < 140) el.scrollTop = el.scrollHeight;
+  }, [streamingText]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -840,7 +848,7 @@ export function Chat({ cycle, budget, allTxs, fixedBills, wealth, impulse, fortD
       onMouseDown={!pageMode ? e => e.target === e.currentTarget && onClose() : undefined}
     >
       <section
-        className={`${s.chatPanel} fade-in`}
+        className={s.chatPanel}
         data-dragging={draggingFile || undefined}
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}

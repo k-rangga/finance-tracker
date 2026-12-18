@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import s from '../styles/ui.module.css';
 import { IC, Icon } from '../components/Icon';
-import { Logo } from '../components/Logo';
+import { Logo, type MaxieMood } from '../components/Logo';
 import { MaxieNote } from './categoryCards';
 import { storage } from '../lib/storage';
 import { Celebrate, useCountUp } from '../components/Delight';
@@ -10,7 +10,7 @@ import { cycleKey, hasPlan, nextCycleOf } from '../lib/cyclePlans';
 import { changeBadge, isEverydaySpend, type Budget, type TxView } from '../lib/budget';
 import type { Cycle } from '../lib/cycle';
 import { billLandingDay, paceInsight, weekendSafeSplit } from '../lib/pace';
-import { dayLabel, dayMonth, fmtApproxRange, fmtShort, sum, tidyName, toISO } from '../lib/format';
+import { addDays, dayLabel, dayMonth, fmtApproxRange, fmtShort, sum, tidyName, toISO } from '../lib/format';
 import { haptic } from '../lib/haptics';
 import { useData, useIsBooting } from '../lib/data';
 import { useSettings } from '../lib/settings';
@@ -21,9 +21,11 @@ import type { Bill } from '../data/transactions';
 import { UpcomingBills } from '../components/UpcomingBills';
 import { nextDue } from '../lib/cards';
 import type { ActivityFilter } from './Activity';
-import { CycleStoryModal } from './SummaryRituals';
+import { TargetIcon } from './categoriesExtras';
+import { CycleStoryModal, resolveVignetteScene, VignetteSvg } from './SummaryRituals';
 import { preloadCycleStoryLazy } from './story3d/lazyPreload';
 import { WealthCompactStrip } from './WealthSection';
+import { useLiveAtmosphere } from '../lib/useAtmosphere';
 import type { FortAssetsAlert, ImpulseSummary, LifestyleCreepSignal, WealthSnapshot } from '../lib/wealth';
 
 type TxPatch = Pick<ActivityFilter, 'range'> & Partial<ActivityFilter>;
@@ -155,6 +157,17 @@ export function Summary({
       <Celebrate id={id + '.payday'} when={!isBooting && cycle.dayN === 1} />
       <Celebrate id={id + '.saved'} when={!isBooting && target > 0 && b.saved >= target} />
       <Celebrate id={id + '.under'} when={!isBooting && cycle.daysLeft <= 1 && b.spent <= b.budget} />
+      <MaxieGreeting
+        cycle={cycle}
+        budget={b}
+        target={target}
+        onAskMaxie={onAskMaxie}
+        onOpenStory={() => {
+          haptic('tap', settings.quietMode);
+          setStoryOpen(true);
+        }}
+        onPreloadStory={preloadStory}
+      />
       <QuickStartChecklist
         txCount={b.txs.length}
         onOpenGmail={onOpenGmail}
@@ -167,15 +180,6 @@ export function Summary({
         budget={b}
         onSavings={() => onShowTransactions({ range: 'cycle', cat: b.saved > 0 ? SAVINGS_CATEGORY : TRANSFER_CATEGORY })}
         onBills={openUpcoming}
-        onOpenStory={
-          settings.quietMode
-            ? undefined
-            : () => {
-                haptic('tap', settings.quietMode);
-                setStoryOpen(true);
-              }
-        }
-        onPreloadStory={preloadStory}
       />
       <SpendingCard
         tab={spendTab}
@@ -211,6 +215,297 @@ export function Summary({
       )}
       <CycleStoryModal cycle={cycle} budget={b} wealth={wealth} pyfStreak={pyfStreak} open={storyOpen} onClose={() => setStoryOpen(false)} />
     </div>
+  );
+}
+
+/** Consecutive completed days (ending yesterday) where variable spending stayed within daily target. */
+function smoothStreakDays(cycle: Cycle, b: Budget): number {
+  const varLimit = sum(b.cats.filter(c => c.type === 'variable').map(c => c.limit));
+  const dailyTarget = varLimit > 0 ? varLimit / Math.max(1, cycle.cycleDays) : b.safeDay;
+  if (dailyTarget <= 0 || cycle.dayIdx < 3) return 0;
+  const byDay = new Array<number>(cycle.dayIdx).fill(0);
+  for (const t of b.txs) {
+    if (t.offset >= 0 && t.offset < cycle.dayIdx && isEverydaySpend(t)) {
+      byDay[t.offset] += t.net;
+    }
+  }
+  let streak = 0;
+  for (let d = cycle.dayIdx - 1; d >= 0; d--) {
+    if (byDay[d] <= dailyTarget * 1.05) streak++;
+    else break;
+  }
+  return streak;
+}
+
+/**
+ * Unified Maxie Companion Bar: combines Maxie's living Husky window scene, personalized daily greeting,
+ * optional zero-spend pledge, and the Cycle Story replay trigger into one clean strip.
+ */
+function MaxieGreeting({
+  cycle,
+  budget: b,
+  target,
+  onAskMaxie,
+  onOpenStory,
+  onPreloadStory,
+}: {
+  cycle: Cycle;
+  budget: Budget;
+  target: number;
+  onAskMaxie: (ask?: string) => void;
+  onOpenStory: () => void;
+  onPreloadStory?: () => void;
+}) {
+  const { short, settings } = useSettings();
+  const id = settings.maxieLanguage === 'id';
+  const name = settings.name.trim();
+  const pledgeKey = `moneyTracker.zeroPledge.${toISO(cycle.today)}`;
+  const [pledged, setPledged] = useState(() => storage.get<boolean>(pledgeKey, false));
+  const [pledgePop, setPledgePop] = useState(false);
+  useEffect(() => {
+    setPledged(storage.get<boolean>(pledgeKey, false));
+  }, [pledgeKey]);
+  useEffect(() => {
+    if (!pledgePop) return;
+    const t = setTimeout(() => setPledgePop(false), 1400);
+    return () => clearTimeout(t);
+  }, [pledgePop]);
+
+  const togglePledge = () => {
+    setPledged(prev => {
+      const next = !prev;
+      storage.set(pledgeKey, next);
+      if (next) {
+        haptic('success', settings.quietMode);
+        if (!settings.quietMode) setPledgePop(true);
+      } else {
+        haptic('tick', settings.quietMode);
+        setPledgePop(false);
+      }
+      return next;
+    });
+  };
+
+  const { atmosphere, now } = useLiveAtmosphere();
+  const hr = now.getHours();
+  const isChristmas = atmosphere.season === 'christmas';
+  const baseSalutation = isChristmas
+    ? id
+      ? hr < 11
+        ? 'Selamat pagi Natal'
+        : hr < 18
+          ? 'Selamat hari Natal'
+          : 'Selamat malam Natal'
+      : hr < 12
+        ? 'Warm holiday morning'
+        : hr < 18
+          ? 'Warm holiday afternoon'
+          : 'Cozy holiday evening'
+    : id
+      ? hr < 11
+        ? 'Selamat pagi'
+        : hr < 15
+          ? 'Selamat siang'
+          : hr < 19
+            ? 'Selamat sore'
+            : 'Selamat malam'
+      : hr < 12
+        ? 'Good morning'
+        : hr < 18
+          ? 'Good afternoon'
+          : 'Good evening';
+  const salutation = `${baseSalutation}${name ? `, ${name}` : ''}!`;
+  const left = b.budget - b.spent - b.fixedDue;
+  const todaySpend = sum(b.txs.filter(t => t.offset === cycle.dayIdx && isEverydaySpend(t)).map(t => t.net));
+  const yesterdaySpend =
+    cycle.dayIdx > 0
+      ? sum(b.txs.filter(t => t.offset === cycle.dayIdx - 1 && isEverydaySpend(t)).map(t => t.net))
+      : null;
+  const yesterdayPledged = cycle.dayIdx > 0 && storage.get<boolean>(`moneyTracker.zeroPledge.${toISO(addDays(cycle.today, -1))}`, false);
+  const keptYesterday = yesterdayPledged && yesterdaySpend === 0;
+  const recentSavings = b.txs.some(t => t.isSavings && t.offset >= Math.max(0, cycle.dayIdx - 1));
+  const streak = smoothStreakDays(cycle, b);
+  const sceneInfo = resolveVignetteScene({
+    cycle,
+    budget: b,
+    target,
+    streak,
+    todaySpend,
+    now,
+    weather: atmosphere.weather,
+    season: atmosphere.season,
+  });
+
+  const insight = paceInsight({
+    budget: b.budget,
+    projTotal: b.projTotal,
+    oneOffs: b.proj.oneOffs,
+    remainingVar: b.proj.remainingVar,
+    daysLeft: cycle.daysLeft,
+    dayN: cycle.dayN,
+    cycleDays: cycle.cycleDays,
+    cats: b.cats,
+  });
+
+  let mood: MaxieMood = 'happy';
+  let line = '';
+  let quickAsk: string | undefined;
+  if (cycle.dayN === 1) {
+    mood = 'happy';
+    line = id
+      ? `Selamat gajian${name ? `, ${name}` : ''}. Siklus baru, lembaran bersih — semoga bulan ini terasa ringan.`
+      : `Happy payday${name ? `, ${name}` : ''}. Fresh cycle, clean slate — wishing you a steady month ahead.`;
+  } else if (left < 0) {
+    mood = 'steady';
+    line = id
+      ? `${salutation} Siklus ini sedikit di atas rencana sebesar ${short(-left)} — tidak perlu buru-buru, kita atur pelan-pelan ya.`
+      : `${salutation} Slightly above plan by ${short(-left)} — no rush, we can ease it back one day at a time.`;
+    quickAsk = id ? 'Kenapa siklus ini di atas rencana dan gimana cara aturnya?' : 'Why am I above plan and how do I ease back?';
+  } else if (cycle.daysLeft <= 3 && left >= 0) {
+    mood = 'happy';
+    line = id
+      ? `${salutation} Tinggal ${cycle.daysLeft + 1} hari menuju gajian dengan sisa ${short(left)} — penutup yang tenang dan rapi.`
+      : `${salutation} Just ${cycle.daysLeft + 1} days to payday with ${short(left)} to spare — a calm, steady finish.`;
+  } else if (insight.tier === 'over' && insight.oneOffExplains) {
+    mood = 'happy';
+    line = id
+      ? `${salutation} Ritme harianmu tetap tenang — proyeksi agak tinggi hanya karena transaksi besar ${short(b.proj.oneOffs)} sekali jalan.`
+      : `${salutation} Your everyday pace is steady — the projection only edges over because of ${short(b.proj.oneOffs)} in one-offs.`;
+  } else if (insight.tier === 'over' && insight.trimPerDay > 0) {
+    mood = 'steady';
+    const driverNoteId = insight.topDriver ? ` (terutama ${insight.topDriver.name})` : '';
+    const driverNoteEn = insight.topDriver ? ` (mostly ${insight.topDriver.name})` : '';
+    line = id
+      ? `${salutation} Proyeksi sedikit di atas rencana — kurangi sekitar ${short(insight.trimPerDay)}/hari${driverNoteId} supaya finis tetap aman.`
+      : `${salutation} Heading a touch above plan — easing back ~${short(insight.trimPerDay)}/day${driverNoteEn} brings you right back on track.`;
+    quickAsk = id ? 'Gimana cara ngerem pengeluaran dengan santai sampai gajian?' : 'How can I gently ease back spending until payday?';
+  } else if (SAVINGS_TARGET_PCT > 0 && b.savedPct >= SAVINGS_TARGET_PCT && (cycle.dayN <= 4 || recentSavings)) {
+    mood = 'happy';
+    line = id
+      ? `${salutation} Target tabungan ${SAVINGS_TARGET_PCT}% siklus ini sudah tercapai — langkah yang mantap.`
+      : `${salutation} Savings goal reached — ${Math.round(b.savedPct)}% already set aside this cycle.`;
+  } else if (streak >= 4) {
+    mood = 'happy';
+    line = id
+      ? `${salutation} ${streak} hari berturut-turut berjalan mulus — ruang lega masih ${short(b.safeDay)} per hari.`
+      : `${salutation} ${streak} calm days in a row — steady room ahead at ${short(b.safeDay)} a day.`;
+  } else if (yesterdaySpend === 0 && cycle.dayN >= 2) {
+    mood = 'happy';
+    line = id
+      ? `${salutation} Kemarin nol pengeluaran — ritme yang tenang untuk dibawa ke hari ini.`
+      : `${salutation} Zero spend yesterday — quiet momentum to carry into today.`;
+  } else if (insight.tier === 'calm' && b.budget > 0 && insight.spareBy >= b.budget * 0.08 && cycle.dayN >= 4) {
+    mood = 'happy';
+    line = id
+      ? `${salutation} Ritmemu terasa tenang — proyeksi masih punya ruang lega ${short(insight.spareBy)} sampai gajian.`
+      : `${salutation} Nicely paced — on track to finish with ${short(insight.spareBy)} to spare by payday.`;
+  } else {
+    mood = 'happy';
+    line = id
+      ? `${salutation} Semua masih lega di ${short(b.safeDay)} per hari sampai gajian nanti — semoga harimu tenang.`
+      : `${salutation} Looking steady at ${short(b.safeDay)} a day until payday — hope today feels light.`;
+  }
+
+  const cheer =
+    pledged && todaySpend === 0
+      ? id
+        ? 'Mode nol pengeluaran aktif.'
+        : 'Zero-spend day active.'
+      : left < 0
+        ? id
+          ? 'Pelan-pelan kita rapikan bersama.'
+          : 'Easy to ease back together.'
+        : streak >= 3
+          ? id
+            ? `${streak} hari berjalan mulus.`
+            : `${streak} calm days in a row.`
+          : id
+            ? `Masih ada ${short(left)} ruang lega.`
+            : `${short(left)} of breathing room.`;
+
+  const hasActions = !settings.quietMode || todaySpend === 0 || !!quickAsk || keptYesterday;
+
+  return (
+    <section
+      className={s.vigCard}
+      data-wide
+      data-scene={sceneInfo.scene}
+      data-weather={sceneInfo.weather}
+      data-season={sceneInfo.season}
+      aria-label={`Maxie: ${sceneInfo.label}`}
+    >
+      {settings.quietMode ? (
+        <Logo size={36} mood={mood} interactive followCursor cheer={cheer} />
+      ) : (
+        <button
+          type="button"
+          className={s.vigArtBtn}
+          onMouseEnter={onPreloadStory}
+          onFocus={onPreloadStory}
+          onClick={onOpenStory}
+          title={`${sceneInfo.label} — open Cycle story`}
+          aria-label={`Open Cycle story (${sceneInfo.label})`}
+        >
+          <VignetteSvg
+            scene={sceneInfo.scene}
+            weather={sceneInfo.weather}
+            plantStage={sceneInfo.plantStage}
+            plantWilted={sceneInfo.plantWilted}
+            isChristmas={sceneInfo.isChristmas}
+          />
+        </button>
+      )}
+      <div className={s.vigBody}>
+        {!settings.quietMode && <span className={s.vigTag}>{sceneInfo.label}</span>}
+        <p className={s.mxGreetingText}>{line}</p>
+        {hasActions && (
+          <div className={s.vigMetaRow}>
+            {!settings.quietMode && (
+              <button
+                type="button"
+                className={s.vigStoryBtn}
+                onMouseEnter={onPreloadStory}
+                onFocus={onPreloadStory}
+                onClick={onOpenStory}
+              >
+                <Icon d={IC.sparkle} size={13} />
+                {id ? 'Cerita siklus' : 'Cycle story'}
+              </button>
+            )}
+            {todaySpend === 0 && (
+              <button
+                type="button"
+                className={s.mxPledgeBtn}
+                data-active={pledged || undefined}
+                data-pop={pledgePop || undefined}
+                aria-pressed={pledged}
+                onClick={togglePledge}
+              >
+                {pledged ? <Icon d={IC.check} size={12} strokeWidth={2.4} /> : <TargetIcon size={13} />}
+                {pledged
+                  ? id
+                    ? 'Hari nol pengeluaran aktif'
+                    : 'Zero-spend day active'
+                  : id
+                    ? 'Target nol pengeluaran'
+                    : 'Zero-spend day'}
+              </button>
+            )}
+            {keptYesterday && (
+              <span className={s.pledgeKeptBadge}>
+                <Icon d={IC.check} size={11} strokeWidth={2.5} />
+                {id ? 'Target kemarin tercapai' : 'Pledge kept yesterday'}
+              </span>
+            )}
+            {quickAsk && (
+              <button type="button" className={s.sxAttnPill} onClick={() => onAskMaxie(quickAsk)}>
+                <Icon d={IC.sparkle} size={12} /> {id ? 'Tanya Maxie' : 'Ask Maxie'}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -272,15 +567,11 @@ function CycleHero({
   budget: b,
   onSavings,
   onBills,
-  onOpenStory,
-  onPreloadStory,
 }: {
   cycle: Cycle;
   budget: Budget;
   onSavings: () => void;
   onBills: () => void;
-  onOpenStory?: () => void;
-  onPreloadStory?: () => void;
 }) {
   const { settings, short, full, ofIncome } = useSettings();
   const phone = useIsPhone();
@@ -489,22 +780,8 @@ function CycleHero({
     <section className={s.sxHeroCard} data-wide aria-label="This cycle">
       <div className={s.sxHeroTop}>
         <div className={s.sxChartHead}>
-          <div className={s.sxChartTitleGroup}>
-            <h2 className={s.sxChartTitle}>This cycle</h2>
-            <span className={s.sxSpendDateSpan}>{cycle.daysLeft + 1}d left</span>
-          </div>
-          {onOpenStory && (
-            <button
-              type="button"
-              className={s.sxStoryTrigger}
-              onMouseEnter={onPreloadStory}
-              onFocus={onPreloadStory}
-              onClick={onOpenStory}
-            >
-              <Icon d={IC.sparkle} size={12} />
-              Story
-            </button>
-          )}
+          <h2 className={s.sxChartTitle}>This cycle</h2>
+          <span className={s.sxChartRight}>{cycle.daysLeft + 1}d left</span>
         </div>
 
         <div className={s.sxLeftHead}>

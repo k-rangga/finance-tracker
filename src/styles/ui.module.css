@@ -2347,6 +2347,7 @@ textarea.input {
   background: rgba(20, 18, 16, 0.35);
   display: flex;
   justify-content: flex-end;
+  animation: chatBackdropIn 200ms ease-out both;
 }
 .chatPanel {
   display: flex;
@@ -2356,6 +2357,27 @@ textarea.input {
   background: var(--bg);
   border-left: 1px solid var(--border);
   box-shadow: -12px 0 40px rgba(0, 0, 0, 0.18);
+  animation: chatPanelIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes chatBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes chatPanelIn {
+  from { opacity: 0; transform: translate3d(16px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@media (max-width: 759px) {
+  @keyframes chatPanelIn {
+    from { opacity: 0; transform: translate3d(0, 12px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chatOverlay,
+  .chatPanel {
+    animation: none !important;
+  }
 }
 .chatHead {
   display: flex;
@@ -3829,42 +3851,49 @@ textarea.input {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 16px;
-  padding-bottom: calc(12px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--divider);
+  padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid color-mix(in srgb, var(--divider) 70%, transparent);
   background: var(--bg);
 }
 .chatComposer {
   display: flex;
   align-items: flex-end;
-  gap: var(--space-2);
-  background: var(--surface-000);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-xl);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-  box-shadow: var(--shadow-sm);
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 26px;
+  padding: 6px 8px 6px 14px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition: border-color 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease;
 }
 .chatComposer:focus-within {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline: none;
+  border-color: color-mix(in srgb, var(--clay) 45%, var(--border-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--clay) 8%, transparent);
 }
 .chatInput {
   flex: 1;
   min-width: 0;
   resize: none;
-  min-height: 40px;
+  min-height: 36px;
   max-height: 168px;
   font: inherit;
   font-size: 16px;
   line-height: 24px;
-  padding: var(--space-2) 0;
+  padding: 6px 4px;
   border: 0;
   outline: none;
+  box-shadow: none;
+  border-radius: 0;
   background: transparent;
   color: var(--ink);
+  -webkit-tap-highlight-color: transparent;
 }
+.chatInput:focus,
 .chatInput:focus-visible {
   outline: none;
+  box-shadow: none;
+  border: 0;
 }
 .chatInput::placeholder {
   color: var(--ink-muted);
@@ -5179,6 +5208,16 @@ button.sxTileCell:disabled {
 }
 button.sxBarCol {
   cursor: pointer;
+  outline: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+button.sxBarCol:focus,
+button.sxBarCol:focus-visible,
+button.sxBarCol:active {
+  outline: none;
+  box-shadow: none;
+  background: transparent;
 }
 .sxBarVal {
   position: relative;
@@ -5222,9 +5261,12 @@ button.sxBarCol {
   opacity: 0.54;
   transition: opacity 0.15s ease, filter 0.15s ease, height 0.35s ease;
 }
-button.sxBarCol:hover .sxBarTrack,
-button.sxBarCol:focus-visible .sxBarTrack {
+button.sxBarCol:hover .sxBarTrack {
   opacity: 0.86;
+}
+button.sxBarCol:focus-visible .sxBarTrack {
+  opacity: 0.92;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--clay) 55%, transparent);
 }
 .sxBarCol[data-selected] .sxBarTrack {
   opacity: 1;
@@ -12986,14 +13028,15 @@ button.sxTile:active:not(:disabled),
 }
 .chatOverlay[data-kb='1'] .chatComposer {
   border-radius: 26px;
-  padding: 6px 8px 6px 16px;
+  padding: 6px 8px 6px 14px;
   background: var(--surface);
-  border-color: color-mix(in srgb, var(--line-strong) 80%, transparent);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+  border-color: var(--border);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
 }
 .chatOverlay[data-kb='1'] .chatComposer:focus-within {
   outline: none;
-  border-color: color-mix(in srgb, var(--clay) 55%, var(--border));
+  border-color: color-mix(in srgb, var(--clay) 45%, var(--border-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--clay) 8%, transparent);
 }
 .chatOverlay[data-kb='1'] .chatFootRow {
   display: none;
@@ -13008,7 +13051,7 @@ button.sxTile:active:not(:disabled),
   }
   .chatComposer {
     border-radius: 26px;
-    padding: 6px 8px 6px 16px;
+    padding: 6px 8px 6px 14px;
   }
 }
 
@@ -13265,6 +13308,8 @@ button.sxTile:active:not(:disabled),
 .chatList {
   overscroll-behavior: contain;
   touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: smooth;
 }
 /* ---- Ask Maxie Premium Polish: Ambient Glow, Inline Widgets, Voice Mic & Quiet Actions ---- */
 .chatEmptyStage {
@@ -13282,8 +13327,9 @@ button.sxTile:active:not(:disabled),
   position: relative;
   z-index: 1;
 }
+.chatMine,
 .chatTheirsRow {
-  animation: chatFadeIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: chatFadeIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 @keyframes chatFadeIn {
   from { opacity: 0; transform: translateY(6px); }
@@ -13485,14 +13531,15 @@ button.sxTile:active:not(:disabled),
 }
 .chatPage[data-kb='1'] .chatComposer {
   border-radius: 26px;
-  padding: 6px 8px 6px 16px;
+  padding: 6px 8px 6px 14px;
   background: var(--surface);
-  border-color: color-mix(in srgb, var(--line-strong) 80%, transparent);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+  border-color: var(--border);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
 }
 .chatPage[data-kb='1'] .chatComposer:focus-within {
   outline: none;
-  border-color: color-mix(in srgb, var(--clay) 55%, var(--border));
+  border-color: color-mix(in srgb, var(--clay) 45%, var(--border-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--clay) 8%, transparent);
 }
 .chatPage[data-kb='1'] .chatFootRow {
   display: none;
