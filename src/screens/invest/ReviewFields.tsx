@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import s from '../../styles/ui.module.css';
+import { IC, Icon } from '../../components/Icon';
 import { MISTAKES, SETUPS, TIMEFRAMES } from '../../lib/perps';
 import { useSettings } from '../../lib/settings';
 import { C } from '../../lib/tokens';
@@ -39,10 +40,16 @@ export function ReviewFields({
   value: v,
   onChange,
   showPlanFields = false,
+  compact = false,
+  statusLabel = '',
 }: {
   value: ReviewDraft;
   onChange: (v: ReviewDraft) => void;
   showPlanFields?: boolean;
+  /** Borderless 3-row layout used inside the expanded Trading Ledger drawer. */
+  compact?: boolean;
+  /** Optional inline autosave status (`Saving…` / `Saved`) shown at the right end of compact Row 1. */
+  statusLabel?: string;
 }) {
   const { settings, update } = useSettings();
   const set = (patch: Partial<ReviewDraft>) => onChange({ ...v, ...patch });
@@ -53,6 +60,9 @@ export function ReviewFields({
   const [more, setMore] = useState(() => setupIdx >= FIRST_SETUPS || customSetups.length > 0 || v.mistakes.some(m => MISTAKES.indexOf(m) >= FIRST_MISTAKES));
   const [addingSetup, setAddingSetup] = useState(false);
   const [newSetup, setNewSetup] = useState('');
+  const [tagsOpen, setTagsOpen] = useState(false);
+  const [chartOpen, setChartOpen] = useState(() => !!v.chartUrl?.trim());
+  const [lessonFocused, setLessonFocused] = useState(false);
   const setups = more ? allSetups : allSetups.slice(0, FIRST_SETUPS);
   const mistakes = more ? MISTAKES : MISTAKES.slice(0, FIRST_MISTAKES);
   const note = useRef<HTMLTextAreaElement>(null);
@@ -87,6 +97,229 @@ export function ReviewFields({
 
   const stopSetVal = v.stopSet ?? !!v.autoStopSet;
   const targetSetVal = v.targetSet ?? !!v.autoTargetSet;
+  const hasChart = !!v.chartUrl?.trim();
+
+  if (compact) {
+    return (
+      <div className={s.rcReviewCompact}>
+        {/* Row 1: Execution strip */}
+        <div className={s.rcExecStrip}>
+          <div className={s.rcSegSm} role="group" aria-label="Followed plan">
+            {(['Yes', 'Partly', 'No'] as const).map(x => (
+              <button key={x} type="button" aria-pressed={v.followed === x} onClick={() => set({ followed: v.followed === x ? '' : x })}>
+                {x}
+              </button>
+            ))}
+          </div>
+
+          {showPlanFields && (
+            <>
+              <div className={s.rcTfGroup} role="group" aria-label="Time frame">
+                {TIMEFRAMES.map(tf => (
+                  <button
+                    key={tf}
+                    type="button"
+                    aria-pressed={v.tf === tf}
+                    onClick={() => set({ tf: v.tf === tf ? '' : tf })}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </div>
+              <input
+                className={s.rcInlineSlInput}
+                inputMode="decimal"
+                value={v.sl ?? ''}
+                onChange={e => set({ sl: e.target.value })}
+                placeholder={v.autoSl ? `SL ${v.autoSl}` : 'Stop loss'}
+                aria-label="Stop loss price"
+              />
+              <button
+                type="button"
+                className={s.rcExecPill}
+                aria-pressed={stopSetVal}
+                title={stopSetVal ? 'Stop loss set' : 'Mark stop loss set'}
+                onClick={() => set({ stopSet: !stopSetVal })}
+              >
+                SL
+              </button>
+              <button
+                type="button"
+                className={s.rcExecPill}
+                aria-pressed={targetSetVal}
+                title={targetSetVal ? 'Target set' : 'Mark target set'}
+                onClick={() => set({ targetSet: !targetSetVal })}
+              >
+                TP
+              </button>
+            </>
+          )}
+
+          {statusLabel && (
+            <span style={{ marginLeft: 'auto', flex: 'none' }}>
+              <SavedLabel label={statusLabel} />
+            </span>
+          )}
+        </div>
+
+        {/* Row 2: Active tags + collapsible tag & chart toggles */}
+        <div className={s.rcTagStrip}>
+          {v.setup && (
+            <button
+              type="button"
+              className={s.rcActiveTag}
+              onClick={() => set({ setup: '' })}
+              title="Remove setup tag"
+            >
+              <span>{v.setup}</span>
+              <Icon d={IC.close} size={11} />
+            </button>
+          )}
+          {v.mistakes.map(m => (
+            <button
+              key={m}
+              type="button"
+              className={s.rcActiveTagMistake}
+              onClick={() => set({ mistakes: v.mistakes.filter(x => x !== m) })}
+              title="Remove mistake tag"
+            >
+              <span>{m}</span>
+              <Icon d={IC.close} size={11} />
+            </button>
+          ))}
+          <button
+            type="button"
+            className={s.rcTagToggle}
+            aria-expanded={tagsOpen}
+            onClick={() => setTagsOpen(o => !o)}
+          >
+            <Icon d={tagsOpen ? IC.close : IC.plus} size={11} />
+            <span>{tagsOpen ? 'Done' : 'Tag'}</span>
+          </button>
+          {showPlanFields && (
+            <button
+              type="button"
+              className={s.rcTagToggle}
+              data-has={hasChart || undefined}
+              aria-expanded={chartOpen}
+              onClick={() => setChartOpen(o => !o)}
+            >
+              <Icon d={IC.trend} size={11} />
+              <span>{hasChart ? 'Chart link' : '+ Chart link'}</span>
+            </button>
+          )}
+        </div>
+
+        {tagsOpen && (
+          <div className={s.rcTagTray}>
+            <div className={s.rcTagTrayGroup}>
+              <span className={s.rcTagTrayLabel}>Setup</span>
+              <div className={s.tagRow}>
+                {setups.map(x => (
+                  <button key={x} type="button" className={s.tag} aria-pressed={v.setup === x} onClick={() => set({ setup: v.setup === x ? '' : x })}>
+                    {x}
+                  </button>
+                ))}
+                {addingSetup ? (
+                  <span className={s.rcInlineAdd}>
+                    <input
+                      className={s.rcMiniInput}
+                      value={newSetup}
+                      onChange={e => setNewSetup(e.target.value)}
+                      placeholder="e.g. Shark, SFP"
+                      aria-label="New setup tag"
+                      maxLength={24}
+                      autoFocus
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitCustomSetup();
+                        } else if (e.key === 'Escape') {
+                          setAddingSetup(false);
+                          setNewSetup('');
+                        }
+                      }}
+                    />
+                    <button type="button" className={s.tagMore} onClick={commitCustomSetup}>
+                      Add
+                    </button>
+                  </span>
+                ) : (
+                  <button type="button" className={s.tagMore} onClick={() => setAddingSetup(true)} title="Add a custom setup name">
+                    + Setup
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className={s.rcTagTrayGroup}>
+              <span className={s.rcTagTrayLabel}>Mistake</span>
+              <div className={s.tagRow}>
+                {mistakes.map(x => {
+                  const on = v.mistakes.includes(x);
+                  return (
+                    <button
+                      key={x}
+                      type="button"
+                      className={s.tag}
+                      data-mistake
+                      aria-pressed={on}
+                      onClick={() => set({ mistakes: on ? v.mistakes.filter(m => m !== x) : [...v.mistakes, x] })}
+                    >
+                      {x}
+                    </button>
+                  );
+                })}
+                <button type="button" className={s.tagMore} onClick={() => setMore(!more)} aria-expanded={more}>
+                  {more ? 'Fewer' : '+ more'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Row 3: Lesson + optional Chart URL */}
+        <div className={s.rcLessonWrap}>
+          <textarea
+            ref={note}
+            className={s.rcLessonInput}
+            rows={1}
+            value={v.note}
+            onChange={e => set({ note: e.target.value })}
+            onFocus={() => setLessonFocused(true)}
+            onBlur={() => setLessonFocused(false)}
+            placeholder="One-line lesson…"
+            aria-label="Lesson"
+          />
+          {lessonFocused && !v.note.trim() && (
+            <div className={s.invStarterRow}>
+              {LESSON_STARTERS.map(st => (
+                <button
+                  key={st}
+                  type="button"
+                  className={s.invStarterChip}
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => appendStarter(st)}
+                >
+                  + {st.trim()}…
+                </button>
+              ))}
+            </div>
+          )}
+          {showPlanFields && chartOpen && (
+            <input
+              className={s.rcLessonInput}
+              type="text"
+              inputMode="url"
+              value={v.chartUrl ?? ''}
+              onChange={e => set({ chartUrl: e.target.value })}
+              placeholder="https://www.tradingview.com/x/..."
+              aria-label="TradingView chart URL"
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={s.reviewForm}>

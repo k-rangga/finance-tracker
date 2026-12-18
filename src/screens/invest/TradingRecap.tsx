@@ -7,7 +7,7 @@ import type { JournalEntry } from '../../lib/journal';
 import { TIMEFRAMES, usd, type PerpNote } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
 import { nat, type Trade } from './model';
-import { px, ReviewBox, type Perps } from './Perps';
+import { px, type Perps } from './Perps';
 import { calcPositionSize, exportRecapCsv, type ManualTradeMeta, type RecapRow, type RecapSummary } from './recap';
 import { ReviewFields, useAutosave } from './ReviewFields';
 import { perpDraft, perpNoteOf, type AnyTrade, type Source } from './trades';
@@ -607,19 +607,19 @@ function LedgerRowGroup({
               ) : null}
               <div className={s.rcDrawerLinks}>
                 {linked.length > 0 && (
-                  <button type="button" className={s.btnOutlineSm} onClick={() => onOpenJournalEntry(linked[0].id)}>
+                  <button type="button" className={s.textBtnSm} style={{ padding: 0 }} onClick={() => onOpenJournalEntry(linked[0].id)}>
                     <Icon d={IC.book} size={13} /> {linked[0].title || 'Open journal'}
                   </button>
                 )}
-                <button type="button" className={s.btnOutlineSm} onClick={() => onJournalTrade(r.trade)}>
+                <button type="button" className={s.textBtnSm} style={{ padding: 0 }} onClick={() => onJournalTrade(r.trade)}>
                   <Icon d={IC.edit} size={13} /> Write in Journal
                 </button>
-                <button type="button" className={s.textBtnSm} onClick={() => onLinkTradeToExisting(r.trade)}>
+                <button type="button" className={s.textBtnSm} style={{ padding: 0 }} onClick={() => onLinkTradeToExisting(r.trade)}>
                   <Icon d={IC.link} size={13} /> Link to existing
                 </button>
                 {r.trade.perp && (
-                  <span style={{ marginLeft: 'auto', fontSize: 12, color: C.textMuted }}>
-                    Fees {usd(r.trade.perp.fees)} Funding {usd(r.trade.perp.funding, true)}
+                  <span style={{ marginLeft: 'auto', fontSize: 12, color: C.textMuted, fontVariantNumeric: 'tabular-nums' }}>
+                    Fees {usd(r.trade.perp.fees)}  Funding {usd(r.trade.perp.funding, true)}
                   </span>
                 )}
               </div>
@@ -641,11 +641,7 @@ function PerpLedgerEditor({
   onSave: (n: PerpNote | null) => void;
 }) {
   const { draft, change, label } = useAutosave(perpDraft(note), d => onSave(perpNoteOf(d)));
-  return (
-    <ReviewBox key={id} label={label}>
-      <ReviewFields value={draft} onChange={change} showPlanFields />
-    </ReviewBox>
-  );
+  return <ReviewFields key={id} value={draft} onChange={change} showPlanFields compact statusLabel={label} />;
 }
 
 function ManualLedgerEditor({
@@ -661,16 +657,16 @@ function ManualLedgerEditor({
 }) {
   const stopOn = meta?.stopSet ?? trade.sl != null;
   const targetOn = meta?.targetSet ?? trade.tg != null;
+  const hasChart = !!meta?.chartUrl?.trim();
+  const [chartOpen, setChartOpen] = useState(hasChart);
   return (
-    <div className={s.reviewBox}>
-      <div className={s.reviewRow}>
-        <span className={s.reviewLabel}>Time frame</span>
-        <div className={s.tagRow}>
+    <div className={s.rcReviewCompact}>
+      <div className={s.rcExecStrip}>
+        <div className={s.rcTfGroup} role="group" aria-label="Time frame">
           {TIMEFRAMES.map(tf => (
             <button
               key={tf}
               type="button"
-              className={s.tag}
               aria-pressed={meta?.tf === tf}
               onClick={() => onSaveMeta({ tf: meta?.tf === tf ? '' : tf })}
             >
@@ -678,34 +674,37 @@ function ManualLedgerEditor({
             </button>
           ))}
         </div>
+        <button type="button" className={s.rcExecPill} aria-pressed={stopOn} onClick={() => onSaveMeta({ stopSet: !stopOn })}>
+          SL
+        </button>
+        <button type="button" className={s.rcExecPill} aria-pressed={targetOn} onClick={() => onSaveMeta({ targetSet: !targetOn })}>
+          TP
+        </button>
+        <button
+          type="button"
+          className={s.rcTagToggle}
+          data-has={hasChart || undefined}
+          aria-expanded={chartOpen}
+          onClick={() => setChartOpen(o => !o)}
+        >
+          <Icon d={IC.trend} size={11} />
+          <span>{hasChart ? 'Chart link' : '+ Chart link'}</span>
+        </button>
+        <button type="button" className={s.textBtnSm} style={{ marginLeft: 'auto', padding: 0 }} onClick={onEdit}>
+          Edit trade &amp; SL
+        </button>
       </div>
-      <div className={s.reviewRow}>
-        <span className={s.reviewLabel}>Execution</span>
-        <div className={s.rcExecFields}>
-          <button type="button" className={s.tag} aria-pressed={stopOn} onClick={() => onSaveMeta({ stopSet: !stopOn })}>
-            Stop set {stopOn ? 'YES' : 'NO'}
-          </button>
-          <button type="button" className={s.tag} aria-pressed={targetOn} onClick={() => onSaveMeta({ targetSet: !targetOn })}>
-            Target set {targetOn ? 'YES' : 'NO'}
-          </button>
-          <button type="button" className={s.btnOutlineSm} onClick={onEdit}>
-            Edit trade &amp; SL
-          </button>
-        </div>
-      </div>
-      <div className={s.reviewRow}>
-        <span className={s.reviewLabel}>Chart URL</span>
+      {chartOpen && (
         <input
-          className={s.input}
+          className={s.rcLessonInput}
           type="text"
           inputMode="url"
           defaultValue={meta?.chartUrl ?? ''}
           onBlur={e => onSaveMeta({ chartUrl: e.target.value.trim() })}
           placeholder="https://www.tradingview.com/x/..."
           aria-label="TradingView chart URL"
-          style={{ flex: 1, minHeight: 34, padding: '6px 10px', fontSize: 13 }}
         />
-      </div>
+      )}
     </div>
   );
 }
