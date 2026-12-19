@@ -3364,10 +3364,10 @@ export class CycleStoryScene {
     m.torsoChonkGroup.position.y = -0.022 * c - bellySquish * 0.014;
 
     const outset = 0.072 * c;
-    m.legFL.hip.position.x = -(0.118 + outset);
-    m.legFR.hip.position.x = 0.118 + outset;
-    m.legBL.hip.position.x = -(0.120 + outset);
-    m.legBR.hip.position.x = 0.120 + outset;
+    m.legFL.hip.position.x = -(0.124 + outset);
+    m.legFR.hip.position.x = 0.124 + outset;
+    m.legBL.hip.position.x = -(0.126 + outset);
+    m.legBR.hip.position.x = 0.126 + outset;
 
     const ruffS = 1 + 0.18 * c;
     m.chestRuff.scale.set(ruffS, 1 + 0.12 * c, ruffS);
