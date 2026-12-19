@@ -18712,6 +18712,10 @@ button.sumPulsePill:hover {
   outline: none;
   border-color: var(--line-strong);
 }
+.rcInlineLevInput {
+  composes: rcInlineSlInput;
+  width: 72px;
+}
 .rcExecPill {
   height: 30px;
   padding: 0 10px;
@@ -18908,6 +18912,11 @@ button.sumPulsePill:hover {
   }
   .rcInlineSlInput {
     width: 118px;
+    height: 38px;
+    padding: 0 10px;
+  }
+  .rcInlineLevInput {
+    width: 88px;
     height: 38px;
     padding: 0 10px;
   }

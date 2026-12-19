@@ -13,6 +13,7 @@ export type PerpNote = {
   skipped?: boolean;
   tf?: string;
   sl?: number | null;
+  lev?: number | null;
   riskPct?: number | null;
   stopSet?: boolean | null;
   targetSet?: boolean | null;
@@ -30,6 +31,9 @@ export type OpenTrigger = { sl?: number; tp?: number; stopSet?: boolean; targetS
 
 /** A funding payment on an open position: negative when you paid it. */
 export type Funding = { time: number; coin: string; usdc: number };
+
+/** A timestamped external cash flow (deposit positive, withdrawal negative) in USDC. */
+export type PerpFlow = { t: number; a: number };
 
 /** A position open right now, with its unrealized PnL and optional leverage details. `size` is negative for a short. */
 export type Position = {
@@ -56,6 +60,8 @@ export type PerpState = {
   equity?: number | null;
   /** Net USDC deposited minus withdrawn, auto-computed from Hyperliquid ledger updates. */
   netDeposits?: number | null;
+  /** Timestamped external USDC cash flows sorted ascending for accurate historical equity. */
+  flows?: PerpFlow[];
   /** Live resting SL/TP trigger orders per coin. */
   openTriggers?: Record<string, OpenTrigger>;
   notes: Record<string, PerpNote>;

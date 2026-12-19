@@ -388,18 +388,20 @@ await ok('perpPositions_ avoids double-counting unifiedAccount/dexAbstraction eq
   assert.equal(stUnified.notes['701'].autoLevType, 'cross');
   assert.equal(stUnified.notes['701'].autoMargin, 37.88);
 
-  // Saving review notes must preserve snapshotted autoLev / autoLevType / autoMargin
-  runAction(ctx, 'setPerpNote', { tradeId: '701', note: { setup: 'Reversal', mistakes: '', rating: 0, note: 'held' } });
+  // Saving review notes with manual lev override must persist lev AND preserve snapshotted autoLev / autoLevType / autoMargin
+  runAction(ctx, 'setPerpNote', { tradeId: '701', note: { setup: 'Reversal', mistakes: '', rating: 0, note: 'held', lev: 40 } });
   const afterNote = vm.runInContext(`perpState_();`, box);
+  assert.equal(afterNote.notes['701'].lev, 40);
   assert.equal(afterNote.notes['701'].autoLev, 40);
   assert.equal(afterNote.notes['701'].autoLevType, 'cross');
   assert.equal(afterNote.notes['701'].autoMargin, 37.88);
 
-  // sendAsset transfers in syncPerpLedger_ must be tracked cleanly
+  // sendAsset transfers in syncPerpLedger_ must store timestamped flows and ignore self-transfers
   vm.runInContext(
     `hlPost_ = body => {
        if (body.type === 'userNonFundingLedgerUpdates') return [
          { time: 1700000000000, delta: { type: 'sendAsset', token: 'USDC', amount: '40', destination: '${addr}' } },
+         { time: 1700000050000, delta: { type: 'sendAsset', token: 'USDC', amount: '99', user: '${addr}', destination: '${addr}' } },
          { time: 1700000100000, delta: { type: 'sendAsset', token: 'USDC', amount: '10', user: '${addr}' } },
        ];
        return [];
@@ -409,6 +411,10 @@ await ok('perpPositions_ avoids double-counting unifiedAccount/dexAbstraction eq
   );
   const afterLedger = vm.runInContext(`perpState_();`, box);
   assert.equal(afterLedger.netDeposits, 30);
+  assert.deepEqual(JSON.parse(JSON.stringify(afterLedger.flows)), [
+    { t: 1700000000000, a: 40 },
+    { t: 1700000100000, a: -10 },
+  ]);
 
   // 2) dexAbstraction must add builderUnrealized + spotStable + mainPerpEquity (never builderPerpEquity)
   vm.runInContext(

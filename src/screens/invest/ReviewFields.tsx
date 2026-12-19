@@ -18,10 +18,12 @@ export type ReviewDraft = {
   note: string;
   tf?: string;
   sl?: string;
+  lev?: string;
   stopSet?: boolean;
   targetSet?: boolean;
   chartUrl?: string;
   autoSl?: number | null;
+  autoLev?: number | null;
   autoStopSet?: boolean;
   autoTargetSet?: boolean;
   riskPct?: number | null;
@@ -133,6 +135,15 @@ export function ReviewFields({
                 onChange={e => set({ sl: e.target.value })}
                 placeholder={v.autoSl ? `SL ${v.autoSl}` : 'Stop loss'}
                 aria-label="Stop loss price"
+              />
+              <input
+                className={s.rcInlineLevInput}
+                inputMode="decimal"
+                value={v.lev ?? ''}
+                onChange={e => set({ lev: e.target.value })}
+                placeholder={v.autoLev ? `${Math.round(v.autoLev * 10) / 10}x` : 'Lev'}
+                aria-label="Leverage override"
+                title="Override leverage (e.g. 40 for 40x). Leave blank for automatic."
               />
               <button
                 type="button"

@@ -57,10 +57,12 @@ export const perpDraft = (n?: PerpNote): ReviewDraft => ({
   note: n?.note ?? '',
   tf: n?.tf ?? '',
   sl: n?.sl != null && n.sl > 0 ? String(n.sl) : '',
+  lev: n?.lev != null && n.lev > 0 ? String(n.lev) : '',
   stopSet: n?.stopSet ?? undefined,
   targetSet: n?.targetSet ?? undefined,
   chartUrl: n?.chartUrl ?? '',
   autoSl: n?.autoSl ?? null,
+  autoLev: n?.autoLev ?? null,
   autoStopSet: n?.autoStopSet,
   autoTargetSet: n?.autoTargetSet,
   riskPct: n?.riskPct ?? null,
@@ -68,6 +70,8 @@ export const perpDraft = (n?: PerpNote): ReviewDraft => ({
 export const perpNoteOf = (d: ReviewDraft): PerpNote | null => {
   const slNum = parseFloat(String(d.sl ?? '').replace(/[^\d.]/g, ''));
   const sl = Number.isFinite(slNum) && slNum > 0 ? slNum : null;
+  const levNum = parseFloat(String(d.lev ?? '').replace(/[^\d.]/g, ''));
+  const lev = Number.isFinite(levNum) && levNum > 0 ? levNum : null;
   const n: PerpNote = {
     followed: d.followed,
     rating: d.rating,
@@ -76,12 +80,13 @@ export const perpNoteOf = (d: ReviewDraft): PerpNote | null => {
     note: d.note.trim(),
     ...(d.tf ? { tf: d.tf } : {}),
     ...(sl != null ? { sl } : {}),
+    ...(lev != null ? { lev } : {}),
     ...(d.riskPct != null && d.riskPct > 0 ? { riskPct: d.riskPct } : {}),
     ...(d.stopSet != null ? { stopSet: d.stopSet } : {}),
     ...(d.targetSet != null ? { targetSet: d.targetSet } : {}),
     ...(d.chartUrl?.trim() ? { chartUrl: d.chartUrl.trim() } : {}),
   };
-  return n.followed || n.rating || n.setup || n.mistakes || n.note || n.tf || n.sl != null || n.riskPct != null || n.stopSet != null || n.targetSet != null || n.chartUrl ? n : null;
+  return n.followed || n.rating || n.setup || n.mistakes || n.note || n.tf || n.sl != null || n.lev != null || n.riskPct != null || n.stopSet != null || n.targetSet != null || n.chartUrl ? n : null;
 };
 
 /** A typed-in trade's review as a draft, and the exit with a draft's review in it. */

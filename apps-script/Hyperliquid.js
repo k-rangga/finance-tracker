@@ -321,55 +321,77 @@ function syncPerpOrdersMeta_(address) {
   if (changed) savePerpMeta_(meta);
 }
 
-/** Computes net USDC deposits minus withdrawals from Hyperliquid non-funding ledger updates. */
+/** Computes net USDC cash flows and timestamped deposit/withdrawal/transfer events from Hyperliquid ledger updates. */
 function syncPerpLedger_(address) {
   let start = 0;
   let net = 0;
   let count = 0;
+  const flows = [];
+  const seen = {};
   const me = address.toLowerCase();
+  const STABLES = { USDC: true, USDH: true, USDE: true, USDT0: true };
   for (let page = 0; page < 10; page++) {
     const rows = hlPost_({ type: 'userNonFundingLedgerUpdates', user: address, startTime: start }) || [];
     if (!rows.length) break;
     let maxT = start;
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
-      if (Number(r.time) > maxT) maxT = Number(r.time);
+      const t = Number(r && r.time);
+      if (t > maxT) maxT = t;
       const d = r && r.delta;
       if (!d) continue;
+      const key = (r.hash || '') + '|' + t + '|' + (d.type || '') + '|' + (d.usdc || d.amount || d.netWithdrawnUsd || '');
+      if (seen[key]) continue;
+      seen[key] = true;
       count++;
+      let delta = 0;
+      const toMe = String(d.destination || '').toLowerCase() === me;
+      const fromMe = String(d.user || '').toLowerCase() === me;
       if (d.type === 'deposit') {
-        net += Number(d.usdc || 0);
+        delta = Number(d.usdc || 0);
       } else if (d.type === 'withdraw') {
-        net -= Number(d.usdc || 0);
+        delta = -Number(d.usdc || 0);
       } else if (d.type === 'subAccountTransfer' || d.type === 'internalTransfer') {
-        const amt = Number(d.usdc || 0);
-        if (String(d.destination || '').toLowerCase() === me) net += amt;
-        else if (String(d.user || '').toLowerCase() === me) net -= amt;
-      } else if (d.type === 'spotTransfer' && d.token === 'USDC') {
-        const amt = Number(d.amount || 0);
-        if (String(d.destination || '').toLowerCase() === me) net += amt;
-        else if (String(d.user || '').toLowerCase() === me) net -= amt;
-      } else if (d.type === 'sendAsset' && (!d.token || d.token === 'USDC')) {
-        const amt = Number(d.amount || d.usdc || 0);
-        if (String(d.destination || '').toLowerCase() === me) net += amt;
-        else if (String(d.user || '').toLowerCase() === me) net -= amt;
+        if (!(toMe && fromMe)) {
+          const amt = Number(d.usdc || 0);
+          if (toMe) delta = amt;
+          else if (fromMe) delta = -(amt + Number(d.fee || 0));
+        }
+      } else if (d.type === 'spotTransfer' && STABLES[String(d.token || '').toUpperCase()]) {
+        if (!(toMe && fromMe)) {
+          const amt = Number(d.amount || 0);
+          if (toMe) delta = amt;
+          else if (fromMe) delta = -amt;
+        }
+      } else if (d.type === 'sendAsset' && (!d.token || STABLES[String(d.token).toUpperCase()])) {
+        if (!(toMe && fromMe)) {
+          const amt = Number(d.amount || d.usdc || 0);
+          if (toMe) delta = amt;
+          else if (fromMe) delta = -amt;
+        }
+      } else if (d.type === 'vaultDeposit') {
+        delta = -Number(d.usdc || 0);
+      } else if (d.type === 'vaultWithdraw') {
+        delta = Number(d.netWithdrawnUsd || d.usdc || 0);
+      } else if (d.type === 'rewardsClaim') {
+        delta = Number(d.amount || d.usdc || 0);
+      }
+      if (Math.abs(delta) >= 1e-6) {
+        net += delta;
+        flows.push({ t: t, a: Math.round(delta * 10000) / 10000 });
       }
     }
     if (rows.length < 500 || maxT <= start) break;
     start = maxT + 1;
   }
-  if (count > 0) setProps_('perpLedger', { netDeposits: net, updatedAt: Date.now() });
+  flows.sort((a, b) => a.t - b.t);
+  if (count > 0 || !props_('perpLedger', null)) {
+    setProps_('perpLedger', { netDeposits: net, flows: flows, updatedAt: Date.now() });
+  }
 }
 
-/** New fills and funding since the newest saved. Returns { added, address }. */
-function syncPerps_() {
-  const address = perpAddress_();
-  if (!address) return { added: 0, address: '' };
-  // Once: fills saved before closed PnL was stored after fees are read again (the API still has them all).
-  if (!props_('perpNetV1', false)) {
-    clearTable_('perp_fills');
-    setProps_('perpNetV1', true);
-  }
+/** Incrementally fetches fills newer than the latest saved fill. */
+function syncRecentFills_(address) {
   const maxOf_ = arr => arr.reduce((a, b) => (b > a ? b : a), 0);
   const saved = readColumn_('perp_fills', 'time').map(Number);
   let start = saved.length ? maxOf_(saved) : 0;
@@ -378,7 +400,7 @@ function syncPerps_() {
   // 2,000 per page; 10,000 is all the API keeps, so 6 pages is plenty.
   for (let page = 0; page < 6; page++) {
     const fills = hlPost_({ type: 'userFillsByTime', user: address, startTime: start, aggregateByTime: false });
-    if (!fills.length) break;
+    if (!fills || !fills.length) break;
     if (!spot && fills.some(f => String(f.coin).charAt(0) === '@')) spot = spotNames_();
     const rows = fills
       // Prediction-market outcomes ("BTC above … ? - Yes", or "#…" ids) aren't positions.
@@ -401,6 +423,19 @@ function syncPerps_() {
     if (fills.length < 2000 || last <= start) break;
     start = last;
   }
+  return added;
+}
+
+/** New fills and funding since the newest saved. Returns { added, address }. */
+function syncPerps_() {
+  const address = perpAddress_();
+  if (!address) return { added: 0, address: '' };
+  // Once: fills saved before closed PnL was stored after fees are read again (the API still has them all).
+  if (!props_('perpNetV1', false)) {
+    clearTable_('perp_fills');
+    setProps_('perpNetV1', true);
+  }
+  const added = syncRecentFills_(address);
   syncFunding_(address);
   try { syncPerpOrdersMeta_(address); } catch (e) { console.log('Hyperliquid orders meta failed: ' + e); }
   try { syncPerpLedger_(address); } catch (e) { console.log('Hyperliquid ledger failed: ' + e); }
@@ -577,6 +612,18 @@ function perpState_() {
       positions = p.positions;
       equity = p.equity;
       try {
+        const savedOpen = buildPerpWindows_(readTable_('perp_fills')).filter(w => w.closedMs == null).map(w => w.coin).sort().join(',');
+        const liveOpen = positions.map(pos => pos.coin).sort().join(',');
+        if (savedOpen !== liveOpen) {
+          const addedFills = syncRecentFills_(address);
+          if (addedFills > 0) {
+            try { syncFunding_(address); } catch (ef) { console.log('Hyperliquid funding catch-up failed: ' + ef); }
+          }
+        }
+      } catch (efill) {
+        console.log('Hyperliquid recent fills catch-up failed: ' + efill);
+      }
+      try {
         snapshotOpenLeverage_(positions);
       } catch (e1) {
         console.log('Hyperliquid leverage snapshot failed: ' + e1);
@@ -598,7 +645,15 @@ function perpState_() {
     const base = notes[id] || { setup: '', mistakes: '', rating: 0, note: '', followed: '' };
     notes[id] = Object.assign({}, base, m);
   });
-  const ledger = props_('perpLedger', null);
+  let ledger = props_('perpLedger', null);
+  if (address && (!ledger || !Array.isArray(ledger.flows) || Date.now() - Number(ledger.updatedAt || 0) > 2 * 60 * 1000)) {
+    try {
+      syncPerpLedger_(address);
+      ledger = props_('perpLedger', null);
+    } catch (el) {
+      console.log('Hyperliquid ledger refresh failed: ' + el);
+    }
+  }
   return {
     address: address,
     syncedAt: Number(props_('perpSyncedAt', 0)) || null,
@@ -606,6 +661,7 @@ function perpState_() {
     positions: positions,
     equity: equity,
     netDeposits: ledger && ledger.netDeposits != null ? Number(ledger.netDeposits) : null,
+    flows: ledger && Array.isArray(ledger.flows) ? ledger.flows : [],
     openTriggers: openTriggers,
     fills: readTable_('perp_fills').map(r => ({
       tid: r.tid, time: r.time, coin: r.coin, dir: r.dir, px: r.px, sz: r.sz, fee: r.fee, pnl: r.closed_pnl,
@@ -642,6 +698,7 @@ function setPerpNote_(p) {
   if (n) {
     if (n.tf) next.tf = String(n.tf);
     if (n.sl != null && Number(n.sl) > 0) next.sl = Number(n.sl);
+    if (n.lev != null && Number(n.lev) > 0) next.lev = Number(n.lev);
     if (n.riskPct != null && Number(n.riskPct) > 0) next.riskPct = Number(n.riskPct);
     if (n.stopSet != null) next.stopSet = !!n.stopSet;
     if (n.targetSet != null) next.targetSet = !!n.targetSet;

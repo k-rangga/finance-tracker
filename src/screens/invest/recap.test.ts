@@ -328,3 +328,120 @@ test('buildRecapRows anchors equityAtEntry backward from live currentValue and c
   assert.ok(Math.abs((closedRow.leverage ?? 0) - 150 / 30.65) < 0.01);
   assert.equal(closedRow.closeHour, '10:30');
 });
+
+test('buildRecapRows adjusts backward equity with timestamped deposits, withdrawals, overlapping closes, and manual lev override', () => {
+  // Exact scenario from #624 screenshot: $1,554.69 notional, -$2.60 P/L, equity was $35.76 before a later +$110.50 deposit.
+  const tOpen624 = new Date('2026-12-18T23:01:00').getTime();
+  const tClose624 = new Date('2026-12-18T23:02:00').getTime();
+  const tDeposit = new Date('2026-12-19T06:00:00').getTime();
+  const tWithdraw = new Date('2026-12-19T08:00:00').getTime();
+
+  const items: AnyTrade[] = [
+    mkPerp({
+      id: '624',
+      coin: 'BTC',
+      side: 'Long',
+      opened: '2026-12-18T23:01:00',
+      closed: '2026-12-18T23:02:00',
+      entry: 45313,
+      exit: 45278,
+      size: 0.03431, // notional 1554.68903
+      pnl: -2.6,
+    }),
+    // 0ms open+close trade after the deposit
+    mkPerp({
+      id: '625',
+      coin: 'BTC',
+      side: 'Short',
+      opened: '2026-12-19T07:00:00',
+      closed: '2026-12-19T07:00:00',
+      entry: 45000,
+      exit: 44900,
+      size: 0.04, // notional 1800
+      pnl: 3.0,
+    }),
+  ];
+
+  // After #624: 35.76 - 2.60 = 33.16; +110.50 deposit = 143.66; +3.00 (#625) = 146.66; -20.00 withdrawal = 126.66 live
+  const rows = buildRecapRows({
+    items,
+    source: 'perp',
+    initialCapital: 126.66,
+    currentValue: 126.66,
+    flows: [
+      { t: tDeposit, a: 110.5 },
+      { t: tWithdraw, a: -20 },
+    ],
+    fxRate: 16_000,
+    currency: 'USD',
+    perpNotes: {
+      '625': {
+        setup: '',
+        mistakes: '',
+        rating: 0,
+        note: '',
+        lev: 40,
+      },
+    },
+  });
+
+  const byId = new Map(rows.map(r => [r.trade.perp!.id, r]));
+  const r624 = byId.get('624')!;
+  const r625 = byId.get('625')!;
+
+  assert.ok(tOpen624 < tClose624 && tClose624 < tDeposit && tDeposit < tWithdraw);
+  // #624 must recover true pre-deposit equity ($35.76), ~43.5x effective leverage, and -7.27% P/L %
+  assert.ok(Math.abs(r624.equityAtEntry - 35.76) < 0.01, `expected 35.76, got ${r624.equityAtEntry}`);
+  assert.equal(r624.leverageSource, 'effective');
+  assert.ok(Math.abs((r624.leverage ?? 0) - 1554.68903 / 35.76) < 0.05);
+  assert.ok(Math.abs((r624.profitPct ?? 0) - (-2.6 / 35.76) * 100) < 0.05);
+
+  // #625 (0ms open+close) recovers equity before #625 and withdrawal: 126.66 + 20 - 3 = 143.66
+  assert.ok(Math.abs(r625.equityAtEntry - 143.66) < 0.01, `expected 143.66, got ${r625.equityAtEntry}`);
+  // Manual lev=40 overrides effective leverage and computes marginUsed = 1800 / 40 = 45 (uncapped on closed trade)
+  assert.equal(r625.leverage, 40);
+  assert.equal(r625.leverageSource, 'exact');
+  assert.ok(Math.abs((r625.marginUsed ?? 0) - 45) < 0.001);
+});
+
+test('buildRecapRows handles overlapping closed trades using exact close timestamps', () => {
+  const items: AnyTrade[] = [
+    // Trade A opens first, closes LAST
+    mkPerp({
+      id: 'A',
+      coin: 'BTC',
+      side: 'Long',
+      opened: '2026-12-18T10:00:00',
+      closed: '2026-12-18T12:00:00',
+      entry: 45000,
+      exit: 45100,
+      size: 0.02,
+      pnl: 10,
+    }),
+    // Trade B opens second, closes FIRST
+    mkPerp({
+      id: 'B',
+      coin: 'ETH',
+      side: 'Long',
+      opened: '2026-12-18T10:30:00',
+      closed: '2026-12-18T11:00:00',
+      entry: 3000,
+      exit: 3050,
+      size: 0.1,
+      pnl: 5,
+    }),
+  ];
+  // Start equity 100 -> B closes (+5 at 11:00) -> A closes (+10 at 12:00) -> currentValue 115
+  const rows = buildRecapRows({
+    items,
+    source: 'perp',
+    initialCapital: 100,
+    currentValue: 115,
+    fxRate: 16_000,
+    currency: 'USD',
+  });
+  const byId = new Map(rows.map(r => [r.trade.perp!.id, r]));
+  // Both opened before either closed, so both saw starting equity of 100
+  assert.ok(Math.abs(byId.get('B')!.equityAtEntry - 100) < 0.001);
+  assert.ok(Math.abs(byId.get('A')!.equityAtEntry - 100) < 0.001);
+});
