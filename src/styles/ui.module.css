@@ -12232,14 +12232,14 @@ button.sxTile:active:not(:disabled),
   width: min(560px, 100%);
   max-height: min(86dvh, 640px);
   overflow-y: auto;
-  padding: 18px;
+  padding: 20px;
   border-radius: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-md);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 .subPickerHead {
   display: flex;
@@ -16845,6 +16845,54 @@ button.sumPulsePill:hover {
 .subPickerSearchClear:hover {
   background: var(--hover);
   color: var(--ink);
+}
+.subAttachSearch {
+  flex: none;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: text;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.subAttachSearch:focus-within {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+.subAttachSearch input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+}
+.subAttachSearch input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.72;
+}
+.subAttachMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.subAttachRowMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 .subFilterToggle {
   height: 30px;

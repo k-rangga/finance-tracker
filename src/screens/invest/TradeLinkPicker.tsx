@@ -679,6 +679,17 @@ export function AttachToJournalModal({
   const [savingId, setSavingId] = useState<string | null>(null);
   const summary = useMemo(() => summarizeLinkedTrades(trades), [trades]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const ordered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = entries.filter(e => {
@@ -697,6 +708,10 @@ export function AttachToJournalModal({
     });
   }, [entries, query]);
 
+  const singleTrade = summary.count === 1 ? trades[0] : null;
+  const singlePnl = singleTrade ? formatTradePnl(singleTrade, dS).primary : '';
+  const singleWhen = singleTrade ? formatTradeWhen(singleTrade, { compact: true }).replace(/\s*·\s*/g, ' ') : '';
+
   return (
     <div className={s.subModalBackdrop} role="presentation" onClick={onClose}>
       <div
@@ -707,12 +722,27 @@ export function AttachToJournalModal({
         onClick={e => e.stopPropagation()}
       >
         <div className={s.subPickerHead}>
-          <div>
-            <strong style={{ fontSize: 15 }}>Link to journal entry</strong>
-            <div className={s.caption} style={{ marginTop: 2 }}>
-              {summary.count === 1
-                ? `${trades[0].name} ${trades[0].side} · ${formatTradeWhen(trades[0], { compact: true })} · ${formatTradePnl(trades[0], dS).primary}`
-                : `${summary.count} trades (${summary.sourceLabel}) · ${summary.hasPerp && !summary.hasManual ? usd(summary.netPnlUsd, true) : dS(summary.netPnl, true)}`}
+          <div style={{ minWidth: 0 }}>
+            <h2 className={s.h2} style={{ fontSize: 20, lineHeight: '26px' }}>
+              Link to journal entry
+            </h2>
+            <div className={s.subAttachMeta}>
+              {singleTrade ? (
+                <>
+                  <span>
+                    {singleTrade.name} {singleTrade.side}
+                  </span>
+                  <span>{singleWhen}</span>
+                  {singlePnl && singlePnl !== 'Open' && singlePnl !== '—' && <span>{singlePnl}</span>}
+                </>
+              ) : (
+                <>
+                  <span>
+                    {summary.count} trades ({summary.sourceLabel})
+                  </span>
+                  <span>{summary.hasPerp && !summary.hasManual ? usd(summary.netPnlUsd, true) : dS(summary.netPnl, true)}</span>
+                </>
+              )}
             </div>
           </div>
           <button type="button" className={s.iconBtnSm} aria-label="Close" onClick={onClose}>
@@ -720,8 +750,8 @@ export function AttachToJournalModal({
           </button>
         </div>
 
-        <label className={s.subPickerSearch} style={{ width: '100%' }}>
-          <Icon d={IC.search} size={13} color={C.textMuted} />
+        <label className={s.subAttachSearch}>
+          <Icon d={IC.search} size={14} color={C.textMuted} />
           <input
             value={query}
             onChange={e => setQuery(e.target.value)}
@@ -769,9 +799,9 @@ export function AttachToJournalModal({
                       {pre && count === 0 && <span className={s.subAwaitingBadge}>Pre-trade plan</span>}
                       {e.status === 'draft' && <span className={s.subDraftBadge}>Draft</span>}
                     </span>
-                    <span className={s.caption}>
-                      {dateLabel}
-                      {count > 0 ? ` · ${count} ${count === 1 ? 'trade' : 'trades'} linked` : ' · No trades linked yet'}
+                    <span className={s.subAttachRowMeta}>
+                      <span>{dateLabel}</span>
+                      <span>{count > 0 ? `${count} ${count === 1 ? 'trade' : 'trades'} linked` : 'No trades yet'}</span>
                     </span>
                   </span>
                   <span className={s.caption} style={{ color: C.clayInk, fontWeight: 600, flex: 'none' }}>
@@ -787,7 +817,13 @@ export function AttachToJournalModal({
           <button type="button" className={s.btnOutlineSm} onClick={onCreateNew} disabled={savingId !== null}>
             <Icon d={IC.plus} size={13} /> New journal instead
           </button>
-          <button type="button" className={s.textBtnSm} style={{ marginLeft: 'auto' }} onClick={onClose} disabled={savingId !== null}>
+          <button
+            type="button"
+            className={s.textBtnSm}
+            style={{ marginLeft: 'auto', color: C.textMuted }}
+            onClick={onClose}
+            disabled={savingId !== null}
+          >
             Cancel
           </button>
         </div>
