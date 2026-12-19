@@ -3364,10 +3364,10 @@ export class CycleStoryScene {
     m.torsoChonkGroup.position.y = -0.022 * c - bellySquish * 0.014;
 
     const outset = 0.072 * c;
-    m.legFL.hip.position.x = -(0.126 + outset);
-    m.legFR.hip.position.x = 0.126 + outset;
-    m.legBL.hip.position.x = -(0.128 + outset);
-    m.legBR.hip.position.x = 0.128 + outset;
+    m.legFL.hip.position.x = -(0.118 + outset);
+    m.legFR.hip.position.x = 0.118 + outset;
+    m.legBL.hip.position.x = -(0.120 + outset);
+    m.legBR.hip.position.x = 0.120 + outset;
 
     const ruffS = 1 + 0.18 * c;
     m.chestRuff.scale.set(ruffS, 1 + 0.12 * c, ruffS);
@@ -3376,7 +3376,7 @@ export class CycleStoryScene {
     const cheekS = 1 + 0.2 * c;
     m.cheekL.scale.setScalar(cheekS);
     m.cheekR.scale.setScalar(cheekS);
-    m.tailPivot.position.set(0, 0.115 + 0.045 * c, -0.455 - 0.095 * c);
+    m.tailPivot.position.set(0, 0.112 + 0.045 * c, -0.448 - 0.095 * c);
   }
 
   /** Calm, fluid two-segment Siberian Husky sickle-tail wave (natural speeds — never frantic). */
@@ -3655,6 +3655,7 @@ export class CycleStoryScene {
         0,
       );
       m.bodyGroup.rotation.set(bodyPitch, bodyYaw, bodyRoll);
+      m.neckGroup.rotation.x = 0;
 
       const headPitch = -bodyPitch * 0.65 + 0.04 + Math.sin(t * 1.1) * 0.04 * motionScale;
       const headYaw = Math.sin(t * 0.65) * 0.22 * motionScale + this.reactionTiltSign * 0.2 * tiltVal;
@@ -3795,13 +3796,16 @@ export class CycleStoryScene {
       // Smoothly unfold out of seated posture during the first ~0.18s when leaving Campfire or Meadow
       if (this.sitBlend > 0.005) {
         const sb = this.sitBlend;
-        const sitPitch = -0.8;
-        finalBodyY = THREE.MathUtils.lerp(finalBodyY, 0.376, sb);
+        const sitPitch = -0.68;
+        finalBodyY = THREE.MathUtils.lerp(finalBodyY, 0.461, sb);
         finalBodyPitch = THREE.MathUtils.lerp(finalBodyPitch, sitPitch, sb);
-        this.blendLegTowardSeated(m.legFL, 0.14, -0.03, -0.14, sitPitch, -0.03, null, sb);
-        this.blendLegTowardSeated(m.legFR, 0.14, -0.03, -0.14, sitPitch, 0.03, null, sb);
-        this.blendLegTowardSeated(m.legBL, -1.24, 1.18, -1.55, sitPitch, -0.28, null, sb);
-        this.blendLegTowardSeated(m.legBR, -1.24, 1.18, -1.55, sitPitch, 0.28, null, sb);
+        m.neckGroup.rotation.x = 0.22 * sb;
+        this.blendLegTowardSeated(m.legFL, 0.12, -0.02, -0.10, sitPitch, -0.03, null, sb);
+        this.blendLegTowardSeated(m.legFR, 0.12, -0.02, -0.10, sitPitch, 0.03, null, sb);
+        this.blendLegTowardSeated(m.legBL, -1.12, 0.98, -1.40, sitPitch, -0.28, null, sb);
+        this.blendLegTowardSeated(m.legBR, -1.12, 0.98, -1.40, sitPitch, 0.28, null, sb);
+      } else {
+        m.neckGroup.rotation.x = 0;
       }
 
       m.bodyGroup.position.set(
@@ -3899,7 +3903,7 @@ export class CycleStoryScene {
 
       // Anchor body height strictly to the lowest grounded stance paw so paws hit the dirt flush
       const stanceYs = [resBL, resFL, resBR, resFR].filter(r => r.inStance).map(r => r.bodyY);
-      let bodyY = stanceYs.length > 0 ? Math.max(...stanceYs) : 0.56;
+      let bodyY = stanceYs.length > 0 ? Math.max(...stanceYs) : 0.62;
 
       // Fluid canine torso motion: natural subtle sway + gentle waddle roll & weighty step dip as Maxie fattens
       const heavyWalkDip = Math.abs(Math.sin(gp * Math.PI * 2)) * chonkProfile.heavyFootBounce * 0.65 * strideScale;
@@ -3930,7 +3934,7 @@ export class CycleStoryScene {
         m.legBL.hip.rotation.x -= prance * 0.7;
         m.legBR.hip.rotation.x += prance * 0.7;
         bodyYOffset += Math.abs(Math.sin(rp * Math.PI * 3)) * 0.06 * rEnv;
-        bodyY = 0.555;
+        bodyY = 0.615;
       }
 
       m.bodyGroup.position.set(
@@ -3939,6 +3943,7 @@ export class CycleStoryScene {
         0,
       );
       m.bodyGroup.rotation.set(bodyPitch, bodyYaw, bodyRoll);
+      m.neckGroup.rotation.x = 0;
 
       // Natural canine head stabilization: gazes gently into the curve + subtle step nod
       const headPitch =
@@ -4005,6 +4010,7 @@ export class CycleStoryScene {
       const spinBounce = isReacting && kind === 'happySpin' ? Math.abs(Math.sin(rp * Math.PI * 3)) * 0.055 * rEnv : 0;
       m.bodyGroup.position.set(0, standBodyY + breathe + hopVal + spinBounce - bowVal * 0.07, 0);
       m.bodyGroup.rotation.set(bodyPitch, 0, 0);
+      m.neckGroup.rotation.x = 0;
 
       const headPitch = -0.02 - bodyPitch * 0.72 + Math.sin(t * 0.75) * 0.028 - 0.08 * (tiltVal + waveVal);
       const headYaw = Math.sin(t * 0.5) * 0.16 * motionScale + this.smoothedGazeYaw * 0.75 + this.reactionTiltSign * 0.18 * tiltVal;
@@ -4039,12 +4045,13 @@ export class CycleStoryScene {
       const bStand = neutralStandPose(false);
       const standBodyY = Math.max(-FRONT_LEG.hipY + fStand.reach, -HIND_LEG.hipY + bStand.reach);
 
-      const sitPitch = -0.8 - hopVal * 0.24 + bowVal * 0.32 - waveVal * 0.08;
+      const sitPitch = -0.68 - hopVal * 0.24 + bowVal * 0.32 - waveVal * 0.08;
       const bodyPitch = THREE.MathUtils.lerp(0, sitPitch, sb);
-      const bodyY = THREE.MathUtils.lerp(standBodyY, 0.376, sb) + breathe + hopVal * 0.22;
+      const bodyY = THREE.MathUtils.lerp(standBodyY, 0.461, sb) + breathe + hopVal * 0.22;
 
       m.bodyGroup.position.set(wiggle * 0.035, bodyY, 0);
       m.bodyGroup.rotation.set(bodyPitch, wiggle * 0.18, wiggle * 0.08);
+      m.neckGroup.rotation.x = 0.22 * sb;
 
       // Start from neutral standing angles, then blend seamlessly into seated angles via sitBlend
       m.legFL.hip.rotation.set(fStand.hipX, -0.03, 0);
@@ -4069,16 +4076,16 @@ export class CycleStoryScene {
 
       // Front left leg (tall, straight, poised Husky pillar extending smoothly from white chest to flat paw)
       const tippyL = isReacting && kind === 'happySpin' ? Math.max(0, Math.sin(rp * Math.PI * 6)) * 0.45 * rEnv : 0;
-      const flA1 = 0.14 - hopVal * 1.15 - bowVal * 0.42 - tippyL;
-      const flA2 = -0.03 + hopVal * 0.6 + bowVal * 0.24 + tippyL * 0.5;
-      const flA3 = -0.14 + hopVal * 0.3 + bowVal * 0.12 + tippyL * 0.25;
+      const flA1 = 0.12 - hopVal * 1.15 - bowVal * 0.42 - tippyL;
+      const flA2 = -0.02 + hopVal * 0.6 + bowVal * 0.24 + tippyL * 0.5;
+      const flA3 = -0.10 + hopVal * 0.3 + bowVal * 0.12 + tippyL * 0.25;
       this.blendLegTowardSeated(m.legFL, flA1, flA2, flA3, sitPitch, -0.03, null, sb);
 
       // Front right leg (raises & waves warmly for pawShake, or poised vertical pillar beside front left)
       const tippyR = isReacting && kind === 'happySpin' ? Math.max(0, -Math.sin(rp * Math.PI * 6)) * 0.45 * rEnv : 0;
-      const frA1 = waveVal > 0 ? -1.42 * waveVal - 0.1 : 0.14 - hopVal * 1.05 - bowVal * 0.42 - tippyR;
-      const frA2 = waveVal > 0 ? -0.92 * waveVal + waveSwing : -0.03 + hopVal * 0.55 + bowVal * 0.24 + tippyR * 0.5;
-      const frA3 = waveVal > 0 ? -0.56 * waveVal + waveSwing * 0.5 : -0.14 + hopVal * 0.28 + bowVal * 0.12 + tippyR * 0.25;
+      const frA1 = waveVal > 0 ? -1.42 * waveVal - 0.1 : 0.12 - hopVal * 1.05 - bowVal * 0.42 - tippyR;
+      const frA2 = waveVal > 0 ? -0.92 * waveVal + waveSwing : -0.02 + hopVal * 0.55 + bowVal * 0.24 + tippyR * 0.5;
+      const frA3 = waveVal > 0 ? -0.56 * waveVal + waveSwing * 0.5 : -0.10 + hopVal * 0.28 + bowVal * 0.12 + tippyR * 0.25;
       this.blendLegTowardSeated(
         m.legFR,
         frA1,
@@ -4091,9 +4098,9 @@ export class CycleStoryScene {
       );
 
       // Hind legs naturally tucked low beside grounded haunches with hocks & rear paws flat forward on turf
-      const bA1 = -1.24;
-      const bA2 = 1.18;
-      const bA3 = -1.55;
+      const bA1 = -1.12;
+      const bA2 = 0.98;
+      const bA3 = -1.40;
       this.blendLegTowardSeated(m.legBL, bA1, bA2, bA3, sitPitch, -0.28, null, sb);
       this.blendLegTowardSeated(m.legBR, bA1, bA2, bA3, sitPitch, 0.28, null, sb);
 
@@ -4107,7 +4114,7 @@ export class CycleStoryScene {
       // Plush snow-white husky plume curls warmly around Maxie's flank when sitting so it remains unmistakably visible
       const sitTailFreq = isReacting ? 5.6 : isEating ? 5.2 : isCamp ? 1.75 : 2.35;
       const sitTailAmp = isReacting ? 0.34 : isEating ? 0.28 : isCamp ? 0.15 : 0.19;
-      this.applyTailWag(t, THREE.MathUtils.lerp(0.06, -0.06, sb), 0.72 * sb, sitTailFreq, sitTailAmp);
+      this.applyTailWag(t, THREE.MathUtils.lerp(0.06, 0.08, sb), 0.48 * sb, sitTailFreq, sitTailAmp);
 
       m.earL.rotation.z = 0.11 + (tiltVal > 0 ? (this.reactionTiltSign > 0 ? 0.16 : -0.05) * tiltVal : isReacting ? 0.14 : 0.022 * Math.sin(t * 1.7));
       m.earR.rotation.z = -0.11 - (tiltVal > 0 ? (this.reactionTiltSign < 0 ? 0.16 : -0.05) * tiltVal : isReacting ? 0.14 : 0.022 * Math.sin(t * 1.7));
