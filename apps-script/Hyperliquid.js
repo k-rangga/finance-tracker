@@ -349,6 +349,10 @@ function syncPerpLedger_(address) {
         const amt = Number(d.amount || 0);
         if (String(d.destination || '').toLowerCase() === me) net += amt;
         else if (String(d.user || '').toLowerCase() === me) net -= amt;
+      } else if (d.type === 'sendAsset' && (!d.token || d.token === 'USDC')) {
+        const amt = Number(d.amount || d.usdc || 0);
+        if (String(d.destination || '').toLowerCase() === me) net += amt;
+        else if (String(d.user || '').toLowerCase() === me) net -= amt;
       }
     }
     if (rows.length < 500 || maxT <= start) break;
@@ -469,6 +473,8 @@ function perpPositions_(address) {
       const marginUsed = p.marginUsed != null ? Number(p.marginUsed) : null;
       const liqPx = p.liquidationPx != null && Number(p.liquidationPx) > 0 ? Number(p.liquidationPx) : null;
       const posVal = p.positionValue != null ? Math.abs(Number(p.positionValue)) : null;
+      const roe = p.returnOnEquity != null ? Number(p.returnOnEquity) * 100 : null;
+      const markPx = posVal != null && Number(p.szi) ? posVal / Math.abs(Number(p.szi)) : null;
       out.push({
         coin: perpCoin_(String(p.coin), null),
         size: Number(p.szi),
@@ -479,6 +485,8 @@ function perpPositions_(address) {
         marginUsed: marginUsed,
         liquidationPx: liqPx,
         positionValue: posVal,
+        roe: roe,
+        markPx: markPx,
       });
     });
   });
@@ -497,7 +505,7 @@ function perpPositions_(address) {
 
   let equity = 0;
   if (abstraction === 'unifiedAccount' || abstraction === 'portfolioMargin') {
-    equity = spotStable > 0 ? spotStable + totalUnrealized : mainPerpEquity;
+    equity = mainPerpEquity > 0 ? mainPerpEquity + builderUnrealized : spotStable + totalUnrealized;
   } else if (abstraction === 'dexAbstraction') {
     equity = mainPerpEquity + builderUnrealized + spotStable;
   } else {

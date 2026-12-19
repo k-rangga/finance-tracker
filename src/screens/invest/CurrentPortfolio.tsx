@@ -58,13 +58,21 @@ export function CurrentPortfolioCard({
   const dayDelta = todayRow?.dayDelta ?? null;
   const dayDeltaPct = todayRow?.dayDeltaPct ?? null;
 
+  const totalBase = P.cost + Math.max(0, hlEquityIdr - hlOpenIdr);
+  const hasAnyOpen = sortedPos.length > 0 || hlPositions.length > 0;
+
   return (
     <Card style={{ gap: 20 }}>
       <CardHead
         title="Current portfolio"
         caption={
-          sortedPos.length > 0 || hlPositions.length > 0
-            ? `${sortedPos.length} open ${sortedPos.length === 1 ? 'position' : 'positions'}${hlPositions.length ? ` · ${hlPositions.length} perp` : ''}`
+          hasAnyOpen
+            ? [
+                sortedPos.length > 0 ? `${sortedPos.length} open ${sortedPos.length === 1 ? 'position' : 'positions'}` : '',
+                hlPositions.length > 0 ? `${hlPositions.length} perp` : '',
+              ]
+                .filter(Boolean)
+                .join(', ')
             : 'Live open holdings'
         }
       />
@@ -84,10 +92,16 @@ export function CurrentPortfolioCard({
         />
         <Stat
           label="Open P/L"
-          value={sortedPos.length > 0 || hlPositions.length > 0 ? dS(combinedOpenPl, true) : '—'}
-          sub={P.cost > 0 ? `${fmtPct((P.upl / P.cost) * 100)} unrealized` : 'No open positions'}
-          ink={sortedPos.length > 0 || hlPositions.length > 0 ? plInk(combinedOpenPl) : undefined}
-          subInk={sortedPos.length > 0 || hlPositions.length > 0 ? plInk(combinedOpenPl) : undefined}
+          value={hasAnyOpen ? dS(combinedOpenPl, true) : '—'}
+          sub={
+            hasAnyOpen
+              ? totalBase > 0
+                ? `${fmtPct((combinedOpenPl / totalBase) * 100)} unrealized`
+                : 'Unrealized open P/L'
+              : 'No open positions'
+          }
+          ink={hasAnyOpen ? plInk(combinedOpenPl) : undefined}
+          subInk={hasAnyOpen ? plInk(combinedOpenPl) : undefined}
         />
       </div>
 
@@ -156,28 +170,40 @@ export function CurrentPortfolioCard({
             );
           })}
 
-          {hlPositions.map(pos => (
-            <div key={pos.coin} className={s.invHoldRow} style={{ cursor: 'default' }}>
-              <span style={{ marginTop: 5 }}>
-                <Dot color={HL_COLOR} />
-              </span>
-              <span className={s.invHoldMain}>
-                <span className={s.invHoldTop}>
-                  <strong className={s.invHoldTicker}>{pos.coin}</strong>
-                  <span className={s.tradeTag}>{pos.size > 0 ? 'Perp Long' : 'Perp Short'}</span>
+          {hlPositions.map(pos => {
+            const mark = pos.markPx ?? (pos.positionValue && pos.size ? pos.positionValue / Math.abs(pos.size) : null);
+            return (
+              <div key={pos.coin} className={s.invHoldRow} style={{ cursor: 'default' }}>
+                <span style={{ marginTop: 5 }}>
+                  <Dot color={HL_COLOR} />
                 </span>
-                <span className={s.tradeLine}>
-                  {Math.abs(pos.size)} {pos.coin} · entry {px(pos.entry)}
+                <span className={s.invHoldMain}>
+                  <span className={s.invHoldTop}>
+                    <strong className={s.invHoldTicker}>{pos.coin}</strong>
+                    <span className={s.tradeTag}>{pos.size > 0 ? 'Perp Long' : 'Perp Short'}</span>
+                    {pos.leverage != null && pos.leverage > 0 && <span className={s.rcLevTag}>{Math.round(pos.leverage * 10) / 10}x</span>}
+                  </span>
+                  <span className={s.tradeLine} style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '0 10px' }}>
+                    <span>
+                      {Math.abs(pos.size)} {pos.coin}
+                    </span>
+                    <span>Entry {px(pos.entry)}</span>
+                    {mark != null && <span>Mark {px(mark)}</span>}
+                    {pos.liquidationPx != null && <span>Liq {px(pos.liquidationPx)}</span>}
+                  </span>
                 </span>
-              </span>
-              <span className={s.invHoldNums}>
-                <strong style={{ fontSize: 15, fontWeight: 600, color: plInk(pos.unrealized), fontVariantNumeric: 'tabular-nums' }}>
-                  {usd(pos.unrealized, true)}
-                </strong>
-                <span className={s.tradeLine}>Unrealized perp P/L</span>
-              </span>
-            </div>
-          ))}
+                <span className={s.invHoldNums}>
+                  {pos.positionValue != null && pos.positionValue > 0 && (
+                    <strong style={{ fontSize: 15, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{usd(pos.positionValue)}</strong>
+                  )}
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: plInk(pos.unrealized), fontVariantNumeric: 'tabular-nums' }}>
+                    {pos.roe != null ? `${fmtPct(pos.roe)} ` : ''}
+                    {usd(pos.unrealized, true)}
+                  </span>
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
     </Card>

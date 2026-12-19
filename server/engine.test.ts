@@ -340,18 +340,18 @@ await ok('perpPositions_ avoids double-counting unifiedAccount/dexAbstraction eq
   store.upsert('perp_fills', 'tid', { tid: '701', time: 1700000000000, coin: 'BTC', dir: 'Open Short', px: 45644, sz: 0.03307, fee: 0.68, closed_pnl: -0.68, start_position: 0, hash: 'h7' });
   const box = load(ctx);
 
-  // 1) unifiedAccount with 30 USDC in spot and builder DEX echoing the same 30 + -6.80 unrealized
+  // 1) unifiedAccount with spotStable === 23.20 (already net of unrealized) must use mainPerpEquity (23.20), NOT double-subtract unrealized (-6.80)
   vm.runInContext(
     `hlPost_ = body => {
        if (body.type === 'userAbstraction') return 'unifiedAccount';
        if (body.type === 'perpDexs') return [null, { name: 'xyz' }];
-       if (body.type === 'spotClearinghouseState') return { balances: [{ coin: 'USDC', total: '30.00' }, { coin: 'PURR', total: '100' }] };
+       if (body.type === 'spotClearinghouseState') return { balances: [{ coin: 'USDC', total: '23.20' }, { coin: 'PURR', total: '100' }] };
        return [];
      };
      UrlFetchApp.fetchAll = reqs => reqs.map(r => {
        const b = JSON.parse(r.payload);
        if (b.dex === 'xyz') {
-         return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ marginSummary: { accountValue: '30.00' }, assetPositions: [] }) };
+         return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ marginSummary: { accountValue: '23.20' }, assetPositions: [] }) };
        }
        return {
          getResponseCode: () => 200,
@@ -362,11 +362,12 @@ await ok('perpPositions_ avoids double-counting unifiedAccount/dexAbstraction eq
                coin: 'BTC',
                szi: '-0.03307',
                entryPx: '45644',
-               positionValue: '1509.45',
+               positionValue: '1515.10',
                unrealizedPnl: '-6.80',
-               leverage: { type: 'cross', value: 50 },
-               marginUsed: '30.19',
-               liquidationPx: '46500',
+               returnOnEquity: '-0.15',
+               leverage: { type: 'cross', value: 40 },
+               marginUsed: '37.88',
+               liquidationPx: '46188',
              }
            }]
          })
@@ -376,21 +377,38 @@ await ok('perpPositions_ avoids double-counting unifiedAccount/dexAbstraction eq
   );
   const stUnified = vm.runInContext(`perpState_();`, box);
   assert.ok(Math.abs(stUnified.equity - 23.2) < 0.01, `expected 23.20, got ${stUnified.equity}`);
-  assert.equal(stUnified.positions[0].leverage, 50);
+  assert.equal(stUnified.positions[0].leverage, 40);
   assert.equal(stUnified.positions[0].leverageType, 'cross');
-  assert.equal(stUnified.positions[0].marginUsed, 30.19);
-  assert.equal(stUnified.positions[0].liquidationPx, 46500);
-  assert.equal(stUnified.positions[0].positionValue, 1509.45);
-  assert.equal(stUnified.notes['701'].autoLev, 50);
+  assert.equal(stUnified.positions[0].marginUsed, 37.88);
+  assert.equal(stUnified.positions[0].liquidationPx, 46188);
+  assert.equal(stUnified.positions[0].positionValue, 1515.1);
+  assert.ok(Math.abs(stUnified.positions[0].roe - -15) < 0.001);
+  assert.ok(Math.abs(stUnified.positions[0].markPx - 1515.1 / 0.03307) < 0.1);
+  assert.equal(stUnified.notes['701'].autoLev, 40);
   assert.equal(stUnified.notes['701'].autoLevType, 'cross');
-  assert.equal(stUnified.notes['701'].autoMargin, 30.19);
+  assert.equal(stUnified.notes['701'].autoMargin, 37.88);
 
   // Saving review notes must preserve snapshotted autoLev / autoLevType / autoMargin
   runAction(ctx, 'setPerpNote', { tradeId: '701', note: { setup: 'Reversal', mistakes: '', rating: 0, note: 'held' } });
   const afterNote = vm.runInContext(`perpState_();`, box);
-  assert.equal(afterNote.notes['701'].autoLev, 50);
+  assert.equal(afterNote.notes['701'].autoLev, 40);
   assert.equal(afterNote.notes['701'].autoLevType, 'cross');
-  assert.equal(afterNote.notes['701'].autoMargin, 30.19);
+  assert.equal(afterNote.notes['701'].autoMargin, 37.88);
+
+  // sendAsset transfers in syncPerpLedger_ must be tracked cleanly
+  vm.runInContext(
+    `hlPost_ = body => {
+       if (body.type === 'userNonFundingLedgerUpdates') return [
+         { time: 1700000000000, delta: { type: 'sendAsset', token: 'USDC', amount: '40', destination: '${addr}' } },
+         { time: 1700000100000, delta: { type: 'sendAsset', token: 'USDC', amount: '10', user: '${addr}' } },
+       ];
+       return [];
+     };
+     syncPerpLedger_('${addr}');`,
+    box,
+  );
+  const afterLedger = vm.runInContext(`perpState_();`, box);
+  assert.equal(afterLedger.netDeposits, 30);
 
   // 2) dexAbstraction must add builderUnrealized + spotStable + mainPerpEquity (never builderPerpEquity)
   vm.runInContext(

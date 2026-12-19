@@ -25,6 +25,7 @@ export type RecapRow = {
   closeHour: string | null;
   entryPrice: number;
   exitPrice: number | null;
+  markPrice: number | null;
   stopLoss: number | null;
   stopSource: 'manual' | 'auto' | null;
   positionSize: number;
@@ -148,7 +149,8 @@ export function buildRecapRows({
   const equitiesAtEntry = new Array<number>(inSource.length);
   if (currentValue != null && currentValue > 0) {
     const totalOpenUnrealized = pnls.reduce((acc, v, i) => (inSource[i].closed ? acc : acc + v), 0);
-    const anchor = Math.max(0, currentValue - totalOpenUnrealized);
+    const totalOpenRealizedCost = inSource.reduce((acc, t) => (!t.closed && t.perp ? acc + t.perp.fees - t.perp.funding : acc), 0);
+    const anchor = Math.max(0, currentValue - totalOpenUnrealized + totalOpenRealizedCost);
     let eq = anchor > 0 ? anchor : currentValue;
     for (let i = inSource.length - 1; i >= 0; i--) {
       if (!inSource[i].closed) {
@@ -228,6 +230,10 @@ export function buildRecapRows({
       }
     }
     const liquidationPx = openPos?.liquidationPx ?? null;
+    const markPrice = openPos ? (openPos.markPx ?? (openPos.positionValue && openPos.size ? openPos.positionValue / Math.abs(openPos.size) : null)) : null;
+    if (p && leverageType === 'cross' && marginUsed != null && currentValue != null && currentValue > 0 && marginUsed > currentValue) {
+      marginUsed = currentValue;
+    }
 
     let stopLoss: number | null = null;
     let stopSource: 'manual' | 'auto' | null = null;
@@ -300,6 +306,7 @@ export function buildRecapRows({
       closeHour: t.closed ? fmtHour(t.closed) : null,
       entryPrice,
       exitPrice,
+      markPrice,
       stopLoss,
       stopSource,
       positionSize,

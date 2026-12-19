@@ -279,6 +279,9 @@ test('buildRecapRows anchors equityAtEntry backward from live currentValue and c
       pnl: 0,
     }),
   ];
+  // Seed realistic open-trade fee and funding so backward anchor accounts for them.
+  items[1].perp!.fees = 0.68;
+  items[1].perp!.funding = 0.03;
 
   const rows = buildRecapRows({
     items,
@@ -293,11 +296,12 @@ test('buildRecapRows anchors equityAtEntry backward from live currentValue and c
         size: -0.03307,
         entry: 45644,
         unrealized: -6.8,
-        leverage: 50,
+        leverage: 40,
         leverageType: 'cross',
-        marginUsed: 30.19,
-        liquidationPx: 46500,
+        marginUsed: 37.74, // initial margin > live cross equity (30) -> capped to 30
+        liquidationPx: 46188,
         positionValue: 1509.45,
+        markPx: 45812,
       },
     ],
   });
@@ -306,19 +310,21 @@ test('buildRecapRows anchors equityAtEntry backward from live currentValue and c
   const openRow = byId.get('o1')!;
   const closedRow = byId.get('c1')!;
 
-  // anchor = 30 - (-6.80) = 36.80 -> -6.80 / 36.80 = -18.478%
-  assert.ok(Math.abs(openRow.equityAtEntry - 36.8) < 0.001);
-  assert.ok(Math.abs((openRow.profitPct ?? 0) - -18.478) < 0.05);
-  assert.equal(openRow.leverage, 50);
+  // anchor = 30 - (-6.80) + (0.68 - 0.03) = 37.45 -> -6.80 / 37.45 = -18.158%
+  assert.ok(Math.abs(openRow.equityAtEntry - 37.45) < 0.001);
+  assert.ok(Math.abs((openRow.profitPct ?? 0) - -18.158) < 0.05);
+  assert.equal(openRow.leverage, 40);
   assert.equal(openRow.leverageSource, 'exact');
   assert.equal(openRow.leverageType, 'cross');
-  assert.equal(openRow.marginUsed, 30.19);
+  // Cross margin capped at live currentValue (30)
+  assert.equal(openRow.marginUsed, 30);
   assert.equal(openRow.notionalValue, 1509.45);
-  assert.equal(openRow.liquidationPx, 46500);
+  assert.equal(openRow.liquidationPx, 46188);
+  assert.equal(openRow.markPrice, 45812);
 
-  // Closed row steps backward: eqBefore = 36.80 - 6.80 = 30 -> effective lev = 150 / 30 = 5x
-  assert.ok(Math.abs(closedRow.equityAtEntry - 30) < 0.001);
+  // Closed row steps backward: eqBefore = 37.45 - 6.80 = 30.65 -> effective lev = 150 / 30.65 = 4.89x
+  assert.ok(Math.abs(closedRow.equityAtEntry - 30.65) < 0.001);
   assert.equal(closedRow.leverageSource, 'effective');
-  assert.ok(Math.abs((closedRow.leverage ?? 0) - 5) < 0.01);
+  assert.ok(Math.abs((closedRow.leverage ?? 0) - 150 / 30.65) < 0.01);
   assert.equal(closedRow.closeHour, '10:30');
 });

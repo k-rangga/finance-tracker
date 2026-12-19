@@ -528,7 +528,7 @@ function LedgerRowGroup({
         </td>
         <td className={`${s.rcNumCol} ${s.rcMono}`}>
           <span className={s.rcCellTop}>{fmtPx(r.entryPrice)}</span>
-          <span className={s.rcCellSub}>{r.exitPrice != null ? fmtPx(r.exitPrice) : 'Live'}</span>
+          <span className={s.rcCellSub}>{r.exitPrice != null ? fmtPx(r.exitPrice) : r.markPrice != null ? `Mark ${fmtPx(r.markPrice)}` : 'Live'}</span>
         </td>
         <td className={`${s.rcNumCol} ${s.rcMono}`}>
           <span

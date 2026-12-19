@@ -42,6 +42,8 @@ export type Position = {
   marginUsed?: number | null;
   liquidationPx?: number | null;
   positionValue?: number | null;
+  roe?: number | null;
+  markPx?: number | null;
 };
 
 export type PerpState = {
