@@ -126,6 +126,10 @@
     /* Room for the tab bar so the last card isn't hidden behind it. */
     padding: 16px 16px calc(120px + env(safe-area-inset-bottom));
   }
+  .content,
+  .stack {
+    gap: 16px;
+  }
 }
 
 .content {
@@ -327,6 +331,11 @@
   .headerTitle {
     min-width: 0;
     flex: 1;
+    gap: 4px;
+  }
+  .h1 {
+    font-size: clamp(24px, 6.4vw, 28px);
+    line-height: 1.15;
   }
   .headerActions button.chip {
     width: 38px;
@@ -364,6 +373,14 @@
 @media (max-width: 759px) {
   .card {
     --pad: 16px;
+    gap: 14px;
+  }
+  .cardHead {
+    gap: 6px 8px;
+  }
+  .h2 {
+    font-size: 19px;
+    line-height: 24px;
   }
 }
 
@@ -2027,6 +2044,9 @@ textarea.input {
       '. bar bar .';
     padding: 10px 16px;
   }
+  .catFold {
+    padding: 10px 16px;
+  }
   .catSortLink {
     margin-left: 62px;
   }
@@ -2579,6 +2599,43 @@ textarea.input {
   border-color: var(--line-strong);
   color: var(--ink);
 }
+@media (max-width: 759px) {
+  .invHead {
+    gap: 10px 12px;
+  }
+  .invStrip {
+    gap: 10px 20px;
+    padding: 2px 0;
+  }
+  .invStatLabel {
+    font-size: 12px;
+  }
+  .invStatValue {
+    font-size: 20px;
+    line-height: 1.15;
+  }
+  .invStatus {
+    margin-left: 0;
+    align-items: flex-start;
+    text-align: left;
+    flex-basis: 100%;
+    font-size: 12px;
+  }
+  .invFilters {
+    gap: 6px;
+  }
+  .invSearch {
+    flex: 1 1 100%;
+    height: 38px;
+    min-height: 38px;
+    padding: 0 12px;
+  }
+  .invFilterBtn {
+    height: 36px;
+    padding: 0 11px;
+    font-size: 12.5px;
+  }
+}
 .invFilterBtnOn {
   composes: invFilterBtn;
   background: var(--clay-soft);
@@ -3026,6 +3083,20 @@ textarea.input {
   background: var(--bg);
   font-size: 13.5px;
   color: var(--text-soft);
+}
+@media (max-width: 759px) {
+  .invHoldRow {
+    padding: 12px 16px;
+    gap: 10px;
+  }
+  .invHoldTicker {
+    font-size: 14.5px;
+  }
+  .invHistReadout {
+    gap: 6px 14px;
+    font-size: 12.5px;
+    padding: 10px 12px;
+  }
 }
 .invHistListHead {
   display: flex;
@@ -4317,7 +4388,7 @@ textarea.input {
 }
 @media (max-width: 759px) {
   .catMain {
-    gap: 20px;
+    gap: 14px;
   }
   .sectionHeadTitle {
     font-size: 18px;
@@ -5148,6 +5219,22 @@ button.sxTileCell:disabled {
   margin-top: 2px;
 }
 @media (max-width: 759px) {
+  .sxSpendFilterRow {
+    gap: 6px 8px;
+  }
+  .sxFilterPill {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+  .sxCapCaption,
+  .sxCatTotal {
+    margin-left: 0;
+    font-size: 11.5px;
+  }
+  .sxDayReadout {
+    gap: 8px;
+    padding-top: 8px;
+  }
   .sxDailyChartWrap {
     height: 164px;
   }
@@ -6054,6 +6141,52 @@ button.sxBarCol:focus-visible .sxBarTrack {
   margin-left: auto;
   font-size: 13px;
   color: var(--ink-muted);
+}
+@media (max-width: 759px) {
+  .sxTmCell {
+    padding: 8px 9px;
+    gap: 2px;
+  }
+  .sxTmCell[data-compact] {
+    padding: 6px 8px;
+  }
+  .sxTmTop {
+    gap: 4px;
+  }
+  .sxTmDot {
+    width: 5.5px;
+    height: 5.5px;
+  }
+  .sxTmName {
+    font-size: 11.5px;
+    line-height: 15px;
+  }
+  .sxTmCell[data-compact] .sxTmName {
+    font-size: 11px;
+  }
+  .sxTmMeta {
+    gap: 4px;
+  }
+  .sxTmVal {
+    font-size: 12px;
+    line-height: 15px;
+  }
+  .sxTmCell[data-compact] .sxTmVal {
+    font-size: 11px;
+    line-height: 14px;
+  }
+  .sxTmPct {
+    font-size: 10.5px;
+    line-height: 14px;
+  }
+  .sxTmFoot {
+    gap: 5px;
+    font-size: 12px;
+  }
+  .sxTmCaption {
+    margin-left: 0;
+    font-size: 12px;
+  }
 }
 
 /* Maxie is thinking: a label that follows the loading, and three crescents that blink in turn. */
@@ -12241,6 +12374,20 @@ button.sxTile:active:not(:disabled),
   flex-direction: column;
   gap: 14px;
 }
+@media (max-width: 759px) {
+  .subModalBackdrop {
+    place-items: end center;
+    padding: 0;
+  }
+  .subPickerModal {
+    width: 100%;
+    max-height: 90dvh;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    border-bottom: none;
+    padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+    gap: 12px;
+  }
+}
 .subPickerHead {
   display: flex;
   align-items: flex-start;
@@ -16437,6 +16584,24 @@ button.sumPulsePill:hover {
 }
 
 @media (max-width: 759px) {
+  .bootScreen {
+    padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+  }
+  .bootStage {
+    gap: 12px;
+  }
+  .bootEyebrow {
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    gap: 10px;
+  }
+  .bootGreeting {
+    font-size: clamp(24px, 6.8vw, 28px);
+  }
+  .bootReflection {
+    font-size: 15px;
+    line-height: 1.48;
+  }
   .bootSteam {
     animation: none;
   }
@@ -17016,6 +17181,17 @@ button.sumPulsePill:hover {
 .subFilterCtrl:focus {
   outline: none;
   border-color: var(--line-strong);
+}
+@media (max-width: 759px) {
+  .subPickerSearch {
+    flex: 1 1 100%;
+    height: 38px;
+    padding: 0 12px;
+  }
+  .subFilterCtrl {
+    height: 38px;
+    padding: 0 10px;
+  }
 }
 .subFilterFoot {
   display: flex;
@@ -18679,8 +18855,138 @@ button.sumPulsePill:hover {
   .rcKpiCell:last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
+  .rcKpiLabel {
+    font-size: 10.5px;
+  }
+  .rcKpiValue {
+    font-size: 18px;
+  }
+  .rcRecordRow {
+    font-size: 15px;
+  }
+  .rcKpiSub,
+  .rcKpiDelta {
+    font-size: 11.5px;
+  }
+  .rcRiskBar {
+    padding: 10px 14px;
+    gap: 8px 10px;
+  }
+  .rcRiskPill {
+    height: 32px;
+    padding: 0 11px;
+    font-size: 12.5px;
+  }
+  .rcCalcBar {
+    padding: 10px 14px;
+    gap: 8px 10px;
+  }
   .rcCalcOut {
     margin-left: 0;
+  }
+  .rcLedgerBar {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .rcWeekBar {
+    gap: 5px;
+  }
+  .rcWeekPill {
+    height: 32px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+  .rcMiniInput {
+    width: 104px;
+    height: 36px;
+    padding: 0 10px;
+  }
+  .rcFieldInput {
+    width: 116px;
+    height: 38px;
+    padding: 0 10px;
+  }
+  .rcInlineSlInput {
+    width: 118px;
+    height: 38px;
+    padding: 0 10px;
+  }
+  .rcLessonInput {
+    min-height: 40px;
+    padding: 8px 12px;
+  }
+  .rcTable {
+    min-width: 700px;
+    font-size: 12.5px;
+  }
+  .rcTable th {
+    padding: 9px 10px;
+    font-size: 10px;
+  }
+  .rcRow td {
+    padding: 9px 10px;
+  }
+  .rcTable th:first-child,
+  .rcRow td:first-child {
+    padding-left: 14px;
+  }
+  .rcTable th:last-child,
+  .rcRow td:last-child {
+    padding-right: 14px;
+  }
+  .rcCellTop {
+    font-size: 12.5px;
+  }
+  .rcCellSub {
+    font-size: 11px;
+  }
+  .rcDrawer {
+    position: sticky;
+    left: 0;
+    width: calc(100vw - 34px);
+    max-width: calc(100vw - 34px);
+    padding: 12px 14px;
+    box-sizing: border-box;
+  }
+  .rcExecStrip {
+    gap: 8px 6px;
+  }
+  .rcSegSm button,
+  .rcTfGroup button {
+    height: 30px;
+    font-size: 12px;
+    padding: 0 10px;
+  }
+  .rcTfGroup button {
+    padding: 0 8px;
+  }
+  .rcExecPill {
+    height: 34px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  .rcActiveTag,
+  .rcActiveTagMistake,
+  .rcTagToggle {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .rcTagTray {
+    padding: 10px;
+    gap: 10px;
+  }
+  .rcTagTrayGroup {
+    flex-direction: column;
+    gap: 5px;
+  }
+  .rcTagTrayLabel {
+    width: auto;
+    padding-top: 0;
+  }
+  .rcDrawerLinks {
+    gap: 8px 14px;
+    padding-top: 8px;
   }
 }
 
@@ -18865,6 +19171,20 @@ button.sumPulsePill:hover {
     font-size: 15px;
     line-height: 20px;
     color: var(--ink);
+  }
+  .dpStepBtn {
+    width: 32px;
+    height: 38px;
+  }
+  .dpTimeBox {
+    width: 44px;
+    height: 38px;
+  }
+  .dpTimeBar {
+    padding-top: 12px;
+  }
+  .dpFoot {
+    padding-top: 10px;
   }
   .confirmOverlay {
     align-items: flex-end;
