@@ -417,6 +417,7 @@ export function Invest({
       items,
       source: world,
       initialCapital,
+      currentValue,
       fxRate: settings.fxRate,
       currency: settings.currency,
       perpNotes: hl.notes,

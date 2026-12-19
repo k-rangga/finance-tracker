@@ -20,6 +20,9 @@ export type PerpNote = {
   autoSl?: number | null;
   autoStopSet?: boolean;
   autoTargetSet?: boolean;
+  autoLev?: number | null;
+  autoLevType?: string | null;
+  autoMargin?: number | null;
 };
 
 /** Trigger orders currently resting on an open perp coin. */
@@ -28,8 +31,18 @@ export type OpenTrigger = { sl?: number; tp?: number; stopSet?: boolean; targetS
 /** A funding payment on an open position: negative when you paid it. */
 export type Funding = { time: number; coin: string; usdc: number };
 
-/** A position open right now, with its unrealized PnL. `size` is negative for a short. */
-export type Position = { coin: string; size: number; entry: number; unrealized: number };
+/** A position open right now, with its unrealized PnL and optional leverage details. `size` is negative for a short. */
+export type Position = {
+  coin: string;
+  size: number;
+  entry: number;
+  unrealized: number;
+  leverage?: number | null;
+  leverageType?: string | null;
+  marginUsed?: number | null;
+  liquidationPx?: number | null;
+  positionValue?: number | null;
+};
 
 export type PerpState = {
   address: string;

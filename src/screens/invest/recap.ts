@@ -22,11 +22,18 @@ export type RecapRow = {
   closeYear: number | null;
   closeWeek: number | null;
   hour: string;
+  closeHour: string | null;
   entryPrice: number;
   exitPrice: number | null;
   stopLoss: number | null;
   stopSource: 'manual' | 'auto' | null;
   positionSize: number;
+  notionalValue: number;
+  leverage: number | null;
+  leverageSource: 'exact' | 'effective' | null;
+  leverageType: string | null;
+  marginUsed: number | null;
+  liquidationPx: number | null;
   equityAtEntry: number;
   riskValue: number | null;
   riskPct: number | null;
@@ -104,6 +111,7 @@ export function buildRecapRows({
   items,
   source,
   initialCapital,
+  currentValue,
   fxRate,
   currency,
   perpNotes = {},
@@ -115,6 +123,8 @@ export function buildRecapRows({
   items: AnyTrade[];
   source: Source;
   initialCapital: number;
+  /** Optional live account value used to anchor `equityAtEntry` backward (avoids stale post-withdrawal drift). */
+  currentValue?: number;
   fxRate: number;
   currency: 'IDR' | 'USD';
   perpNotes?: Record<string, PerpNote>;
@@ -133,16 +143,46 @@ export function buildRecapRows({
   for (const p of openPositions) posByCoin.set(p.coin, p);
   const beFloor = usdDisplay ? 1 : 10_000;
 
-  let runningEquity = Math.max(0, initialCapital);
+  // Compute P/L array first so we can anchor equityAtEntry backward from live `currentValue` when provided.
+  const pnls = inSource.map(t => (t.perp ? (t.closed ? t.perp.pnl : posByCoin.get(t.perp.coin)?.unrealized ?? 0) : toMoney(t.pnl)));
+  const equitiesAtEntry = new Array<number>(inSource.length);
+  if (currentValue != null && currentValue > 0) {
+    const totalOpenUnrealized = pnls.reduce((acc, v, i) => (inSource[i].closed ? acc : acc + v), 0);
+    const anchor = Math.max(0, currentValue - totalOpenUnrealized);
+    let eq = anchor > 0 ? anchor : currentValue;
+    for (let i = inSource.length - 1; i >= 0; i--) {
+      if (!inSource[i].closed) {
+        equitiesAtEntry[i] = eq;
+      } else {
+        const before = eq - pnls[i];
+        if (before > 0) {
+          equitiesAtEntry[i] = before;
+          eq = before;
+        } else {
+          equitiesAtEntry[i] = eq;
+        }
+      }
+    }
+  } else {
+    let runningEquity = Math.max(0, initialCapital);
+    for (let i = 0; i < inSource.length; i++) {
+      equitiesAtEntry[i] = runningEquity > 0 ? runningEquity : initialCapital;
+      if (inSource[i].closed && (runningEquity > 0 || initialCapital > 0)) {
+        runningEquity += pnls[i];
+      }
+    }
+  }
+
   return inSource.map((t, idx) => {
     const nr = idx + 1;
     const wk = isoWeekOf(t.opened);
     const closeWk = t.closed ? isoWeekOf(t.closed) : null;
-    const equityAtEntry = runningEquity > 0 ? runningEquity : initialCapital;
+    const equityAtEntry = equitiesAtEntry[idx];
 
     const p = t.perp;
     const m = t.manual;
     const pNote = p ? perpNotes[p.id] : undefined;
+    const openPos = p && !t.closed ? posByCoin.get(p.coin) : undefined;
     const openTrig = p && !t.closed ? openTriggers[p.coin] : undefined;
     const mMeta = m ? manualMeta[m.id] : undefined;
     const linked = entriesByTradeKey?.get(t.key);
@@ -150,6 +190,44 @@ export function buildRecapRows({
     const entryPrice = p ? p.entry : m?.px ?? 0;
     const exitPrice = p ? p.exit : m?.ex?.px ?? null;
     const positionSize = p ? p.maxSize : m?.q ?? 0;
+
+    let notionalValue = 0;
+    let leverage: number | null = null;
+    let leverageSource: 'exact' | 'effective' | null = null;
+    let leverageType: string | null = null;
+    let marginUsed: number | null = null;
+    if (p) {
+      notionalValue = openPos?.positionValue && openPos.positionValue > 0 ? openPos.positionValue : p.maxNotional;
+      const exactLev = openPos?.leverage ?? pNote?.autoLev ?? null;
+      if (exactLev != null && exactLev > 0) {
+        leverage = exactLev;
+        leverageSource = 'exact';
+        leverageType = openPos?.leverageType ?? pNote?.autoLevType ?? null;
+        marginUsed =
+          openPos?.marginUsed != null && openPos.marginUsed > 0
+            ? openPos.marginUsed
+            : pNote?.autoMargin != null && pNote.autoMargin > 0
+              ? pNote.autoMargin
+              : notionalValue / exactLev;
+      } else if (equityAtEntry > 0 && notionalValue > 0) {
+        leverage = notionalValue / equityAtEntry;
+        leverageSource = 'effective';
+        leverageType = null;
+        marginUsed = null;
+      }
+    } else if (m) {
+      const rawNotional = entryPrice * positionSize;
+      notionalValue = currency === 'USD' ? (m.mk === 'IDX' ? rawNotional / fxRate : rawNotional) : (m.mk === 'IDX' ? rawNotional : rawNotional * fxRate);
+      const exactLev = m.lev && m.lev > 1 ? m.lev : null;
+      if (exactLev) {
+        leverage = exactLev;
+        leverageSource = 'exact';
+        marginUsed = notionalValue / exactLev;
+      } else {
+        marginUsed = notionalValue;
+      }
+    }
+    const liquidationPx = openPos?.liquidationPx ?? null;
 
     let stopLoss: number | null = null;
     let stopSource: 'manual' | 'auto' | null = null;
@@ -198,13 +276,7 @@ export function buildRecapRows({
           ? pNote.riskPct
           : null;
 
-    let pnl = 0;
-    if (p) {
-      pnl = t.closed ? p.pnl : posByCoin.get(p.coin)?.unrealized ?? 0;
-    } else {
-      pnl = toMoney(t.pnl);
-    }
-
+    const pnl = pnls[idx];
     const rr = t.closed && riskValue != null && riskValue > 0 ? pnl / riskValue : null;
     const profitPct = equityAtEntry > 0 ? (pnl / equityAtEntry) * 100 : t.ret;
 
@@ -213,7 +285,6 @@ export function buildRecapRows({
       if ((rr != null && Math.abs(rr) <= 0.05) || Math.abs(pnl) < beFloor) outcome = 'BE';
       else if (pnl > 0) outcome = 'W';
       else outcome = 'L';
-      if (runningEquity > 0 || initialCapital > 0) runningEquity += pnl;
     }
 
     return {
@@ -226,11 +297,18 @@ export function buildRecapRows({
       closeYear: closeWk?.year ?? null,
       closeWeek: closeWk?.week ?? null,
       hour: fmtHour(t.opened),
+      closeHour: t.closed ? fmtHour(t.closed) : null,
       entryPrice,
       exitPrice,
       stopLoss,
       stopSource,
       positionSize,
+      notionalValue,
+      leverage,
+      leverageSource,
+      leverageType,
+      marginUsed,
+      liquidationPx,
       equityAtEntry,
       riskValue,
       riskPct,
@@ -313,8 +391,8 @@ const isoDay = (d: Date | null) =>
 export function exportRecapCsv(rows: RecapRow[]): string {
   const headers = [
     'Nr', 'Year', 'Week', 'Entry Date', 'Status', 'Hour', 'Time Frame', 'Setup',
-    'Asset', 'Side', 'Entry Price', 'Stop Loss', 'Risk %', 'Risk Value',
-    'Position Size', 'RR', 'Chart URL', 'Stop Set', 'Target Set',
+    'Asset', 'Side', 'Leverage', 'Entry Price', 'Stop Loss', 'Risk %', 'Risk Value',
+    'Position Size', 'Notional', 'Margin Used', 'RR', 'Chart URL', 'Stop Set', 'Target Set',
     'Close Year', 'Close Week', 'Close Date', 'W/L/BE', 'P/L', 'Profit %',
   ];
   const lines = [headers.map(csvCell).join(',')];
@@ -331,11 +409,14 @@ export function exportRecapCsv(rows: RecapRow[]): string {
         r.setup,
         r.trade.name,
         r.trade.side === 'Short' ? 'S' : 'L',
+        r.leverage != null ? `${r.leverage.toFixed(1)}x` : '',
         r.entryPrice,
         r.stopLoss ?? '',
         r.riskPct != null ? r.riskPct.toFixed(2) + '%' : '',
         r.riskValue != null ? r.riskValue.toFixed(2) : '',
         r.positionSize,
+        r.notionalValue > 0 ? r.notionalValue.toFixed(2) : '',
+        r.marginUsed != null && r.marginUsed > 0 ? r.marginUsed.toFixed(2) : '',
         r.rr != null ? r.rr.toFixed(2) : '',
         r.chartUrl,
         r.stopSet ? 'YES' : 'NO',

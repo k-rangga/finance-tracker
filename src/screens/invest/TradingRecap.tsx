@@ -479,15 +479,17 @@ function LedgerRowGroup({
       <tr className={s.rcRow} data-open={isOpen || undefined} data-live={outcome === 'OPEN' || undefined} onClick={onToggle}>
         <td>
           <span className={s.rcCellTop}>
-            <span className={s.rcNr}>#{r.nr}</span> {dayMonth(r.trade.opened)} {r.hour}
+            <span className={s.rcNr}>#{r.nr}</span> {dayMonth(r.trade.opened)}
           </span>
           <span className={s.rcCellSub}>
             {r.trade.closed ? (
-              dayMonth(r.trade.closed)
+              dayMonth(r.trade.closed) === dayMonth(r.trade.opened)
+                ? `${r.hour} → ${r.closeHour}`
+                : `${r.hour} → ${dayMonth(r.trade.closed)}`
             ) : (
               <span className={s.rcOpenSub}>
                 <span className={s.rcOpenDot} aria-hidden="true" />
-                Open
+                Open {r.hour}
               </span>
             )}
           </span>
@@ -498,6 +500,20 @@ function LedgerRowGroup({
             <span className={s.rcSideBadge} data-side={r.trade.side}>
               {isShort ? 'S' : 'L'}
             </span>
+            {r.leverage != null && r.leverage >= 0.1 && (
+              <span
+                className={s.rcLevTag}
+                title={
+                  r.leverageSource === 'exact'
+                    ? `${r.leverage}x${r.leverageType ? ' ' + r.leverageType : ''}`
+                    : 'Effective leverage (notional / equity at entry)'
+                }
+              >
+                {r.leverageSource === 'exact'
+                  ? `${Math.round(r.leverage * 10) / 10}x`
+                  : `~${r.leverage >= 10 ? Math.round(r.leverage) : r.leverage.toFixed(1)}x`}
+              </span>
+            )}
           </span>
         </td>
         <td>
@@ -515,7 +531,21 @@ function LedgerRowGroup({
           <span className={s.rcCellSub}>{r.exitPrice != null ? fmtPx(r.exitPrice) : 'Live'}</span>
         </td>
         <td className={`${s.rcNumCol} ${s.rcMono}`}>
-          <span className={s.rcCellTop}>{fmtNum(r.positionSize)}</span>
+          <span
+            className={s.rcCellTop}
+            title={
+              r.marginUsed != null && r.marginUsed > 0 && r.leverage != null && r.leverage > 1.05
+                ? `${fmtNum(r.positionSize)} ${r.trade.name} (${fmtMoney(r.notionalValue)} notional, ${fmtMoney(r.marginUsed)} margin)`
+                : `${fmtNum(r.positionSize)} ${r.trade.name}`
+            }
+          >
+            {r.notionalValue > 0 ? fmtMoney(r.notionalValue) : fmtNum(r.positionSize)}
+          </span>
+          <span className={s.rcCellSub}>
+            {r.marginUsed != null && r.marginUsed > 0 && r.leverage != null && r.leverage > 1.05
+              ? `${fmtMoney(r.marginUsed)} used`
+              : fmtNum(r.positionSize)}
+          </span>
         </td>
         <td className={`${s.rcNumCol} ${s.rcMono}`}>
           {r.riskValue == null && r.stopLoss == null ? (
@@ -618,8 +648,11 @@ function LedgerRowGroup({
                   <Icon d={IC.link} size={13} /> Link to existing
                 </button>
                 {r.trade.perp && (
-                  <span style={{ marginLeft: 'auto', fontSize: 12, color: C.textMuted, fontVariantNumeric: 'tabular-nums' }}>
-                    Fees {usd(r.trade.perp.fees)}  Funding {usd(r.trade.perp.funding, true)}
+                  <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 12, fontSize: 12, color: C.textMuted, fontVariantNumeric: 'tabular-nums' }}>
+                    <span>{fmtNum(r.positionSize)} {r.trade.name}</span>
+                    {r.liquidationPx != null && <span>Liq {fmtPx(r.liquidationPx)}</span>}
+                    <span>Fees {usd(r.trade.perp.fees)}</span>
+                    <span>Funding {usd(r.trade.perp.funding, true)}</span>
                   </span>
                 )}
               </div>

@@ -424,10 +424,18 @@ function syncFunding_(address) {
 }
 
 /**
- * Open positions on every perp market (Hyperliquid's own and builder ones like xyz), with unrealized PnL, and the
- * account's value across them: { positions, equity }.
+ * Open positions on every perp market (Hyperliquid's own and builder ones like xyz), with unrealized PnL, leverage,
+ * margin, and liquidation price, plus non-double-counted total account equity across abstraction modes.
  */
 function perpPositions_(address) {
+  let abstraction = 'default';
+  try {
+    const ab = hlPost_({ type: 'userAbstraction', user: address });
+    if (typeof ab === 'string' && ab) abstraction = ab;
+  } catch (e) {
+    console.log('Hyperliquid userAbstraction failed: ' + e);
+  }
+
   const dexes = [''].concat((hlPost_({ type: 'perpDexs' }) || []).filter(Boolean).map(d => d.name));
   const res = UrlFetchApp.fetchAll(
     dexes.map(dex => ({
@@ -439,27 +447,94 @@ function perpPositions_(address) {
     })),
   );
   const out = [];
-  let equity = 0;
-  res.forEach(r => {
+  let mainPerpEquity = 0;
+  let builderPerpEquity = 0;
+  let totalUnrealized = 0;
+  let builderUnrealized = 0;
+  res.forEach((r, idx) => {
     if (r.getResponseCode() !== 200) return;
+    const isMain = dexes[idx] === '';
     const st = JSON.parse(r.getContentText());
-    equity += Number((st.marginSummary && st.marginSummary.accountValue) || 0);
+    const acctVal = Number((st.marginSummary && st.marginSummary.accountValue) || 0);
+    if (isMain) mainPerpEquity += acctVal;
+    else builderPerpEquity += acctVal;
     (st.assetPositions || []).forEach(a => {
       const p = a.position;
       if (!p || !Number(p.szi)) return;
-      out.push({ coin: perpCoin_(String(p.coin), null), size: Number(p.szi), entry: Number(p.entryPx), unrealized: Number(p.unrealizedPnl) });
+      const uPnl = Number(p.unrealizedPnl || 0);
+      totalUnrealized += uPnl;
+      if (!isMain) builderUnrealized += uPnl;
+      const lev = p.leverage && p.leverage.value != null ? Number(p.leverage.value) : null;
+      const levType = p.leverage && p.leverage.type ? String(p.leverage.type) : null;
+      const marginUsed = p.marginUsed != null ? Number(p.marginUsed) : null;
+      const liqPx = p.liquidationPx != null && Number(p.liquidationPx) > 0 ? Number(p.liquidationPx) : null;
+      const posVal = p.positionValue != null ? Math.abs(Number(p.positionValue)) : null;
+      out.push({
+        coin: perpCoin_(String(p.coin), null),
+        size: Number(p.szi),
+        entry: Number(p.entryPx),
+        unrealized: uPnl,
+        leverage: lev,
+        leverageType: levType,
+        marginUsed: marginUsed,
+        liquidationPx: liqPx,
+        positionValue: posVal,
+      });
     });
   });
-  // Spot balances (USDC and tokens) aren't in these: the spot account's USDC is added; tokens are left out.
+
+  // Spot collateral balances: only sum USD-pegged stables to match cash equity.
+  let spotStable = 0;
+  const STABLES = { USDC: true, USDH: true, USDE: true, USDT0: true };
   try {
     const spot = hlPost_({ type: 'spotClearinghouseState', user: address });
     (spot.balances || []).forEach(b => {
-      if (b.coin === 'USDC') equity += Number(b.total) || 0;
+      if (STABLES[String(b.coin || '').toUpperCase()]) spotStable += Number(b.total) || 0;
     });
   } catch (e) {
     console.log('Hyperliquid spot balance failed: ' + e);
   }
+
+  let equity = 0;
+  if (abstraction === 'unifiedAccount' || abstraction === 'portfolioMargin') {
+    equity = spotStable > 0 ? spotStable + totalUnrealized : mainPerpEquity;
+  } else if (abstraction === 'dexAbstraction') {
+    equity = mainPerpEquity + builderUnrealized + spotStable;
+  } else {
+    equity = mainPerpEquity + builderPerpEquity + spotStable;
+  }
   return { positions: out, equity: equity };
+}
+
+/** Snapshots live open-position leverage and margin into perpMeta so closed trades keep exact leverage after closing. */
+function snapshotOpenLeverage_(positions) {
+  if (!positions || !positions.length) return;
+  const fills = readTable_('perp_fills');
+  if (!fills.length) return;
+  const windows = buildPerpWindows_(fills);
+  const posByCoin = {};
+  positions.forEach(p => {
+    if (p && p.coin && p.leverage > 0) posByCoin[p.coin] = p;
+  });
+  if (!Object.keys(posByCoin).length) return;
+  const meta = perpMeta_();
+  let changed = false;
+  for (let i = 0; i < windows.length; i++) {
+    const w = windows[i];
+    if (w.closedMs != null) continue;
+    const pos = posByCoin[w.coin];
+    if (!pos) continue;
+    const cur = meta[w.id] || {};
+    const next = Object.assign({}, cur);
+    next.autoLev = Number(pos.leverage);
+    if (pos.leverageType) next.autoLevType = String(pos.leverageType);
+    if (pos.marginUsed != null && pos.marginUsed > 0) next.autoMargin = Number(pos.marginUsed);
+    if (JSON.stringify(cur) !== JSON.stringify(next)) {
+      meta[w.id] = next;
+      changed = true;
+    }
+  }
+  if (changed) savePerpMeta_(meta);
 }
 
 /** From the hourly run: a sync when the last one is a few hours old. Never stops the Gmail sync. */
@@ -494,6 +569,11 @@ function perpState_() {
       positions = p.positions;
       equity = p.equity;
       try {
+        snapshotOpenLeverage_(positions);
+      } catch (e1) {
+        console.log('Hyperliquid leverage snapshot failed: ' + e1);
+      }
+      try {
         openTriggers = perpOpenTriggers_(address, positions);
       } catch (e2) {
         console.log('Hyperliquid open triggers failed: ' + e2);
@@ -502,6 +582,14 @@ function perpState_() {
   } catch (e) {
     console.log('Hyperliquid positions failed: ' + e);
   }
+  // Re-read meta after snapshotOpenLeverage_ so newly snapshotted leverage is returned immediately.
+  const freshMeta = perpMeta_();
+  Object.keys(freshMeta).forEach(id => {
+    const m = freshMeta[id];
+    if (!m) return;
+    const base = notes[id] || { setup: '', mistakes: '', rating: 0, note: '', followed: '' };
+    notes[id] = Object.assign({}, base, m);
+  });
   const ledger = props_('perpLedger', null);
   return {
     address: address,
@@ -540,6 +628,9 @@ function setPerpNote_(p) {
   if (prev.autoSl != null) next.autoSl = prev.autoSl;
   if (prev.autoStopSet) next.autoStopSet = true;
   if (prev.autoTargetSet) next.autoTargetSet = true;
+  if (prev.autoLev != null) next.autoLev = prev.autoLev;
+  if (prev.autoLevType) next.autoLevType = prev.autoLevType;
+  if (prev.autoMargin != null) next.autoMargin = prev.autoMargin;
   if (n) {
     if (n.tf) next.tf = String(n.tf);
     if (n.sl != null && Number(n.sl) > 0) next.sl = Number(n.sl);

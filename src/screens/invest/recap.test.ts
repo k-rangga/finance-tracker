@@ -253,3 +253,72 @@ test('buildRecapRows ignores wrong-side and outlier autoSl values while preservi
   assert.equal(rManual.riskValue, 250);
   assert.equal(rManual.stopSet, true);
 });
+
+test('buildRecapRows anchors equityAtEntry backward from live currentValue and computes exact vs effective leverage', () => {
+  const items: AnyTrade[] = [
+    mkPerp({
+      id: 'c1',
+      coin: 'ETH',
+      side: 'Long',
+      opened: '2026-12-18T10:00:00',
+      closed: '2026-12-18T10:30:00',
+      entry: 3000,
+      exit: 3010,
+      size: 0.05, // notional 150
+      pnl: 6.8,
+    }),
+    mkPerp({
+      id: 'o1',
+      coin: 'BTC',
+      side: 'Short',
+      opened: '2026-12-19T05:34:00',
+      closed: null,
+      entry: 45644,
+      exit: null,
+      size: 0.03307,
+      pnl: 0,
+    }),
+  ];
+
+  const rows = buildRecapRows({
+    items,
+    source: 'perp',
+    initialCapital: 227, // stale net deposits from before withdrawals
+    currentValue: 30,    // real live equity today
+    fxRate: 16_000,
+    currency: 'USD',
+    openPositions: [
+      {
+        coin: 'BTC',
+        size: -0.03307,
+        entry: 45644,
+        unrealized: -6.8,
+        leverage: 50,
+        leverageType: 'cross',
+        marginUsed: 30.19,
+        liquidationPx: 46500,
+        positionValue: 1509.45,
+      },
+    ],
+  });
+
+  const byId = new Map(rows.map(r => [r.trade.perp!.id, r]));
+  const openRow = byId.get('o1')!;
+  const closedRow = byId.get('c1')!;
+
+  // anchor = 30 - (-6.80) = 36.80 -> -6.80 / 36.80 = -18.478%
+  assert.ok(Math.abs(openRow.equityAtEntry - 36.8) < 0.001);
+  assert.ok(Math.abs((openRow.profitPct ?? 0) - -18.478) < 0.05);
+  assert.equal(openRow.leverage, 50);
+  assert.equal(openRow.leverageSource, 'exact');
+  assert.equal(openRow.leverageType, 'cross');
+  assert.equal(openRow.marginUsed, 30.19);
+  assert.equal(openRow.notionalValue, 1509.45);
+  assert.equal(openRow.liquidationPx, 46500);
+
+  // Closed row steps backward: eqBefore = 36.80 - 6.80 = 30 -> effective lev = 150 / 30 = 5x
+  assert.ok(Math.abs(closedRow.equityAtEntry - 30) < 0.001);
+  assert.equal(closedRow.leverageSource, 'effective');
+  assert.ok(Math.abs((closedRow.leverage ?? 0) - 5) < 0.01);
+  assert.equal(closedRow.closeHour, '10:30');
+});

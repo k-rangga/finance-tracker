@@ -333,5 +333,91 @@ await ok('syncPerpOrdersMeta_ rejects wrong-side SL, isolates closed windows fro
   assert.equal(cleared.notes['620'], undefined);
 });
 
+await ok('perpPositions_ avoids double-counting unifiedAccount/dexAbstraction equity and snapshots open leverage', () => {
+  const { ctx, store } = fresh();
+  const addr = '0x' + '12'.repeat(20);
+  runAction(ctx, 'setPerpAddress', { address: addr });
+  store.upsert('perp_fills', 'tid', { tid: '701', time: 1700000000000, coin: 'BTC', dir: 'Open Short', px: 45644, sz: 0.03307, fee: 0.68, closed_pnl: -0.68, start_position: 0, hash: 'h7' });
+  const box = load(ctx);
+
+  // 1) unifiedAccount with 30 USDC in spot and builder DEX echoing the same 30 + -6.80 unrealized
+  vm.runInContext(
+    `hlPost_ = body => {
+       if (body.type === 'userAbstraction') return 'unifiedAccount';
+       if (body.type === 'perpDexs') return [null, { name: 'xyz' }];
+       if (body.type === 'spotClearinghouseState') return { balances: [{ coin: 'USDC', total: '30.00' }, { coin: 'PURR', total: '100' }] };
+       return [];
+     };
+     UrlFetchApp.fetchAll = reqs => reqs.map(r => {
+       const b = JSON.parse(r.payload);
+       if (b.dex === 'xyz') {
+         return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ marginSummary: { accountValue: '30.00' }, assetPositions: [] }) };
+       }
+       return {
+         getResponseCode: () => 200,
+         getContentText: () => JSON.stringify({
+           marginSummary: { accountValue: '23.20' },
+           assetPositions: [{
+             position: {
+               coin: 'BTC',
+               szi: '-0.03307',
+               entryPx: '45644',
+               positionValue: '1509.45',
+               unrealizedPnl: '-6.80',
+               leverage: { type: 'cross', value: 50 },
+               marginUsed: '30.19',
+               liquidationPx: '46500',
+             }
+           }]
+         })
+       };
+     });`,
+    box,
+  );
+  const stUnified = vm.runInContext(`perpState_();`, box);
+  assert.ok(Math.abs(stUnified.equity - 23.2) < 0.01, `expected 23.20, got ${stUnified.equity}`);
+  assert.equal(stUnified.positions[0].leverage, 50);
+  assert.equal(stUnified.positions[0].leverageType, 'cross');
+  assert.equal(stUnified.positions[0].marginUsed, 30.19);
+  assert.equal(stUnified.positions[0].liquidationPx, 46500);
+  assert.equal(stUnified.positions[0].positionValue, 1509.45);
+  assert.equal(stUnified.notes['701'].autoLev, 50);
+  assert.equal(stUnified.notes['701'].autoLevType, 'cross');
+  assert.equal(stUnified.notes['701'].autoMargin, 30.19);
+
+  // Saving review notes must preserve snapshotted autoLev / autoLevType / autoMargin
+  runAction(ctx, 'setPerpNote', { tradeId: '701', note: { setup: 'Reversal', mistakes: '', rating: 0, note: 'held' } });
+  const afterNote = vm.runInContext(`perpState_();`, box);
+  assert.equal(afterNote.notes['701'].autoLev, 50);
+  assert.equal(afterNote.notes['701'].autoLevType, 'cross');
+  assert.equal(afterNote.notes['701'].autoMargin, 30.19);
+
+  // 2) dexAbstraction must add builderUnrealized + spotStable + mainPerpEquity (never builderPerpEquity)
+  vm.runInContext(
+    `hlPost_ = body => {
+       if (body.type === 'userAbstraction') return 'dexAbstraction';
+       if (body.type === 'perpDexs') return [null, { name: 'xyz' }];
+       if (body.type === 'spotClearinghouseState') return { balances: [{ coin: 'USDC', total: '10.00' }] };
+       return [];
+     };
+     UrlFetchApp.fetchAll = reqs => reqs.map(r => {
+       const b = JSON.parse(r.payload);
+       if (b.dex === 'xyz') {
+         return {
+           getResponseCode: () => 200,
+           getContentText: () => JSON.stringify({
+             marginSummary: { accountValue: '50.00' },
+             assetPositions: [{ position: { coin: 'xyz:TSLA', szi: '1', entryPx: '300', unrealizedPnl: '2.50', leverage: { type: 'isolated', value: 10 }, marginUsed: '30' } }]
+           })
+         };
+       }
+       return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ marginSummary: { accountValue: '17.50' }, assetPositions: [] }) };
+     });`,
+    box,
+  );
+  const stDex = vm.runInContext(`perpPositions_('${addr}');`, box);
+  assert.ok(Math.abs(stDex.equity - 30.0) < 0.01, `expected 30.00, got ${stDex.equity}`);
+});
+
 console.log(`\nall passed (${n})`);
 process.exit(0);

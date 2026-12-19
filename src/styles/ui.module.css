@@ -18332,6 +18332,16 @@ button.sumPulsePill:hover {
   background: var(--red-tint);
   color: var(--red-ink);
 }
+.rcLevTag {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: var(--surface-200);
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .rcOutcome {
   display: inline-flex;
   align-items: center;
