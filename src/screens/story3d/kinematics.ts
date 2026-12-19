@@ -26,26 +26,26 @@ export interface LimbSpec {
 /** Forelimb proportions: shoulder -> upper arm -> forearm -> pastern -> paw sole. */
 export const FRONT_LEG: LimbSpec = {
   hipY: -0.025,
-  L1: 0.228,
-  L2: 0.242,
-  L3: 0.098,
+  L1: 0.212,
+  L2: 0.222,
+  L3: 0.090,
   pawSole: 0.036,
 };
 
 /** Hindlimb proportions: pelvis -> muscular thigh -> angled crus -> vertical metatarsus -> paw sole. */
 export const HIND_LEG: LimbSpec = {
   hipY: -0.018,
-  L1: 0.236,
-  L2: 0.222,
-  L3: 0.148,
+  L1: 0.218,
+  L2: 0.206,
+  L3: 0.136,
   pawSole: 0.036,
 };
 
 /** Physical forward distance (m) covered per full 4-beat walk cycle so planted paws never skate. */
-export const CANINE_STRIDE_LENGTH = 0.52;
+export const CANINE_STRIDE_LENGTH = 0.49;
 
 /** Physical forward distance (m) covered per full athletic Husky lope/canter bound (calibrated to stance sweep + suspension so paws never skate). */
-export const CANINE_RUN_STRIDE_LENGTH = 1.62;
+export const CANINE_RUN_STRIDE_LENGTH = 1.54;
 
 /** Number of treats at which Maxie becomes adorably over-plump and gently low-floats in place, unable to move. */
 export const OVERFED_FLOAT_TREATS = 5;

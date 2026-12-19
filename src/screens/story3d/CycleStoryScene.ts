@@ -3797,13 +3797,13 @@ export class CycleStoryScene {
       if (this.sitBlend > 0.005) {
         const sb = this.sitBlend;
         const sitPitch = -0.68;
-        finalBodyY = THREE.MathUtils.lerp(finalBodyY, 0.461, sb);
+        finalBodyY = THREE.MathUtils.lerp(finalBodyY, 0.419, sb);
         finalBodyPitch = THREE.MathUtils.lerp(finalBodyPitch, sitPitch, sb);
         m.neckGroup.rotation.x = 0.22 * sb;
         this.blendLegTowardSeated(m.legFL, 0.12, -0.02, -0.10, sitPitch, -0.03, null, sb);
         this.blendLegTowardSeated(m.legFR, 0.12, -0.02, -0.10, sitPitch, 0.03, null, sb);
-        this.blendLegTowardSeated(m.legBL, -1.12, 0.98, -1.40, sitPitch, -0.28, null, sb);
-        this.blendLegTowardSeated(m.legBR, -1.12, 0.98, -1.40, sitPitch, 0.28, null, sb);
+        this.blendLegTowardSeated(m.legBL, -1.16, 1.04, -1.42, sitPitch, -0.28, null, sb);
+        this.blendLegTowardSeated(m.legBR, -1.16, 1.04, -1.42, sitPitch, 0.28, null, sb);
       } else {
         m.neckGroup.rotation.x = 0;
       }
@@ -3903,7 +3903,7 @@ export class CycleStoryScene {
 
       // Anchor body height strictly to the lowest grounded stance paw so paws hit the dirt flush
       const stanceYs = [resBL, resFL, resBR, resFR].filter(r => r.inStance).map(r => r.bodyY);
-      let bodyY = stanceYs.length > 0 ? Math.max(...stanceYs) : 0.62;
+      let bodyY = stanceYs.length > 0 ? Math.max(...stanceYs) : 0.579;
 
       // Fluid canine torso motion: natural subtle sway + gentle waddle roll & weighty step dip as Maxie fattens
       const heavyWalkDip = Math.abs(Math.sin(gp * Math.PI * 2)) * chonkProfile.heavyFootBounce * 0.65 * strideScale;
@@ -3934,7 +3934,7 @@ export class CycleStoryScene {
         m.legBL.hip.rotation.x -= prance * 0.7;
         m.legBR.hip.rotation.x += prance * 0.7;
         bodyYOffset += Math.abs(Math.sin(rp * Math.PI * 3)) * 0.06 * rEnv;
-        bodyY = 0.615;
+        bodyY = 0.574;
       }
 
       m.bodyGroup.position.set(
@@ -4047,7 +4047,7 @@ export class CycleStoryScene {
 
       const sitPitch = -0.68 - hopVal * 0.24 + bowVal * 0.32 - waveVal * 0.08;
       const bodyPitch = THREE.MathUtils.lerp(0, sitPitch, sb);
-      const bodyY = THREE.MathUtils.lerp(standBodyY, 0.461, sb) + breathe + hopVal * 0.22;
+      const bodyY = THREE.MathUtils.lerp(standBodyY, 0.419, sb) + breathe + hopVal * 0.22;
 
       m.bodyGroup.position.set(wiggle * 0.035, bodyY, 0);
       m.bodyGroup.rotation.set(bodyPitch, wiggle * 0.18, wiggle * 0.08);
@@ -4098,9 +4098,9 @@ export class CycleStoryScene {
       );
 
       // Hind legs naturally tucked low beside grounded haunches with hocks & rear paws flat forward on turf
-      const bA1 = -1.12;
-      const bA2 = 0.98;
-      const bA3 = -1.40;
+      const bA1 = -1.16;
+      const bA2 = 1.04;
+      const bA3 = -1.42;
       this.blendLegTowardSeated(m.legBL, bA1, bA2, bA3, sitPitch, -0.28, null, sb);
       this.blendLegTowardSeated(m.legBR, bA1, bA2, bA3, sitPitch, 0.28, null, sb);
 

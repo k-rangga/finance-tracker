@@ -69,6 +69,53 @@ function paintVertexColors(
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
+/** Paint vertex colors in a shared parent coordinate frame so overlapping meshes share seamless fur joins. */
+function paintTransformedColors(
+  geo: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
+  colorFn: (x: number, y: number, z: number, out: THREE.Color, lx: number, ly: number, lz: number) => void,
+) {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const c = new THREE.Color();
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    const lx = pos.getX(i);
+    const ly = pos.getY(i);
+    const lz = pos.getZ(i);
+    v.set(lx, ly, lz).applyMatrix4(matrix);
+    colorFn(v.x, v.y, v.z, c, lx, ly, lz);
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+/**
+ * Smooth organic limb segment spanning from y = 0 down to y = -length with rounded domed caps tucked inside
+ * adjacent joints, eliminating hard cylinder rims and creases during full flexion.
+ */
+function createSmoothLimbGeo(rTop: number, rBot: number, length: number, radialSegs = 22): THREE.LatheGeometry {
+  const rMid = rTop * 0.56 + rBot * 0.44;
+  const rSwell = Math.max(rTop, rBot) * 0.04;
+  const ctrl = [
+    new THREE.Vector2(0.001, -length - rBot * 0.48),
+    new THREE.Vector2(rBot * 0.68, -length - rBot * 0.34),
+    new THREE.Vector2(rBot * 0.96, -length - rBot * 0.08),
+    new THREE.Vector2(rBot, -length * 0.86),
+    new THREE.Vector2(rMid + rSwell, -length * 0.48),
+    new THREE.Vector2(rTop * 0.99, -length * 0.14),
+    new THREE.Vector2(rTop * 0.96, rTop * 0.08),
+    new THREE.Vector2(rTop * 0.68, rTop * 0.34),
+    new THREE.Vector2(0.001, rTop * 0.48),
+  ];
+  const pts = new THREE.SplineCurve(ctrl).getPoints(20).map((p) => new THREE.Vector2(Math.max(0.001, p.x), p.y));
+  const geo = new THREE.LatheGeometry(pts, radialSegs);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
@@ -135,11 +182,11 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     vertexColors: true,
     map: textures.furColor,
     bumpMap: textures.furBump,
-    bumpScale: 0.026,
+    bumpScale: 0.015,
     roughnessMap: textures.furRoughness,
     roughness: 0.88,
     metalness: 0.0,
-    sheen: 0.26,
+    sheen: 0.34,
     sheenRoughness: 0.76,
     sheenColor: new THREE.Color('#8c8882'),
   });
@@ -183,12 +230,31 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
   // Ground contact shadow
   root.add(createContactShadow(0.78, textures.contactShadow, 0.44));
 
-  // Main body pivot (neutral standing y ≈ 0.622 so all 4 paw soles sit flush at y = 0)
+  // Main body pivot (neutral standing y ≈ 0.579 so all 4 paw soles sit flush at y = 0)
   const bodyGroup = new THREE.Group();
-  bodyGroup.position.set(0, 0.622, 0);
+  bodyGroup.position.set(0, 0.579, 0);
   root.add(bodyGroup);
 
-  // 1. Athletic, well-proportioned Siberian Husky torso (sleeker lean ribcage, natural waist tuck, smooth shoulder flow — no lumps)
+  // Shared bodyGroup-space coat evaluator so torso, chest bib, flared neck, shoulders, haunches & tail root melt seamlessly
+  const evalBodyCoat = (bx: number, by: number, bz: number, out: THREE.Color) => {
+    const n = furFeatherNoise(bx, by, bz) * 0.055;
+    const bellyWhite = smoothstep01((-by - 0.04) / 0.155);
+    const frontChestWhite = smoothstep01((bz - 0.28) / 0.16) * smoothstep01((-by + 0.07) / 0.21);
+    const throatWhite =
+      smoothstep01((bz - 0.30) / 0.12) *
+      smoothstep01((by - 0.02) / 0.12) *
+      smoothstep01((0.12 - Math.abs(bx)) / 0.07) *
+      0.95;
+    const vCollarTargetY = -0.055 + Math.abs(bx) * 0.66;
+    const vCollar =
+      smoothstep01((bz - 0.17) / 0.12) *
+      Math.exp(-Math.pow((by - vCollarTargetY) / 0.066, 2)) *
+      smoothstep01((0.22 - Math.abs(bx)) / 0.08) *
+      0.86;
+    blendHuskyCoat(Math.max(bellyWhite, frontChestWhite, throatWhite) - vCollar + n, out);
+  };
+
+  // 1. Athletic, well-proportioned Siberian Husky torso (spline-smoothed 28x36 surface — zero facets or lumps)
   const torsoProfile = [
     new THREE.Vector2(0.001, -0.49),
     new THREE.Vector2(0.112, -0.46),
@@ -201,7 +267,10 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     new THREE.Vector2(0.082, 0.465),
     new THREE.Vector2(0.001, 0.48),
   ];
-  const torsoGeo = new THREE.LatheGeometry(torsoProfile, 26);
+  const smoothTorsoPts = new THREE.SplineCurve(torsoProfile)
+    .getPoints(28)
+    .map((p) => new THREE.Vector2(Math.max(0.001, p.x), p.y));
+  const torsoGeo = new THREE.LatheGeometry(smoothTorsoPts, 36);
   torsoGeo.rotateX(Math.PI / 2); // Lathe +Y -> +Z (chest front), -Y -> -Z (rump)
   const tPos = torsoGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < tPos.count; i++) {
@@ -246,18 +315,7 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
   chonkNormalGeo.dispose();
 
   paintVertexColors(torsoGeo, (x, y, z, out) => {
-    const n = furFeatherNoise(x, y, z) * 0.06;
-    // Rich dark charcoal-black saddle wrapping cleanly down the flanks -> crisp snow-white belly & front chest bib
-    const bellyWhite = smoothstep01((-y - 0.04) / 0.155);
-    const frontChestWhite = smoothstep01((z - 0.28) / 0.16) * smoothstep01((-y + 0.07) / 0.21);
-    // Signature dark V-collar band sweeping cleanly down across the upper chest (refs #1 & #3)
-    const vCollarTargetY = -0.055 + Math.abs(x) * 0.66;
-    const vCollar =
-      smoothstep01((z - 0.17) / 0.12) *
-      Math.exp(-Math.pow((y - vCollarTargetY) / 0.066, 2)) *
-      smoothstep01((0.22 - Math.abs(x)) / 0.08) *
-      0.92;
-    blendHuskyCoat(Math.max(bellyWhite, frontChestWhite) - vCollar + n, out);
+    evalBodyCoat(x, y, z, out);
   });
   // Dedicated torso fullness container for subtle breath/belly-bounce modulation
   const torsoChonkGroup = new THREE.Group();
@@ -269,35 +327,50 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
   torso.receiveShadow = true;
   torsoChonkGroup.add(torso);
 
-  // 2. Smoothly integrated snow-white chest bib (tucked cleanly into sternum — no pigeon-chest bulge!)
-  const chestRuffGeo = new THREE.SphereGeometry(0.146, 20, 16);
+  // 2. Smoothly integrated snow-white chest bib painted in shared bodyGroup space (zero boundary seam!)
+  const chestRuffGeo = new THREE.SphereGeometry(0.146, 26, 20);
   chestRuffGeo.scale(0.92, 0.94, 0.78);
-  paintVertexColors(chestRuffGeo, (x, y, z, out) => {
-    const n = furFeatherNoise(x, y, z) * 0.05;
-    const vLineY = -0.05 + Math.abs(x) * 0.74;
-    const vBand =
-      Math.exp(-Math.pow((y - vLineY) / 0.052, 2)) *
-      smoothstep01((z + 0.03) / 0.13) *
-      0.9;
-    const sideWrapDark = smoothstep01((Math.abs(x) - 0.115) / 0.075) * 0.85;
-    const baseWhite = 0.94 - smoothstep01((y - 0.13) / 0.1) * 0.42;
-    blendHuskyCoat(baseWhite - Math.max(vBand, sideWrapDark) + n, out);
+  const chestMtx = new THREE.Matrix4().makeTranslation(0, 0.012, 0.295);
+  paintTransformedColors(chestRuffGeo, chestMtx, (bx, by, bz, out) => {
+    evalBodyCoat(bx, by, bz, out);
   });
   const chestRuff = new THREE.Mesh(chestRuffGeo, furMat);
   chestRuff.position.set(0, 0.012, 0.295);
   chestRuff.castShadow = true;
   torsoChonkGroup.add(chestRuff);
 
-  // Proud arched Siberian Husky neck & snug collar grouped together so sitting keeps them upright and fitted
+  // Proud arched Siberian Husky neck (flared spline lathe flowing continuously from withers/chest into skull) + tidy collar
   const neckGroup = new THREE.Group();
   neckGroup.position.set(0, 0.10, 0.31);
   bodyGroup.add(neckGroup);
 
-  const neckGeo = new THREE.CylinderGeometry(0.140, 0.178, 0.27, 22, 8);
-  paintVertexColors(neckGeo, (x, y, z, out) => {
-    const n = furFeatherNoise(x, y, z) * 0.05;
-    const throatWhite = smoothstep01((z - 0.014) / 0.115) * smoothstep01((0.12 - Math.abs(x)) / 0.06);
-    blendHuskyCoat(throatWhite + n, out);
+  const neckProfile = [
+    new THREE.Vector2(0.001, -0.145),
+    new THREE.Vector2(0.155, -0.140),
+    new THREE.Vector2(0.192, -0.115),
+    new THREE.Vector2(0.180, -0.055),
+    new THREE.Vector2(0.156, 0.020),
+    new THREE.Vector2(0.138, 0.095),
+    new THREE.Vector2(0.118, 0.132),
+    new THREE.Vector2(0.001, 0.142),
+  ];
+  const smoothNeckPts = new THREE.SplineCurve(neckProfile)
+    .getPoints(20)
+    .map((p) => new THREE.Vector2(Math.max(0.001, p.x), p.y));
+  const neckGeo = new THREE.LatheGeometry(smoothNeckPts, 28);
+  neckGeo.computeVertexNormals();
+  const neckMtx = new THREE.Matrix4()
+    .makeTranslation(0, 0.176, 0.335)
+    .multiply(new THREE.Matrix4().makeRotationX(0.26));
+  paintTransformedColors(neckGeo, neckMtx, (bx, by, bz, out, lx, _ly, lz) => {
+    const n = furFeatherNoise(bx, by, bz) * 0.045;
+    const throatWhite = smoothstep01((lz - 0.01) / 0.11) * smoothstep01((0.12 - Math.abs(lx)) / 0.06);
+    const bodyCol = new THREE.Color();
+    evalBodyCoat(bx, by, bz, bodyCol);
+    const neckBlend = smoothstep01((by - 0.06) / 0.12);
+    const neckCol = new THREE.Color();
+    blendHuskyCoat(throatWhite + n, neckCol);
+    out.copy(bodyCol).lerp(neckCol, neckBlend);
   });
   const neckMesh = new THREE.Mesh(neckGeo, furMat);
   neckMesh.position.set(0, 0.076, 0.025);
@@ -305,41 +378,30 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
   neckMesh.castShadow = true;
   neckGroup.add(neckMesh);
 
-  // Warm Terracotta Bandana Collar + Brass Tag tucked snugly around the arched neck
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.160, 0.022, 10, 22), matBandana);
-  collar.position.set(0, 0.062, 0.028);
-  collar.rotation.x = Math.PI / 2 + 0.26;
+  // Neat tailored flat-strap terracotta collar + small brass ring & round charm tag
+  const collarGeo = new THREE.TorusGeometry(0.154, 0.013, 16, 36);
+  collarGeo.scale(0.96, 1.02, 0.72);
+  const collar = new THREE.Mesh(collarGeo, matBandana);
+  collar.position.set(0, 0.056, 0.026);
+  collar.rotation.x = Math.PI / 2 + 0.25;
   collar.castShadow = true;
   neckGroup.add(collar);
 
-  const drapeShape = new THREE.Shape();
-  drapeShape.moveTo(-0.082, 0);
-  drapeShape.lineTo(0.082, 0);
-  drapeShape.lineTo(0, -0.12);
-  drapeShape.closePath();
-  const drapeGeo = new THREE.ExtrudeGeometry(drapeShape, {
-    depth: 0.018,
-    bevelEnabled: true,
-    bevelThickness: 0.007,
-    bevelSize: 0.007,
-    bevelSegments: 2,
-  });
-  const drape = new THREE.Mesh(drapeGeo, matBandana);
-  drape.position.set(0, 0.008, 0.128);
-  drape.rotation.x = -0.2;
-  neckGroup.add(drape);
+  const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.003, 10, 18), matBrass);
+  collarRing.position.set(0, 0.032, 0.172);
+  neckGroup.add(collarRing);
 
-  const tag = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.011, 14), matBrass);
-  tag.rotation.x = Math.PI / 2;
-  tag.position.set(0, -0.074, 0.162);
+  const tag = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.006, 22), matBrass);
+  tag.rotation.x = Math.PI / 2 - 0.18;
+  tag.position.set(0, 0.004, 0.178);
   neckGroup.add(tag);
 
-  // 3. Harmoniously Proportioned Wedge-Shaped Siberian Husky Head & Face (matches authentic Husky skull-to-muzzle ratio)
+  // 3. Harmoniously Proportioned Wedge-Shaped Siberian Husky Head & Face (shared headGroup-space coat for zero seams)
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 0.348, 0.422);
   bodyGroup.add(headGroup);
 
-  const craniumGeo = new THREE.SphereGeometry(0.198, 34, 26);
+  const craniumGeo = new THREE.SphereGeometry(0.198, 42, 32);
   const cPos = craniumGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < cPos.count; i++) {
     let x = cPos.getX(i);
@@ -366,7 +428,7 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     cPos.setXYZ(i, x, y, z);
   }
   craniumGeo.computeVertexNormals();
-  paintVertexColors(craniumGeo, (x, y, z, out) => {
+  const evalHeadCoat = (x: number, y: number, z: number, out: THREE.Color) => {
     const n = furFeatherNoise(x, y, z) * 0.045;
     const inFront = smoothstep01((z - 0.01) / 0.098);
 
@@ -413,21 +475,28 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
 
     const whiteMask = Math.max(lowerFace, eyeSocketWhite, trefoilArch, centerBlaze);
     blendHuskyCoat(whiteMask - templeHoodDark - browBarDip - eyeFurHalo + n, out);
+  };
+  paintVertexColors(craniumGeo, (x, y, z, out) => {
+    evalHeadCoat(x, y, z, out);
   });
   const cranium = new THREE.Mesh(craniumGeo, furMat);
   cranium.castShadow = true;
   headGroup.add(cranium);
 
-  // Soft snow-white Husky cheek ruff puffs smoothly widening the lower face (subtly plump with treats)
+  // Soft snow-white Husky cheek ruff puffs painted in shared headGroup space (zero cheek seam!)
   let cheekL!: THREE.Mesh;
   let cheekR!: THREE.Mesh;
   for (const side of [-1, 1]) {
-    const cheekGeo = new THREE.SphereGeometry(0.104, 16, 12);
+    const cheekGeo = new THREE.SphereGeometry(0.106, 24, 18);
     cheekGeo.scale(0.92, 0.74, 0.9);
-    paintVertexColors(cheekGeo, (x, y, z, out) => {
-      const n = furFeatherNoise(x, y, z) * 0.04;
-      const backDark = smoothstep01((-z - 0.002) / 0.082) * 0.88;
-      blendHuskyCoat(0.98 - backDark + n, out);
+    const cheekMtx = new THREE.Matrix4()
+      .makeTranslation(side * 0.118, -0.044, 0.032)
+      .multiply(new THREE.Matrix4().makeRotationZ(-side * 0.15));
+    paintTransformedColors(cheekGeo, cheekMtx, (hx, hy, hz, out) => {
+      const headCol = new THREE.Color();
+      evalHeadCoat(hx, hy, hz, headCol);
+      const puffWhite = smoothstep01((hz + 0.01) / 0.09) * 0.85;
+      out.copy(headCol).lerp(cWhite, puffWhite * 0.5);
     });
     const cheek = new THREE.Mesh(cheekGeo, furMat);
     cheek.position.set(side * 0.118, -0.044, 0.032);
@@ -437,7 +506,7 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     else cheekR = cheek;
   }
 
-  // Fuller, smoothly-integrated Siberian Husky muzzle (~10% shorter & broader bridge — no pointy cone snout)
+  // Fuller, spline-smoothed Siberian Husky muzzle (~10% shorter & broader bridge — seamless blend into face)
   const muzzleProfile = [
     new THREE.Vector2(0.001, -0.012),
     new THREE.Vector2(0.106, 0.006),
@@ -447,7 +516,10 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     new THREE.Vector2(0.05, 0.192),
     new THREE.Vector2(0.001, 0.204),
   ];
-  const muzzleGeo = new THREE.LatheGeometry(muzzleProfile, 22);
+  const smoothMuzzlePts = new THREE.SplineCurve(muzzleProfile)
+    .getPoints(18)
+    .map((p) => new THREE.Vector2(Math.max(0.001, p.x), p.y));
+  const muzzleGeo = new THREE.LatheGeometry(smoothMuzzlePts, 28);
   muzzleGeo.rotateX(Math.PI / 2);
   const mPos = muzzleGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < mPos.count; i++) {
@@ -465,14 +537,19 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     mPos.setXYZ(i, x, y, z);
   }
   muzzleGeo.computeVertexNormals();
-  paintVertexColors(muzzleGeo, (x, y, z, out) => {
-    const n = furFeatherNoise(x, y, z) * 0.025;
+  const muzzleMtx = new THREE.Matrix4().makeTranslation(0, -0.036, 0.108);
+  paintTransformedColors(muzzleGeo, muzzleMtx, (hx, hy, hz, out, lx, ly, lz) => {
+    const n = furFeatherNoise(hx, hy, hz) * 0.025;
     const bridgeShade =
-      smoothstep01((y - 0.03) / 0.038) *
-      smoothstep01((0.135 - z) / 0.105) *
-      smoothstep01((0.042 - Math.abs(x)) / 0.03) *
+      smoothstep01((ly - 0.03) / 0.038) *
+      smoothstep01((0.135 - lz) / 0.105) *
+      smoothstep01((0.042 - Math.abs(lx)) / 0.03) *
       0.16;
-    out.copy(cWhite).lerp(cSilver, clamp01(bridgeShade + n));
+    const muzzleWhite = new THREE.Color().copy(cWhite).lerp(cSilver, clamp01(bridgeShade + n));
+    const headCol = new THREE.Color();
+    evalHeadCoat(hx, hy, hz, headCol);
+    const fwdBlend = smoothstep01((hz - 0.12) / 0.08);
+    out.copy(headCol).lerp(muzzleWhite, fwdBlend);
   });
   const muzzle = new THREE.Mesh(muzzleGeo, furMat);
   muzzle.position.set(0, -0.036, 0.108);
@@ -480,7 +557,7 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
   headGroup.add(muzzle);
 
   // Open-mouth recess + articulated snow-white lower jaw & chin for natural chewing animations
-  const mouthRecess = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 8), matMouth);
+  const mouthRecess = new THREE.Mesh(new THREE.SphereGeometry(0.046, 12, 10), matMouth);
   mouthRecess.scale.set(1.16, 0.48, 1.24);
   mouthRecess.position.set(0, -0.074, 0.214);
   headGroup.add(mouthRecess);
@@ -489,7 +566,7 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
   chinGroup.position.set(0, -0.068, 0.144);
   headGroup.add(chinGroup);
 
-  const chinGeo = new THREE.SphereGeometry(0.056, 12, 10);
+  const chinGeo = new THREE.SphereGeometry(0.056, 18, 14);
   chinGeo.scale(1.1, 0.54, 1.42);
   paintVertexColors(chinGeo, (_x, _y, _z, out) => out.copy(cWhite));
   const chin = new THREE.Mesh(chinGeo, furMat);
@@ -665,8 +742,8 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
   // Helper: sturdy proportional oval Siberian Husky snowshoe paw with 3 rounded toes + pad resting flush at y = -pawSole
   const buildSculptedPaw = (pawSole: number): THREE.Group => {
     const paw = new THREE.Group();
-    const baseGeo = new THREE.SphereGeometry(0.060, 12, 8);
-    baseGeo.scale(1.06, 0.62, 1.26);
+    const baseGeo = new THREE.SphereGeometry(0.064, 18, 14);
+    baseGeo.scale(1.06, 0.60, 1.24);
     paintVertexColors(baseGeo, (_x, y, _z, out) => {
       out.copy(cWhite).lerp(cWarmWhite, clamp01(-y * 8));
     });
@@ -676,12 +753,12 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     paw.add(base);
 
     const toeOffsets: [number, number][] = [
-      [-0.028, 0.064],
-      [0, 0.074],
-      [0.028, 0.064],
+      [-0.029, 0.066],
+      [0, 0.076],
+      [0.029, 0.066],
     ];
     for (const [tx, tz] of toeOffsets) {
-      const toeGeo = new THREE.SphereGeometry(0.025, 8, 6);
+      const toeGeo = new THREE.SphereGeometry(0.026, 12, 10);
       toeGeo.scale(0.98, 0.72, 1.16);
       paintVertexColors(toeGeo, (_x, _y, _z, out) => out.copy(cWhite));
       const toe = new THREE.Mesh(toeGeo, furMat);
@@ -689,42 +766,41 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
       paw.add(toe);
     }
 
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.047, 0.008, 10), matPawPad);
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.049, 0.008, 16), matPawPad);
     pad.position.set(0, -pawSole + 0.004, 0.026);
     paw.add(pad);
     return paw;
   };
 
-  // 4. Athletic, Well-Boned 4-Joint Siberian Husky Forelimbs (seamless shoulder -> plush furry forearm -> oval snowshoe paw)
+  // 4. Plumper, Compact, Smooth-Jointed 4-Joint Forelimbs (domed organic lathe segments + seamless bodyGroup coat)
   const makeFrontLeg = (x: number, z: number): LegRig => {
     const { L1, L2, L3, pawSole, hipY } = FRONT_LEG;
     const hip = new THREE.Group();
     hip.position.set(x, hipY, z);
     hip.rotation.order = 'YXZ';
 
-    // Sleek shoulder cap tucked cleanly inside the ribcage contour (zero protruding shoulder lump!)
-    const shoulderGeo = new THREE.SphereGeometry(0.098, 14, 12);
-    shoulderGeo.scale(0.84, 1.08, 1.24);
-    paintVertexColors(shoulderGeo, (vx, vy, vz, out) => {
-      const n = furFeatherNoise(vx, vy, vz) * 0.05;
-      const lowerWhite = smoothstep01((-vy - 0.01) / 0.1);
-      const frontWhite = smoothstep01((vz - 0.02) / 0.08) * 0.7;
-      blendHuskyCoat(Math.max(lowerWhite, frontWhite) + n, out);
+    const hipMtx = new THREE.Matrix4().makeTranslation(x, hipY, z);
+
+    // Rounded shoulder cap blended seamlessly in bodyGroup space
+    const shoulderGeo = new THREE.SphereGeometry(0.106, 22, 16);
+    shoulderGeo.scale(0.86, 1.12, 1.24);
+    const shoulderMtx = new THREE.Matrix4().makeTranslation(x, hipY - 0.020, z);
+    paintTransformedColors(shoulderGeo, shoulderMtx, (bx, by, bz, out) => {
+      evalBodyCoat(bx, by, bz, out);
     });
     const shoulder = new THREE.Mesh(shoulderGeo, furMat);
-    shoulder.position.set(0, -0.022, 0);
+    shoulder.position.set(0, -0.020, 0);
     shoulder.castShadow = true;
     hip.add(shoulder);
 
-    // Fuller muscular upper arm transitioning smoothly from dark shoulder into snow-white elbow
-    const upperGeo = new THREE.CylinderGeometry(0.092, 0.074, L1, 14, 6);
-    upperGeo.scale(0.94, 1.0, 1.22);
-    upperGeo.translate(0, -L1 * 0.5, 0);
-    paintVertexColors(upperGeo, (vx, vy, vz, out) => {
-      const n = furFeatherNoise(vx, vy, vz) * 0.05;
-      const down = smoothstep01((-vy - L1 * 0.08) / (L1 * 0.65));
-      const frontWhite = smoothstep01((vz - 0.02) / 0.06) * 0.55;
-      blendHuskyCoat(Math.max(down, frontWhite) + n, out);
+    // Plush smooth upper arm melting out of bodyGroup coat into crisp snow-white elbow
+    const upperGeo = createSmoothLimbGeo(0.098, 0.078, L1, 22);
+    upperGeo.scale(0.96, 1.0, 1.22);
+    paintTransformedColors(upperGeo, hipMtx, (bx, by, bz, out, _lx, ly) => {
+      const bodyCol = new THREE.Color();
+      evalBodyCoat(bx, by, bz, bodyCol);
+      const down = smoothstep01((-ly - L1 * 0.06) / (L1 * 0.56));
+      out.copy(bodyCol).lerp(cWhite, down);
     });
     const upper = new THREE.Mesh(upperGeo, furMat);
     upper.castShadow = true;
@@ -734,18 +810,17 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     knee.position.set(0, -L1, 0);
     hip.add(knee);
 
-    const elbowCapGeo = new THREE.SphereGeometry(0.073, 10, 8);
-    elbowCapGeo.scale(0.94, 1.0, 1.18);
+    const elbowCapGeo = new THREE.SphereGeometry(0.078, 18, 14);
+    elbowCapGeo.scale(0.96, 1.0, 1.18);
     paintVertexColors(elbowCapGeo, (_x, _y, _z, out) => out.copy(cWhite));
     knee.add(new THREE.Mesh(elbowCapGeo, furMat));
 
-    // Plush double-coated sturdy snow-white Husky forearm
-    const lowerGeo = new THREE.CylinderGeometry(0.072, 0.058, L2, 14, 5);
-    lowerGeo.scale(0.96, 1.0, 1.14);
-    lowerGeo.translate(0, -L2 * 0.5, 0);
+    // Smooth plump snow-white forearm
+    const lowerGeo = createSmoothLimbGeo(0.077, 0.063, L2, 22);
+    lowerGeo.scale(0.98, 1.0, 1.14);
     paintVertexColors(lowerGeo, (vx, vy, vz, out) => {
-      const n = furFeatherNoise(vx, vy, vz) * 0.025;
-      const backHint = smoothstep01((-vz - 0.02) / 0.06) * smoothstep01((vy + 0.08) / 0.1) * 0.12;
+      const n = furFeatherNoise(vx, vy, vz) * 0.02;
+      const backHint = smoothstep01((-vz - 0.02) / 0.06) * smoothstep01((vy + 0.08) / 0.1) * 0.1;
       out.copy(cWhite).lerp(cSilver, clamp01(backHint + n));
     });
     const lower = new THREE.Mesh(lowerGeo, furMat);
@@ -756,14 +831,13 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     ankle.position.set(0, -L2, 0);
     knee.add(ankle);
 
-    const wristCapGeo = new THREE.SphereGeometry(0.057, 10, 8);
+    const wristCapGeo = new THREE.SphereGeometry(0.062, 16, 12);
     wristCapGeo.scale(0.98, 1.0, 1.1);
     paintVertexColors(wristCapGeo, (_x, _y, _z, out) => out.copy(cWhite));
     ankle.add(new THREE.Mesh(wristCapGeo, furMat));
 
-    const pasternGeo = new THREE.CylinderGeometry(0.056, 0.050, L3, 12, 3);
+    const pasternGeo = createSmoothLimbGeo(0.061, 0.055, L3, 18);
     pasternGeo.scale(0.98, 1.0, 1.1);
-    pasternGeo.translate(0, -L3 * 0.5, 0);
     paintVertexColors(pasternGeo, (_x, _y, _z, out) => out.copy(cWhite));
     const pastern = new THREE.Mesh(pasternGeo, furMat);
     pastern.castShadow = true;
@@ -776,35 +850,36 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     return { hip, knee, ankle, paw };
   };
 
-  // 5. Broad, Feathered Muscular 4-Joint Siberian Husky Hindlimbs (full breeches -> strong thigh -> plush crus & hock)
+  // 5. Plumper, Broad, Smooth-Jointed 4-Joint Hindlimbs (feathered breeches melting seamlessly out of rump)
   const makeHindLeg = (x: number, z: number): LegRig => {
     const { L1, L2, L3, pawSole, hipY } = HIND_LEG;
     const hip = new THREE.Group();
     hip.position.set(x, hipY, z);
     hip.rotation.order = 'YXZ';
 
-    // Wide front-to-back feathered haunch, flat laterally so it blends smoothly into the rump
-    const haunchCapGeo = new THREE.SphereGeometry(0.118, 16, 12);
-    haunchCapGeo.scale(0.82, 1.08, 1.32);
-    paintVertexColors(haunchCapGeo, (vx, vy, vz, out) => {
-      const n = furFeatherNoise(vx, vy, vz) * 0.05;
-      const lowerEdge = smoothstep01((-vy - 0.045) / 0.095);
-      blendHuskyCoat(lowerEdge * 0.72 + n, out);
+    const hipMtx = new THREE.Matrix4().makeTranslation(x, hipY, z);
+
+    // Rounded feathered haunch painted in shared bodyGroup space
+    const haunchCapGeo = new THREE.SphereGeometry(0.126, 24, 18);
+    haunchCapGeo.scale(0.84, 1.1, 1.32);
+    const haunchMtx = new THREE.Matrix4().makeTranslation(x, hipY - 0.012, z - 0.01);
+    paintTransformedColors(haunchCapGeo, haunchMtx, (bx, by, bz, out) => {
+      evalBodyCoat(bx, by, bz, out);
     });
     const haunchCap = new THREE.Mesh(haunchCapGeo, furMat);
-    haunchCap.position.set(0, -0.014, -0.012);
+    haunchCap.position.set(0, -0.012, -0.01);
     haunchCap.castShadow = true;
     hip.add(haunchCap);
 
-    // Sculpted muscular upper thigh (femur) tapering smoothly from dark haunch into snow-white stifle
-    const thighGeo = new THREE.CylinderGeometry(0.106, 0.076, L1, 14, 6);
-    thighGeo.scale(0.86, 1.0, 1.34);
-    thighGeo.translate(0, -L1 * 0.5, 0);
-    paintVertexColors(thighGeo, (vx, vy, vz, out) => {
-      const n = furFeatherNoise(vx, vy, vz) * 0.05;
-      const down = smoothstep01((-vy - L1 * 0.28) / (L1 * 0.58));
-      const backFeather = smoothstep01((-vz - 0.03) / 0.08) * smoothstep01((-vy - L1 * 0.2) / (L1 * 0.5)) * 0.5;
-      blendHuskyCoat(Math.max(down, backFeather) + n, out);
+    // Smooth plump upper thigh blending from rump coat into snow-white breeches
+    const thighGeo = createSmoothLimbGeo(0.114, 0.082, L1, 22);
+    thighGeo.scale(0.88, 1.0, 1.34);
+    paintTransformedColors(thighGeo, hipMtx, (bx, by, bz, out, _lx, ly, lz) => {
+      const bodyCol = new THREE.Color();
+      evalBodyCoat(bx, by, bz, bodyCol);
+      const down = smoothstep01((-ly - L1 * 0.24) / (L1 * 0.56));
+      const backFeather = smoothstep01((-lz - 0.03) / 0.08) * smoothstep01((-ly - L1 * 0.16) / (L1 * 0.48)) * 0.45;
+      out.copy(bodyCol).lerp(cWhite, clamp01(Math.max(down, backFeather)));
     });
     const thigh = new THREE.Mesh(thighGeo, furMat);
     thigh.castShadow = true;
@@ -815,21 +890,21 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     knee.position.set(0, -L1, 0);
     hip.add(knee);
 
-    const stifleGeo = new THREE.SphereGeometry(0.075, 12, 8);
-    stifleGeo.scale(0.9, 1.0, 1.22);
-    paintVertexColors(stifleGeo, (_x, vy, _z, out) => {
-      blendHuskyCoat(0.82 + clamp01(-vy * 4) * 0.18, out);
+    const stifleGeo = new THREE.SphereGeometry(0.081, 18, 14);
+    stifleGeo.scale(0.92, 1.0, 1.22);
+    paintVertexColors(stifleGeo, (_x, vy, vz, out) => {
+      const backHint = smoothstep01((-vz - 0.02) / 0.06) * 0.1;
+      out.copy(cWhite).lerp(cSilver, clamp01(backHint + clamp01(vy * 3) * 0.08));
     });
     knee.add(new THREE.Mesh(stifleGeo, furMat));
 
-    // Plush feathered crus / gaskin angling cleanly to the hock
-    const crusGeo = new THREE.CylinderGeometry(0.074, 0.058, L2, 14, 5);
-    crusGeo.scale(0.92, 1.0, 1.2);
-    crusGeo.translate(0, -L2 * 0.5, 0);
+    // Smooth plump feathered crus / gaskin
+    const crusGeo = createSmoothLimbGeo(0.080, 0.063, L2, 22);
+    crusGeo.scale(0.94, 1.0, 1.18);
     paintVertexColors(crusGeo, (vx, vy, vz, out) => {
-      const n = furFeatherNoise(vx, vy, vz) * 0.035;
-      const down = smoothstep01((-vy) / L2);
-      blendHuskyCoat(0.8 + down * 0.2 + n, out);
+      const n = furFeatherNoise(vx, vy, vz) * 0.025;
+      const backHint = smoothstep01((-vz - 0.02) / 0.06) * smoothstep01((vy + 0.08) / 0.12) * 0.1;
+      out.copy(cWhite).lerp(cSilver, clamp01(backHint + n));
     });
     const crus = new THREE.Mesh(crusGeo, furMat);
     crus.castShadow = true;
@@ -840,15 +915,14 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     ankle.position.set(0, -L2, 0);
     knee.add(ankle);
 
-    const hockCapGeo = new THREE.SphereGeometry(0.057, 10, 8);
-    hockCapGeo.scale(0.94, 1.0, 1.18);
+    const hockCapGeo = new THREE.SphereGeometry(0.062, 16, 12);
+    hockCapGeo.scale(0.96, 1.0, 1.16);
     paintVertexColors(hockCapGeo, (_x, _y, _z, out) => out.copy(cWhite));
     ankle.add(new THREE.Mesh(hockCapGeo, furMat));
 
-    // Sturdy vertical snow-white metatarsus down to rear paw
-    const metaGeo = new THREE.CylinderGeometry(0.055, 0.050, L3, 12, 3);
-    metaGeo.scale(0.96, 1.0, 1.12);
-    metaGeo.translate(0, -L3 * 0.5, 0);
+    // Smooth plump vertical snow-white metatarsus down to rear paw
+    const metaGeo = createSmoothLimbGeo(0.060, 0.054, L3, 18);
+    metaGeo.scale(0.98, 1.0, 1.12);
     paintVertexColors(metaGeo, (_x, _y, _z, out) => out.copy(cWhite));
     const meta = new THREE.Mesh(metaGeo, furMat);
     meta.castShadow = true;
@@ -867,34 +941,42 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
   const legBR = makeHindLeg(0.126, -0.252);
   bodyGroup.add(legFL.hip, legFR.hip, legBL.hip, legBR.hip);
 
-  // 6. Seamless Two-Segment Fluffy Fox-Brush Husky Tail (high set, feathered joint bridge, plush white plume)
+  // 6. Seamless Two-Segment Fluffy Fox-Brush Husky Tail (shared tailPivot-space coat — zero joint color seam!)
   const tailPivot = new THREE.Group();
   tailPivot.position.set(0, 0.112, -0.448);
   bodyGroup.add(tailPivot);
 
-  const tailRootTuftGeo = new THREE.SphereGeometry(0.064, 12, 10);
+  const tailRootTuftGeo = new THREE.SphereGeometry(0.072, 18, 14);
   tailRootTuftGeo.scale(0.95, 0.9, 1.08);
-  paintVertexColors(tailRootTuftGeo, (x, y, z, out) => {
-    const n = furFeatherNoise(x, y, z) * 0.05;
-    const underside = smoothstep01((-y + 0.015) / 0.075) * 0.72;
-    blendHuskyCoat(0.18 + underside + n, out);
+  const tailRootMtx = new THREE.Matrix4().makeTranslation(0, 0.112 + 0.015, -0.448 - 0.02);
+  paintTransformedColors(tailRootTuftGeo, tailRootMtx, (bx, by, bz, out) => {
+    evalBodyCoat(bx, by, bz, out);
   });
   const tailRootTuft = new THREE.Mesh(tailRootTuftGeo, furMat);
   tailRootTuft.position.set(0, 0.015, -0.02);
   tailRootTuft.castShadow = true;
   tailPivot.add(tailRootTuft);
 
+  const evalTailCoat = (tx: number, ty: number, tz: number, out: THREE.Color) => {
+    const n = furFeatherNoise(tx, ty, tz) * 0.05;
+    // Outer dorsal curve stays charcoal-ebony, inner/underside & curled plume tip blend smoothly to snow-white
+    const lowerWhite = smoothstep01((tz + 0.11) / 0.14) * 0.92;
+    const upperTipWhite = smoothstep01((ty - 0.22) / 0.14) * smoothstep01((tz + 0.16) / 0.18);
+    const sideCream = smoothstep01((Math.abs(tx) - 0.032) / 0.052) * 0.34;
+    blendHuskyCoat(Math.max(lowerWhite, upperTipWhite, sideCream) + n, out);
+  };
+
   const tailLowerCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0, 0),
     new THREE.Vector3(0, 0.085, -0.122),
     new THREE.Vector3(0, 0.195, -0.185),
   ]);
-  const tailLowerGeo = new THREE.TubeGeometry(tailLowerCurve, 14, 0.072, 12, false);
+  const tailLowerGeo = new THREE.TubeGeometry(tailLowerCurve, 22, 0.072, 18, false);
   const tLowPos = tailLowerGeo.attributes.position as THREE.BufferAttribute;
   const cPt = new THREE.Vector3();
   const radial = new THREE.Vector3();
   for (let i = 0; i < tLowPos.count; i++) {
-    const u = Math.min(1, Math.floor(i / 13) / 14);
+    const u = Math.min(1, Math.floor(i / 19) / 22);
     tailLowerCurve.getPointAt(u, cPt);
     radial.set(tLowPos.getX(i) - cPt.x, tLowPos.getY(i) - cPt.y, tLowPos.getZ(i) - cPt.z);
     const plumeScale = 0.78 + Math.sin(u * Math.PI * 0.5) * 0.36;
@@ -907,10 +989,7 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
   }
   tailLowerGeo.computeVertexNormals();
   paintVertexColors(tailLowerGeo, (x, y, z, out) => {
-    const n = furFeatherNoise(x, y, z) * 0.055;
-    const undersideWhite = smoothstep01((z + 0.12) / 0.14) * 0.92;
-    const sideCream = smoothstep01((Math.abs(x) - 0.03) / 0.055) * 0.35;
-    blendHuskyCoat(Math.max(undersideWhite, sideCream) + n, out);
+    evalTailCoat(x, y, z, out);
   });
   const tailBase = new THREE.Mesh(tailLowerGeo, furMat);
   tailBase.castShadow = true;
@@ -921,13 +1000,12 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
   tailTipPivot.position.set(0, 0.195, -0.185);
   tailPivot.add(tailTipPivot);
 
-  const tailJointGeo = new THREE.SphereGeometry(0.078, 14, 12);
+  const tailTipMtx = new THREE.Matrix4().makeTranslation(0, 0.195, -0.185);
+
+  const tailJointGeo = new THREE.SphereGeometry(0.078, 20, 16);
   tailJointGeo.scale(0.94, 1.0, 1.08);
-  paintVertexColors(tailJointGeo, (x, y, z, out) => {
-    const n = furFeatherNoise(x, y, z) * 0.055;
-    const undersideWhite = smoothstep01((z + 0.015) / 0.1) * 0.94;
-    const sideCream = smoothstep01((Math.abs(x) - 0.03) / 0.055) * 0.32;
-    blendHuskyCoat(Math.max(undersideWhite, sideCream) + n, out);
+  paintTransformedColors(tailJointGeo, tailTipMtx, (tx, ty, tz, out) => {
+    evalTailCoat(tx, ty, tz, out);
   });
   const tailJoint = new THREE.Mesh(tailJointGeo, furMat);
   tailJoint.castShadow = true;
@@ -938,10 +1016,10 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     new THREE.Vector3(0, 0.115, 0.015),
     new THREE.Vector3(0, 0.185, 0.145),
   ]);
-  const tailUpperGeo = new THREE.TubeGeometry(tailUpperCurve, 14, 0.072, 12, false);
+  const tailUpperGeo = new THREE.TubeGeometry(tailUpperCurve, 22, 0.072, 18, false);
   const tUpPos = tailUpperGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < tUpPos.count; i++) {
-    const u = Math.min(1, Math.floor(i / 13) / 14);
+    const u = Math.min(1, Math.floor(i / 19) / 22);
     tailUpperCurve.getPointAt(u, cPt);
     radial.set(tUpPos.getX(i) - cPt.x, tUpPos.getY(i) - cPt.y, tUpPos.getZ(i) - cPt.z);
     const plumeScale = 1.14 - u * 0.52;
@@ -953,21 +1031,18 @@ export function createMaxieHusky(textures: StoryTextureSet, isChristmas: boolean
     );
   }
   tailUpperGeo.computeVertexNormals();
-  paintVertexColors(tailUpperGeo, (x, y, z, out) => {
-    const n = furFeatherNoise(x, y, z) * 0.055;
-    const tipWhite = smoothstep01((y - 0.075) / 0.09) * smoothstep01((z - 0.015) / 0.12);
-    const undersideWhite = smoothstep01((z + 0.015) / 0.12) * 0.94;
-    blendHuskyCoat(Math.max(tipWhite, undersideWhite) + n, out);
+  paintTransformedColors(tailUpperGeo, tailTipMtx, (tx, ty, tz, out) => {
+    evalTailCoat(tx, ty, tz, out);
   });
   const tailUpper = new THREE.Mesh(tailUpperGeo, furMat);
   tailUpper.castShadow = true;
   tailTipPivot.add(tailUpper);
 
-  const tailTipGeo = new THREE.SphereGeometry(0.046, 12, 10);
+  const tailTipGeo = new THREE.SphereGeometry(0.046, 16, 14);
   tailTipGeo.scale(0.92, 0.88, 1.35);
-  paintVertexColors(tailTipGeo, (x, y, z, out) => {
-    const n = furFeatherNoise(x, y, z) * 0.04;
-    blendHuskyCoat(0.94 + smoothstep01(z / 0.05) * 0.06 + n, out);
+  const tipSphereMtx = new THREE.Matrix4().makeTranslation(0, 0.195 + 0.185, -0.185 + 0.148);
+  paintTransformedColors(tailTipGeo, tipSphereMtx, (tx, ty, tz, out) => {
+    evalTailCoat(tx, ty, tz, out);
   });
   const tailTip = new THREE.Mesh(tailTipGeo, furMat);
   tailTip.position.set(0, 0.185, 0.148);
