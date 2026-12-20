@@ -474,6 +474,10 @@ function LedgerRowGroup({
   onLinkTradeToExisting: (t: AnyTrade) => void;
 }) {
   const { outcome } = r;
+  const effText =
+    r.effectiveLeverage != null && r.effectiveLeverage >= 0.1
+      ? `${r.effectiveLeverage >= 10 ? Math.round(r.effectiveLeverage) : r.effectiveLeverage.toFixed(1)}x eff`
+      : '';
   return (
     <>
       <tr className={s.rcRow} data-open={isOpen || undefined} data-live={outcome === 'OPEN' || undefined} onClick={onToggle}>
@@ -505,13 +509,17 @@ function LedgerRowGroup({
                 className={s.rcLevTag}
                 title={
                   r.leverageSource === 'exact'
-                    ? `${r.leverage}x${r.leverageType ? ' ' + r.leverageType : ''}`
-                    : 'Effective leverage (notional / equity at entry)'
+                    ? `${r.leverage}x${r.leverageType ? ' ' + r.leverageType : ''}${effText ? ` (${effText})` : ''}`
+                    : r.leverageSource === 'coin'
+                      ? `${r.trade.name} setting ${r.leverage}x${r.leverageType ? ' ' + r.leverageType : ''}${effText ? ` (${effText})` : ''}`
+                      : 'Effective leverage (notional / equity at entry)'
                 }
               >
                 {r.leverageSource === 'exact'
                   ? `${Math.round(r.leverage * 10) / 10}x`
-                  : `~${r.leverage >= 10 ? Math.round(r.leverage) : r.leverage.toFixed(1)}x`}
+                  : r.leverageSource === 'coin'
+                    ? `~${Math.round(r.leverage * 10) / 10}x`
+                    : `~${r.leverage >= 10 ? Math.round(r.leverage) : r.leverage.toFixed(1)}x`}
               </span>
             )}
           </span>
@@ -625,6 +633,7 @@ function LedgerRowGroup({
                   key={r.trade.perp.id}
                   id={r.trade.perp.id}
                   note={hl.notes[r.trade.perp.id]}
+                  fallbackLev={r.leverageSource === 'coin' ? r.leverage : null}
                   onSave={n => hl.saveNote(r.trade.perp!.id, n)}
                 />
               ) : r.trade.manual ? (
@@ -650,6 +659,7 @@ function LedgerRowGroup({
                 {r.trade.perp && (
                   <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 12, fontSize: 12, color: C.textMuted, fontVariantNumeric: 'tabular-nums' }}>
                     <span>{fmtNum(r.positionSize)} {r.trade.name}</span>
+                    {effText && <span>{effText}</span>}
                     {r.liquidationPx != null && <span>Liq {fmtPx(r.liquidationPx)}</span>}
                     <span>Fees {usd(r.trade.perp.fees)}</span>
                     <span>Funding {usd(r.trade.perp.funding, true)}</span>
@@ -667,13 +677,19 @@ function LedgerRowGroup({
 function PerpLedgerEditor({
   id,
   note,
+  fallbackLev,
   onSave,
 }: {
   id: string;
   note?: PerpNote;
+  fallbackLev?: number | null;
   onSave: (n: PerpNote | null) => void;
 }) {
-  const { draft, change, label } = useAutosave(perpDraft(note), d => onSave(perpNoteOf(d)));
+  const baseDraft = perpDraft(note);
+  const { draft, change, label } = useAutosave(
+    { ...baseDraft, autoLev: baseDraft.autoLev ?? fallbackLev ?? null },
+    d => onSave(perpNoteOf(d)),
+  );
   return <ReviewFields key={id} value={draft} onChange={change} showPlanFields compact statusLabel={label} />;
 }
 

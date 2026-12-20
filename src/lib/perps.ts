@@ -35,6 +35,9 @@ export type Funding = { time: number; coin: string; usdc: number };
 /** A timestamped external cash flow (deposit positive, withdrawal negative) in USDC. */
 export type PerpFlow = { t: number; a: number };
 
+/** Configured Hyperliquid leverage setting for one perp coin (via activeAssetData). */
+export type CoinLeverage = { lev: number; type?: string | null };
+
 /** A position open right now, with its unrealized PnL and optional leverage details. `size` is negative for a short. */
 export type Position = {
   coin: string;
@@ -62,6 +65,8 @@ export type PerpState = {
   netDeposits?: number | null;
   /** Timestamped external USDC cash flows sorted ascending for accurate historical equity. */
   flows?: PerpFlow[];
+  /** Configured Hyperliquid leverage per coin (fallback when historical trade wasn't snapshotted live). */
+  coinLeverage?: Record<string, CoinLeverage>;
   /** Live resting SL/TP trigger orders per coin. */
   openTriggers?: Record<string, OpenTrigger>;
   notes: Record<string, PerpNote>;

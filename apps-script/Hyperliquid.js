@@ -63,6 +63,14 @@ function perpCoin_(coin, spot) {
   return m ? m[2] + ' (' + m[1] + ')' : coin;
 }
 
+/** Inverse of perpCoin_ for Hyperliquid API queries ("NBIS (xyz)" -> "xyz:NBIS"; returns '' for spot/outcome ids). */
+function rawPerpCoin_(displayCoin) {
+  const c = String(displayCoin || '').trim();
+  if (!c || c.charAt(0) === '@' || c.charAt(0) === '#' || c.indexOf('/') >= 0 || /\?| - (Yes|No)$/.test(c)) return '';
+  const m = c.match(/^(.+?)\s+\(([a-z0-9]+)\)$/i);
+  return m ? m[2] + ':' + m[1] : c;
+}
+
 const HL_SIGN = {
   'Open Long': 1, 'Close Short': 1, 'Short > Long': 1, Buy: 1,
   'Market Order Liquidation: Close Short': 1, 'Open Long (Price Improved)': 1,
@@ -439,8 +447,70 @@ function syncPerps_() {
   syncFunding_(address);
   try { syncPerpOrdersMeta_(address); } catch (e) { console.log('Hyperliquid orders meta failed: ' + e); }
   try { syncPerpLedger_(address); } catch (e) { console.log('Hyperliquid ledger failed: ' + e); }
+  try { syncPerpCoinLeverage_(address, []); } catch (e) { console.log('Hyperliquid coin leverage failed: ' + e); }
   setProps_('perpSyncedAt', Date.now());
   return { added: added, address: address };
+}
+
+/** Fetches and caches each traded coin's configured Hyperliquid leverage setting via activeAssetData. */
+function syncPerpCoinLeverage_(address, positions) {
+  const existing = props_('perpCoinLev', null);
+  const map = existing && existing.map ? Object.assign({}, existing.map) : {};
+  const recent = [];
+  const seenCoin = {};
+
+  if (positions && positions.length) {
+    for (let i = 0; i < positions.length; i++) {
+      const p = positions[i];
+      if (!p || !p.coin) continue;
+      if (p.leverage > 0) {
+        map[p.coin] = { lev: Number(p.leverage), type: p.leverageType ? String(p.leverageType) : null };
+      }
+      if (!seenCoin[p.coin] && rawPerpCoin_(p.coin)) {
+        seenCoin[p.coin] = true;
+        recent.push(p.coin);
+      }
+    }
+  }
+
+  const fills = readTable_('perp_fills')
+    .slice()
+    .sort((a, b) => Number(b.time) - Number(a.time));
+  for (let i = 0; i < fills.length && recent.length < 20; i++) {
+    const coin = String(fills[i].coin || '');
+    if (!coin || seenCoin[coin] || !rawPerpCoin_(coin)) continue;
+    seenCoin[coin] = true;
+    recent.push(coin);
+  }
+
+  const queries = recent.map(coin => ({ coin: coin, raw: rawPerpCoin_(coin) })).filter(q => !!q.raw);
+  if (queries.length) {
+    const res = UrlFetchApp.fetchAll(
+      queries.map(q => ({
+        url: HL_API,
+        method: 'post',
+        contentType: 'application/json',
+        payload: JSON.stringify({ type: 'activeAssetData', user: address, coin: q.raw }),
+        muteHttpExceptions: true,
+      })),
+    );
+    for (let i = 0; i < res.length; i++) {
+      if (res[i].getResponseCode() !== 200) continue;
+      try {
+        const d = JSON.parse(res[i].getContentText());
+        if (d && d.leverage && Number(d.leverage.value) > 0) {
+          map[queries[i].coin] = {
+            lev: Number(d.leverage.value),
+            type: d.leverage.type ? String(d.leverage.type) : null,
+          };
+        }
+      } catch (e) {
+        console.log('Hyperliquid activeAssetData parse failed for ' + queries[i].coin + ': ' + e);
+      }
+    }
+  }
+  setProps_('perpCoinLev', { map: map, updatedAt: Date.now() });
+  return map;
 }
 
 /** Funding payments since the newest saved (500 per page). Part of what a position cost or earned. */
@@ -654,6 +724,22 @@ function perpState_() {
       console.log('Hyperliquid ledger refresh failed: ' + el);
     }
   }
+  let coinLevCache = props_('perpCoinLev', null);
+  if (address && (!coinLevCache || !coinLevCache.map || Date.now() - Number(coinLevCache.updatedAt || 0) > 10 * 60 * 1000)) {
+    try {
+      syncPerpCoinLeverage_(address, positions);
+      coinLevCache = props_('perpCoinLev', null);
+    } catch (ec) {
+      console.log('Hyperliquid coin leverage refresh failed: ' + ec);
+    }
+  }
+  const coinLevMap = coinLevCache && coinLevCache.map ? Object.assign({}, coinLevCache.map) : {};
+  for (let i = 0; i < positions.length; i++) {
+    const p = positions[i];
+    if (p && p.coin && p.leverage > 0) {
+      coinLevMap[p.coin] = { lev: Number(p.leverage), type: p.leverageType ? String(p.leverageType) : null };
+    }
+  }
   return {
     address: address,
     syncedAt: Number(props_('perpSyncedAt', 0)) || null,
@@ -662,6 +748,7 @@ function perpState_() {
     equity: equity,
     netDeposits: ledger && ledger.netDeposits != null ? Number(ledger.netDeposits) : null,
     flows: ledger && Array.isArray(ledger.flows) ? ledger.flows : [],
+    coinLeverage: coinLevMap,
     openTriggers: openTriggers,
     fills: readTable_('perp_fills').map(r => ({
       tid: r.tid, time: r.time, coin: r.coin, dir: r.dir, px: r.px, sz: r.sz, fee: r.fee, pnl: r.closed_pnl,

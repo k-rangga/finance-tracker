@@ -31,8 +31,9 @@ export type RecapRow = {
   positionSize: number;
   notionalValue: number;
   leverage: number | null;
-  leverageSource: 'exact' | 'effective' | null;
+  leverageSource: 'exact' | 'coin' | 'effective' | null;
   leverageType: string | null;
+  effectiveLeverage: number | null;
   marginUsed: number | null;
   liquidationPx: number | null;
   equityAtEntry: number;
@@ -114,6 +115,7 @@ export function buildRecapRows({
   initialCapital,
   currentValue,
   flows = [],
+  coinLeverage = {},
   fxRate,
   currency,
   perpNotes = {},
@@ -129,6 +131,8 @@ export function buildRecapRows({
   currentValue?: number;
   /** Optional timestamped external USDC cash flows (deposits positive, withdrawals negative). */
   flows?: { t: number; a: number }[];
+  /** Optional configured Hyperliquid leverage per coin (fallback for unsnapshotted closed trades). */
+  coinLeverage?: Record<string, { lev: number; type?: string | null }>;
   fxRate: number;
   currency: 'IDR' | 'USD';
   perpNotes?: Record<string, PerpNote>;
@@ -222,17 +226,20 @@ export function buildRecapRows({
 
     let notionalValue = 0;
     let leverage: number | null = null;
-    let leverageSource: 'exact' | 'effective' | null = null;
+    let leverageSource: 'exact' | 'coin' | 'effective' | null = null;
     let leverageType: string | null = null;
+    let effectiveLeverage: number | null = null;
     let marginUsed: number | null = null;
     if (p) {
       notionalValue = openPos?.positionValue && openPos.positionValue > 0 ? openPos.positionValue : p.maxNotional;
+      effectiveLeverage = equityAtEntry > 0 && notionalValue > 0 ? notionalValue / equityAtEntry : null;
       const manualLev = pNote?.lev != null && pNote.lev > 0 ? pNote.lev : null;
       const exactLev = openPos?.leverage ?? pNote?.autoLev ?? null;
+      const coinLev = coinLeverage[p.coin];
       if (manualLev != null) {
         leverage = manualLev;
         leverageSource = 'exact';
-        leverageType = openPos?.leverageType ?? pNote?.autoLevType ?? null;
+        leverageType = openPos?.leverageType ?? pNote?.autoLevType ?? coinLev?.type ?? null;
         marginUsed = notionalValue > 0 ? notionalValue / manualLev : null;
       } else if (exactLev != null && exactLev > 0) {
         leverage = exactLev;
@@ -244,8 +251,13 @@ export function buildRecapRows({
             : pNote?.autoMargin != null && pNote.autoMargin > 0
               ? pNote.autoMargin
               : notionalValue / exactLev;
-      } else if (equityAtEntry > 0 && notionalValue > 0) {
-        leverage = notionalValue / equityAtEntry;
+      } else if (coinLev != null && coinLev.lev > 0) {
+        leverage = coinLev.lev;
+        leverageSource = 'coin';
+        leverageType = coinLev.type ?? null;
+        marginUsed = notionalValue > 0 ? notionalValue / coinLev.lev : null;
+      } else if (effectiveLeverage != null) {
+        leverage = effectiveLeverage;
         leverageSource = 'effective';
         leverageType = null;
         marginUsed = null;
@@ -253,6 +265,7 @@ export function buildRecapRows({
     } else if (m) {
       const rawNotional = entryPrice * positionSize;
       notionalValue = currency === 'USD' ? (m.mk === 'IDX' ? rawNotional / fxRate : rawNotional) : (m.mk === 'IDX' ? rawNotional : rawNotional * fxRate);
+      effectiveLeverage = equityAtEntry > 0 && notionalValue > 0 ? notionalValue / equityAtEntry : null;
       const exactLev = m.lev && m.lev > 1 ? m.lev : null;
       if (exactLev) {
         leverage = exactLev;
@@ -347,6 +360,7 @@ export function buildRecapRows({
       leverage,
       leverageSource,
       leverageType,
+      effectiveLeverage,
       marginUsed,
       liquidationPx,
       equityAtEntry,

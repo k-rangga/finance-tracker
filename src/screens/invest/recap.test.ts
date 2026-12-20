@@ -445,3 +445,79 @@ test('buildRecapRows handles overlapping closed trades using exact close timesta
   assert.ok(Math.abs(byId.get('B')!.equityAtEntry - 100) < 0.001);
   assert.ok(Math.abs(byId.get('A')!.equityAtEntry - 100) < 0.001);
 });
+
+test('buildRecapRows uses 4-tier leverage priority: manual > live/snapshot > coinLeverage > effective', () => {
+  const items: AnyTrade[] = [
+    // #635 scenario: closed BTC trade without live snapshot, coin setting is 40x cross
+    mkPerp({
+      id: '635',
+      coin: 'BTC',
+      side: 'Short',
+      opened: '2026-12-20T13:50:00',
+      closed: '2026-12-20T14:41:00',
+      entry: 46584,
+      exit: 46528,
+      size: 0.02974, // notional ~1385.40816
+      pnl: 0.85,
+    }),
+    // Manual override beats coinLeverage
+    mkPerp({
+      id: '636',
+      coin: 'BTC',
+      side: 'Long',
+      opened: '2026-12-20T14:56:00',
+      closed: '2026-12-20T16:06:00',
+      entry: 46567,
+      exit: 46478,
+      size: 0.03899,
+      pnl: -5.15,
+    }),
+    // Coin without coinLeverage falls back to effective
+    mkPerp({
+      id: '637',
+      coin: 'SOL',
+      side: 'Long',
+      opened: '2026-12-20T16:28:00',
+      closed: '2026-12-20T16:37:00',
+      entry: 200,
+      exit: 199,
+      size: 5, // notional 1000
+      pnl: -5,
+    }),
+  ];
+
+  // After #635 (+0.85) -> 116.52; after #636 (-5.15) -> 111.37; after #637 (-5) -> 106.37 live
+  const rows = buildRecapRows({
+    items,
+    source: 'perp',
+    initialCapital: 106.37,
+    currentValue: 106.37,
+    coinLeverage: { BTC: { lev: 40, type: 'cross' } },
+    perpNotes: {
+      '636': { setup: '', mistakes: '', rating: 0, note: '', lev: 20 },
+    },
+    fxRate: 16_000,
+    currency: 'USD',
+  });
+
+  const byId = new Map(rows.map(r => [r.trade.perp!.id, r]));
+  const r635 = byId.get('635')!;
+  const r636 = byId.get('636')!;
+  const r637 = byId.get('637')!;
+
+  assert.ok(Math.abs(r635.equityAtEntry - 115.67) < 0.01);
+  assert.equal(r635.leverage, 40);
+  assert.equal(r635.leverageSource, 'coin');
+  assert.equal(r635.leverageType, 'cross');
+  assert.ok(Math.abs((r635.marginUsed ?? 0) - r635.notionalValue / 40) < 0.01);
+  assert.ok(Math.abs((r635.effectiveLeverage ?? 0) - r635.notionalValue / 115.67) < 0.01);
+
+  assert.equal(r636.leverage, 20);
+  assert.equal(r636.leverageSource, 'exact');
+  assert.equal(r636.leverageType, 'cross');
+  assert.ok(Math.abs((r636.marginUsed ?? 0) - r636.notionalValue / 20) < 0.01);
+
+  assert.equal(r637.leverageSource, 'effective');
+  assert.equal(r637.marginUsed, null);
+  assert.ok(Math.abs((r637.leverage ?? 0) - 1000 / 111.37) < 0.01);
+});

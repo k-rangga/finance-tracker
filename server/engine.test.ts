@@ -441,6 +441,31 @@ await ok('perpPositions_ avoids double-counting unifiedAccount/dexAbstraction eq
   );
   const stDex = vm.runInContext(`perpPositions_('${addr}');`, box);
   assert.ok(Math.abs(stDex.equity - 30.0) < 0.01, `expected 30.00, got ${stDex.equity}`);
+
+  // 3) syncPerpCoinLeverage_ fetches activeAssetData (including builder dex NBIS (xyz) -> xyz:NBIS) and perpState_ returns coinLeverage
+  const queriedCoins: string[] = [];
+  vm.runInContext(
+    `appendNew_('perp_fills', 'tid', [
+       { tid: '9001', time: 1700000200000, coin: 'BTC', dir: 'Open Long', px: 45000, sz: 0.03, fee: 0.5, closed_pnl: -0.5 },
+       { tid: '9002', time: 1700000300000, coin: 'NBIS (xyz)', dir: 'Open Long', px: 100, sz: 1, fee: 0.1, closed_pnl: -0.1 },
+     ]);
+     setProps_('perpCoinLev', null);
+     UrlFetchApp.fetchAll = reqs => reqs.map(r => {
+       const b = JSON.parse(r.payload);
+       if (b.type === 'activeAssetData') {
+         globalThis.__queriedCoins.push(b.coin);
+         if (b.coin === 'BTC') return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ leverage: { type: 'cross', value: 40 } }) };
+         if (b.coin === 'xyz:NBIS') return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ leverage: { type: 'isolated', value: 5 } }) };
+       }
+       return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ marginSummary: { accountValue: '0' }, assetPositions: [] }) };
+     });`,
+    Object.assign(box, { __queriedCoins: queriedCoins }),
+  );
+  const stCoinLev = vm.runInContext(`perpState_();`, box);
+  assert.ok(queriedCoins.includes('BTC'), 'expected BTC activeAssetData query');
+  assert.ok(queriedCoins.includes('xyz:NBIS'), 'expected xyz:NBIS activeAssetData query');
+  assert.deepEqual(JSON.parse(JSON.stringify(stCoinLev.coinLeverage.BTC)), { lev: 40, type: 'cross' });
+  assert.deepEqual(JSON.parse(JSON.stringify(stCoinLev.coinLeverage['NBIS (xyz)'])), { lev: 5, type: 'isolated' });
 });
 
 console.log(`\nall passed (${n})`);
