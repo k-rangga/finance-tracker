@@ -84,11 +84,19 @@ import { clearJournalHash, parseJournalHash } from './screens/invest/journalRout
 export type Tab = 'summary' | 'categories' | 'tx' | 'plan' | 'invest';
 
 const TABS: { key: Tab; label: string; short: string; icon: string }[] = [
-  { key: 'summary', label: 'Summary', short: 'Summary', icon: IC.summary },
+  { key: 'summary', label: 'Summary', short: 'Summary', icon: IC.home },
   { key: 'categories', label: 'Categories', short: 'Categories', icon: IC.categories },
   { key: 'tx', label: 'Transactions', short: 'Transactions', icon: IC.list },
   { key: 'plan', label: 'Savings plan', short: 'Plan', icon: IC.piggy },
   { key: 'invest', label: 'Investment journal', short: 'Invest', icon: IC.trend },
+];
+
+const MOBILE_TABS: { key: Tab; label: string; short: string; icon: string }[] = [
+  TABS[1],
+  TABS[2],
+  { ...TABS[0], label: 'Home', short: 'Home', icon: IC.home },
+  TABS[3],
+  TABS[4],
 ];
 
 export default function App() {
@@ -548,21 +556,57 @@ export default function App() {
     return () => ro.disconnect();
   }, [header, phone]);
 
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  useEffect(() => {
+    if (!phone) {
+      setNavCollapsed(false);
+      return;
+    }
+    let lastY = window.scrollY;
+    const onScroll = () => {
+      const y = Math.max(0, window.scrollY);
+      const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      if (y <= 48) {
+        setNavCollapsed(false);
+        lastY = y;
+        return;
+      }
+      // Ignore iOS rubber-band overscroll near the bottom edge.
+      if (maxY > 0 && y >= maxY - 24) {
+        lastY = y;
+        return;
+      }
+      const dy = y - lastY;
+      if (dy > 14 && y > 64) {
+        setNavCollapsed(true);
+        lastY = y;
+      } else if (dy < -14) {
+        setNavCollapsed(false);
+        lastY = y;
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [phone]);
+
   const setTab = useCallback((t: Tab) => {
     storage.setRaw(KEYS.tab, t);
     if (t !== 'invest') clearJournalHash();
+    setNavCollapsed(false);
+    const list = phone ? MOBILE_TABS : TABS;
     setTabState(prev => {
-      const a = TABS.findIndex(x => x.key === prev);
-      const b = TABS.findIndex(x => x.key === t);
+      const a = list.findIndex(x => x.key === prev);
+      const b = list.findIndex(x => x.key === t);
       setTabDir(b > a ? 1 : b < a ? -1 : 0);
       return t;
     });
     window.scrollTo({ top: 0 });
-  }, []);
+  }, [phone]);
 
   const { pull, handlers } = usePageGestures({
     onSwipe: dir => {
-      const next = TABS[TABS.findIndex(x => x.key === tab) + dir];
+      const list = phone ? MOBILE_TABS : TABS;
+      const next = list[list.findIndex(x => x.key === tab) + dir];
       if (next) setTab(next.key);
     },
     onPull: pullSync,
@@ -602,7 +646,7 @@ export default function App() {
 
 
   const current = TABS.find(t => t.key === tab)!;
-  const activeTabIdx = Math.max(0, TABS.findIndex(t => t.key === tab));
+  const mobileActiveIdx = Math.max(0, MOBILE_TABS.findIndex(t => t.key === tab));
   const rule = paydayRule();
   const nextShift = paydayShiftInfo(cycle.next, rule);
   const nextNote = nextShift.shifted ? ` (${ordinal(nextShift.targetDay)} is ${nextShift.rawDate.toLocaleDateString('en-GB', { weekday: 'long' })})` : '';
@@ -695,24 +739,31 @@ export default function App() {
         </div>
       </aside>
 
-      <nav className={s.bottomNav} aria-label="Main navigation">
-        <span className={s.bottomNavPill} aria-hidden="true" style={{ transform: `translateX(${activeTabIdx * 100}%)` }} />
-        {TABS.map(t => (
+      <nav className={s.bottomNav} data-collapsed={navCollapsed || undefined} aria-label="Main navigation">
+        <span className={s.bottomNavPill} aria-hidden="true" style={{ transform: `translateX(${mobileActiveIdx * 100}%)` }} />
+        {MOBILE_TABS.map(t => (
           <button
             key={t.key}
             type="button"
             className={tab === t.key ? s.bottomBtnActive : s.bottomBtn}
+            data-home={t.key === 'summary' || undefined}
             title={t.label}
             aria-label={t.label}
             aria-current={tab === t.key ? 'page' : undefined}
             onMouseEnter={() => preloadTab(t.key)}
             onFocus={() => preloadTab(t.key)}
             onClick={() => {
+              if (navCollapsed && t.key === 'summary') {
+                haptic('tick', settings.quietMode);
+                if (tab !== 'summary') setTab('summary');
+                else setNavCollapsed(false);
+                return;
+              }
               if (tab !== t.key) haptic('tick', settings.quietMode);
               setTab(t.key);
             }}
           >
-            <Icon d={t.icon} size={22} strokeWidth={tab === t.key ? 2.25 : 1.75} />
+            <Icon d={t.icon} size={24} strokeWidth={tab === t.key || (navCollapsed && t.key === 'summary') ? 2.25 : 1.75} />
           </button>
         ))}
       </nav>

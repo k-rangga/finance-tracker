@@ -39,12 +39,12 @@
 
 .bottomNav {
   position: fixed;
-  /* Floating sheer glass pill clear of rounded corners and home bar. */
-  left: max(22px, env(safe-area-inset-left));
-  right: max(22px, env(safe-area-inset-right));
+  /* Centered glass capsule that smoothly morphs into a Home orb when scrolling down. */
+  left: 50%;
+  transform: translateX(-50%);
   bottom: calc(14px + env(safe-area-inset-bottom));
-  max-width: 356px;
-  margin: 0 auto;
+  width: min(calc(100vw - 32px), 380px);
+  height: 64px;
   z-index: 30;
   background: var(--nav-glass-bg);
   border: 1px solid var(--nav-glass-border);
@@ -52,17 +52,25 @@
   box-shadow: var(--nav-glass-shadow);
   backdrop-filter: blur(8px) saturate(165%);
   -webkit-backdrop-filter: blur(8px) saturate(165%);
-  padding: 5px;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0;
+  padding: 6px;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
   display: none;
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1), padding 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: width;
+}
+.bottomNav[data-collapsed] {
+  width: 64px;
+  padding: 6px;
 }
 .bottomNavPill {
   position: absolute;
-  top: 5px;
-  bottom: 5px;
-  left: 5px;
-  width: calc((100% - 10px) / 5);
+  top: 6px;
+  bottom: 6px;
+  left: 6px;
+  width: calc((100% - 12px) / 5);
   border-radius: 999px;
   box-sizing: border-box;
   background: var(--nav-glass-pill-bg);
@@ -70,8 +78,11 @@
   box-shadow: var(--nav-glass-pill-shadow);
   pointer-events: none;
   z-index: 0;
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
   will-change: transform;
+}
+.bottomNav[data-collapsed] .bottomNavPill {
+  opacity: 0;
 }
 
 .mobileOnly {
@@ -110,7 +121,7 @@
     display: none;
   }
   .bottomNav {
-    display: grid;
+    display: flex;
   }
   .mobileOnly {
     display: inline-flex !important;
@@ -129,7 +140,7 @@
 @media (max-width: 759px) {
   .main {
     /* Room for the tab bar so the last card isn't hidden behind it. */
-    padding: 16px 16px calc(104px + env(safe-area-inset-bottom));
+    padding: 16px 16px calc(108px + env(safe-area-inset-bottom));
   }
   .content,
   .stack {
@@ -236,7 +247,10 @@
 .bottomBtn {
   position: relative;
   z-index: 1;
-  min-height: 46px;
+  flex: 1 1 20%;
+  height: 52px;
+  min-height: 52px;
+  max-width: 100%;
   border: none;
   border-radius: 999px;
   display: flex;
@@ -246,7 +260,7 @@
   background: transparent;
   padding: 0;
   min-width: 0;
-  transition: color 180ms ease, transform 120ms ease;
+  transition: flex-basis 280ms cubic-bezier(0.22, 1, 0.36, 1), max-width 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, color 180ms ease, transform 180ms ease;
 }
 .bottomBtn:active {
   transform: scale(0.92);
@@ -255,6 +269,18 @@
   composes: bottomBtn;
   color: var(--ink);
   background: transparent;
+}
+.bottomNav[data-collapsed] .bottomBtn:not([data-home]) {
+  flex: 0 0 0px;
+  max-width: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.6);
+  overflow: hidden;
+}
+.bottomNav[data-collapsed] .bottomBtn[data-home] {
+  flex: 1 0 100%;
+  color: var(--ink);
 }
 .bottomBtnActive svg {
   animation: navIconPop 260ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -2831,7 +2857,7 @@ textarea.input {
 }
 @media (max-width: 759px) {
   .invBulkBar {
-    bottom: calc(74px + env(safe-area-inset-bottom));
+    bottom: calc(88px + env(safe-area-inset-bottom));
     padding: 10px 14px;
     gap: 8px;
   }
@@ -11492,6 +11518,8 @@ button.sxTile:active:not(:disabled),
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .bottomNav,
+  .bottomBtn,
   .bottomNavPill,
   .mxMeterFill,
   .pullMascot {
