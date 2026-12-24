@@ -755,16 +755,15 @@ export default function App() {
             type="button"
             className={tab === t.key ? s.bottomBtnActive : s.bottomBtn}
             data-home={t.key === 'summary' || undefined}
-            title={t.label}
-            aria-label={t.label}
+            title={navCollapsed && t.key === 'summary' ? 'Show navigation' : t.label}
+            aria-label={navCollapsed && t.key === 'summary' ? 'Show navigation' : t.label}
             aria-current={tab === t.key ? 'page' : undefined}
             onMouseEnter={() => preloadTab(t.key)}
             onFocus={() => preloadTab(t.key)}
             onClick={() => {
-              if (navCollapsed && t.key === 'summary') {
+              if (navCollapsed) {
                 haptic('tick', settings.quietMode);
-                if (tab !== 'summary') setTab('summary');
-                else setNavCollapsed(false);
+                setNavCollapsed(false);
                 return;
               }
               if (tab !== t.key) haptic('tick', settings.quietMode);
@@ -772,9 +771,9 @@ export default function App() {
             }}
           >
             {t.key === 'summary' && (tab === 'summary' || navCollapsed) ? (
-              <HomeFilledIcon size={25} />
+              <HomeFilledIcon size={23} />
             ) : (
-              <Icon d={t.icon} size={24} strokeWidth={tab === t.key ? 2.25 : 1.8} />
+              <Icon d={t.icon} size={22} strokeWidth={tab === t.key ? 2.25 : 1.8} />
             )}
           </button>
         ))}
