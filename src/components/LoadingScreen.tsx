@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import s from '../styles/ui.module.css';
 import { Logo, type MaxieMood } from './Logo';
 import { IC, Icon } from './Icon';
-import { getBootReflections, pickBootReflection, readBootHint } from '../lib/bootHint';
+import { readBootHint } from '../lib/bootHint';
 import type { BootDestination, BootSyncState } from '../lib/data';
 import { useIsPhone } from '../lib/media';
 import { parseJournalHash } from '../screens/invest/journalRoute';
@@ -15,11 +15,10 @@ const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 const PET_MOODS: MaxieMood[] = ['happy', 'wink', 'curious', 'cozy'];
 
 /**
- * Calm, minimalistic welcome & loading screen:
- * - Single-line date and cycle eyebrow (no middle dots)
- * - Single crisp 96px circular progress ring around Maxie
- * - Greeting and tap-to-cycle reflection with a quiet counter
- * - Manual entry (Enter / Space / Enter your cycle) with Soft Lift & Dissolve exit
+ * Pure minimal welcome & loading screen:
+ * - Centered Maxie inside a hairline circular progress ring
+ * - Time-aware serif greeting
+ * - Single fixed-height slot that cross-fades from quiet status to Enter (tap anywhere to enter)
  */
 export function LoadingScreen({
   bootAt,
@@ -41,15 +40,7 @@ export function LoadingScreen({
   const hint = useMemo(() => readBootHint(), []);
   const phone = useIsPhone();
   const id = hint?.lang === 'id';
-  const ringGradId = useId();
-  const reflections = useMemo(() => getBootReflections(hint), [hint]);
-  const initialRefIdx = useMemo(() => {
-    const picked = pickBootReflection(hint);
-    const idx = reflections.indexOf(picked);
-    return idx >= 0 ? idx : 0;
-  }, [hint, reflections]);
 
-  const [refIdx, setRefIdx] = useState(initialRefIdx);
   const [hovered, setHovered] = useState(false);
   const [petCount, setPetCount] = useState(0);
   const [booping, setBooping] = useState(false);
@@ -220,55 +211,35 @@ export function LoadingScreen({
     [enteringPortal],
   );
 
-  const handleNextReflection = useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation();
-      if (enteringPortal || reflections.length <= 1) return;
-      setRefIdx(i => (i + 1) % reflections.length);
-    },
-    [reflections.length, enteringPortal],
-  );
-
-  const dateEyebrow = useMemo(
-    () =>
-      mountedAt.toLocaleDateString(id ? 'id-ID' : 'en-GB', {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'short',
-      }),
-    [mountedAt, id],
-  );
   const shortPulse = hint?.pulse ? hint.pulse.split(',')[0].trim() : '';
+  const canTapEnter = !isJournalLink && ((allReady && !!onEnter) || (ready && bootSync.phase === 'syncing' && !!onSkipSync));
 
   return (
     <div
       className={s.bootScreen}
       data-aura={aura}
+      data-ready={canTapEnter || undefined}
       data-entering={enteringPortal || undefined}
       role="status"
       aria-label={statusText}
+      onClick={() => {
+        if (allReady && onEnter && !isJournalLink) {
+          launchEnterAnimation(false, 'summary');
+        } else if (ready && bootSync.phase === 'syncing' && onSkipSync && !isJournalLink) {
+          launchEnterAnimation(true, 'summary');
+        }
+      }}
     >
       <div className={s.bootStage} data-entering={enteringPortal || undefined}>
-        <span className={s.bootEyebrow}>
-          <span>{dateEyebrow}</span>
-          {shortPulse && <span className={s.bootEyebrowSub}>{shortPulse}</span>}
-        </span>
-
         <div className={s.bootHaloWrap}>
           <svg className={s.bootRingSvg} viewBox="0 0 104 104" aria-hidden="true">
-            <defs>
-              <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="var(--clay)" />
-                <stop offset="100%" stopColor="var(--amber)" />
-              </linearGradient>
-            </defs>
             <circle cx={52} cy={52} r={RING_RADIUS} className={s.bootRingTrack} />
             <circle
               cx={52}
               cy={52}
               r={RING_RADIUS}
               className={s.bootRingArc}
-              stroke={`url(#${ringGradId})`}
+              data-ready={allReady || undefined}
               strokeDasharray={RING_CIRC}
               strokeDashoffset={ringOffset}
               transform="rotate(-90 52 52)"
@@ -284,74 +255,35 @@ export function LoadingScreen({
             onPointerLeave={() => setHovered(false)}
             onClick={handlePetMaxie}
           >
-            <Logo size={58} mood={activeMood} followCursor={!phone} celebrate={booping} />
+            <Logo size={56} mood={activeMood} followCursor={!phone} celebrate={booping} />
           </button>
         </div>
 
         <h1 className={s.bootGreeting}>{greeting}</h1>
 
-        <div className={s.bootInsight}>
-          {!hint?.quiet && (
-            <button
-              type="button"
-              className={s.bootReflectionBtn}
-              onClick={handleNextReflection}
-              title={id ? 'Ketuk untuk melihat catatan lain' : 'Tap for another reflection'}
-            >
-              <span key={refIdx} className={s.bootReflection}>
-                {reflections[refIdx]}
-              </span>
-              {reflections.length > 1 && (
-                <span className={s.bootReflectionHint}>
-                  {refIdx + 1} / {reflections.length}
-                </span>
-              )}
-            </button>
-          )}
-        </div>
-
         <div className={s.bootFooter}>
           {!allReady ? (
-            <div key="loading" className={s.bootStatusSlot}>
-              <span className={s.bootStatus}>{statusText}</span>
-              {ready && bootSync.phase === 'syncing' && onSkipSync && (
-                <button
-                  type="button"
-                  className={s.bootActionGhost}
-                  onClick={e => {
-                    e.stopPropagation();
-                    launchEnterAnimation(true, 'summary');
-                  }}
-                >
-                  {id ? 'Masuk sekarang' : 'Enter now'}
-                </button>
-              )}
-            </div>
+            <span key="loading" className={s.bootStatus}>
+              {bootSync.phase === 'syncing'
+                ? id
+                  ? 'Menyinkronkan struk…'
+                  : 'Syncing receipts…'
+                : shortPulse || statusText}
+            </span>
           ) : (
             onEnter && !isJournalLink && (
-              <div key="ready" className={s.bootReadySlot}>
-                <button
-                  type="button"
-                  className={s.bootEnterBtn}
-                  onClick={e => {
-                    e.stopPropagation();
-                    launchEnterAnimation(false, 'summary');
-                  }}
-                >
-                  <span>{id ? 'Masuk ke siklusmu' : 'Enter your cycle'}</span>
-                  <Icon d={IC.arrowRight} size={14} strokeWidth={1.9} />
-                </button>
-                <button
-                  type="button"
-                  className={s.bootShortcutBtn}
-                  onClick={e => {
-                    e.stopPropagation();
-                    launchEnterAnimation(false, 'chat');
-                  }}
-                >
-                  {id ? 'Tanya Maxie' : 'Ask Maxie'}
-                </button>
-              </div>
+              <button
+                key="ready"
+                type="button"
+                className={s.bootEnterBtn}
+                onClick={e => {
+                  e.stopPropagation();
+                  launchEnterAnimation(false, 'summary');
+                }}
+              >
+                <span>{id ? 'Masuk' : 'Enter'}</span>
+                <Icon d={IC.arrowRight} size={13} strokeWidth={1.85} />
+              </button>
             )
           )}
         </div>

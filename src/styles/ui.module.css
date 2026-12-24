@@ -16530,9 +16530,12 @@ button.sumPulsePill:hover {
   background-color: var(--bg);
   background-image: radial-gradient(
     360px circle at 50% 50%,
-    color-mix(in srgb, var(--aura) 6%, transparent),
+    color-mix(in srgb, var(--aura) 5%, transparent),
     transparent 72%
   );
+}
+.bootScreen[data-ready] {
+  cursor: pointer;
 }
 .bootScreen[data-aura='good'] {
   --aura: var(--good);
@@ -16546,12 +16549,12 @@ button.sumPulsePill:hover {
 .bootStage {
   position: relative;
   z-index: 1;
-  width: min(100%, 380px);
+  width: min(100%, 340px);
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 14px;
+  gap: 20px;
   animation: bootStageIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 @keyframes bootStageIn {
@@ -16620,13 +16623,13 @@ button.sumPulsePill:hover {
 }
 .bootGreeting {
   font-family: var(--font-serif);
-  font-size: clamp(28px, 5vw, 32px);
+  font-size: clamp(26px, 5vw, 31px);
   font-weight: 400;
   font-optical-sizing: auto;
   line-height: 1.15;
   letter-spacing: -0.015em;
   color: var(--ink);
-  margin: 4px 0 0;
+  margin: 0;
   text-wrap: balance;
 }
 .bootInsight {
@@ -16659,10 +16662,11 @@ button.sumPulsePill:hover {
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 .bootStatus {
-  font-size: 11.5px;
-  letter-spacing: 0.03em;
+  font-size: 12px;
+  letter-spacing: 0.04em;
   color: var(--text-muted);
-  opacity: 0.8;
+  opacity: 0.78;
+  animation: bootFadeIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .bootReflectionBtn {
   border: none;
@@ -16703,14 +16707,19 @@ button.sumPulsePill:hover {
 }
 .bootRingTrack {
   fill: none;
-  stroke: color-mix(in srgb, var(--border) 80%, transparent);
-  stroke-width: 2;
+  stroke: color-mix(in srgb, var(--border) 70%, transparent);
+  stroke-width: 1.5;
 }
 .bootRingArc {
   fill: none;
-  stroke-width: 2;
+  stroke: var(--clay);
+  stroke-width: 1.5;
   stroke-linecap: round;
-  transition: stroke-dashoffset 480ms cubic-bezier(0.22, 1, 0.36, 1);
+  opacity: 0.9;
+  transition: stroke-dashoffset 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 420ms ease;
+}
+.bootRingArc[data-ready] {
+  opacity: 0.32;
 }
 
 /* ---- Calm Soft Lift & Dissolve entry transition ---- */
@@ -16730,13 +16739,12 @@ button.sumPulsePill:hover {
   to { opacity: 0; transform: translate3d(0, -12px, 0); }
 }
 .bootFooter {
-  height: 84px;
+  height: 44px;
   width: 100%;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  margin-top: 4px;
+  margin-top: 2px;
 }
 .bootStatusSlot,
 .bootReadySlot {
@@ -16756,17 +16764,18 @@ button.sumPulsePill:hover {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 40px;
-  padding: 0 22px;
+  height: 38px;
+  padding: 0 20px;
   border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  background: color-mix(in srgb, var(--surface) 45%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 80%, transparent);
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
   color: var(--text-soft);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+  animation: bootFadeIn 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
   transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease, transform 160ms ease;
 }
 .bootEnterBtn:hover {
@@ -16853,25 +16862,13 @@ button.sumPulsePill:hover {
     padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
   }
   .bootStage {
-    gap: 12px;
-  }
-  .bootInsight {
-    height: 58px;
+    gap: 18px;
   }
   .bootFooter {
-    height: 82px;
-  }
-  .bootEyebrow {
-    font-size: 10px;
-    letter-spacing: 0.14em;
-    gap: 10px;
+    height: 42px;
   }
   .bootGreeting {
-    font-size: clamp(24px, 6.8vw, 28px);
-  }
-  .bootReflection {
-    font-size: 15px;
-    line-height: 1.45;
+    font-size: clamp(24px, 6.5vw, 28px);
   }
   .bootSteam {
     animation: none;
@@ -16880,11 +16877,9 @@ button.sumPulsePill:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .bootStage,
-  .bootReflection,
-  .bootSteam,
+  .bootStatus,
+  .bootEnterBtn,
   .bootHaloBtn[data-boop],
-  .bootStatusSlot,
-  .bootReadySlot,
   .bootStage[data-entering] {
     animation: none;
   }
