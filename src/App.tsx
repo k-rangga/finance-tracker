@@ -99,6 +99,14 @@ const MOBILE_TABS: { key: Tab; label: string; short: string; icon: string }[] = 
   TABS[4],
 ];
 
+function HomeFilledIcon({ size = 25 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false" style={{ flex: 'none' }}>
+      <path d="M12 2.6 3 9.7V20a2 2 0 0 0 2 2h4.5v-6.5a2.5 2.5 0 0 1 5 0V22H19a2 2 0 0 0 2-2V9.7L12 2.6Z" />
+    </svg>
+  );
+}
+
 export default function App() {
   const [collapsed, setCollapsed] = useState(() => storage.getRaw(KEYS.nav) === 'mini');
   const [tab, setTabState] = useState<Tab>(() => {
@@ -763,7 +771,11 @@ export default function App() {
               setTab(t.key);
             }}
           >
-            <Icon d={t.icon} size={24} strokeWidth={tab === t.key || (navCollapsed && t.key === 'summary') ? 2.25 : 1.75} />
+            {t.key === 'summary' && (tab === 'summary' || navCollapsed) ? (
+              <HomeFilledIcon size={25} />
+            ) : (
+              <Icon d={t.icon} size={24} strokeWidth={tab === t.key ? 2.25 : 1.8} />
+            )}
           </button>
         ))}
       </nav>
