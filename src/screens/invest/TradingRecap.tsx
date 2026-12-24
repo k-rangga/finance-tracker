@@ -4,6 +4,7 @@ import { IC, Icon } from '../../components/Icon';
 import { Select } from '../../components/Select';
 import { dayMonth, fmtPct } from '../../lib/format';
 import type { JournalEntry } from '../../lib/journal';
+import { useIsPhone } from '../../lib/media';
 import { TIMEFRAMES, usd, type PerpNote } from '../../lib/perps';
 import { C, plInk } from '../../lib/tokens';
 import { nat, type Trade } from './model';
@@ -33,6 +34,8 @@ export function RecapHeaderCard({
   onSetInitialCapital,
   onChangeRiskPct,
   fmtMoney,
+  reviewCount = 0,
+  onOpenReview,
 }: {
   source: Source;
   summary: RecapSummary;
@@ -41,7 +44,11 @@ export function RecapHeaderCard({
   onSetInitialCapital?: (v: number | undefined) => void;
   onChangeRiskPct: (pct: number) => void;
   fmtMoney: (v: number, signed?: boolean) => string;
+  reviewCount?: number;
+  onOpenReview?: () => void;
 }) {
+  const phone = useIsPhone();
+  const [expanded, setExpanded] = useState(false);
   const [editingInit, setEditingInit] = useState(false);
   const [initInput, setInitInput] = useState('');
   const [customRisk, setCustomRisk] = useState('');
@@ -69,8 +76,68 @@ export function RecapHeaderCard({
   };
 
   return (
-    <section className={s.rcCard} aria-label="Trading recap">
-      <div className={s.rcKpiGrid}>
+    <section className={`${s.rcCard}${phone ? ' ' + s.rcCardMobile : ''}`} aria-label="Trading recap">
+      {phone && (
+        <div className={s.rcMobStrip}>
+          <div className={s.rcMobTop}>
+            <div className={s.rcMobStats}>
+              <div className={s.rcMobStat}>
+                <span className={s.rcMobStatLbl}>Portfolio</span>
+                <span className={s.rcMobStatVal}>
+                  {fmtMoney(summary.currentValue)}
+                  {summary.returnPct != null && (
+                    <span className={s.rcKpiDelta} style={{ color: plInk(summary.returnPct) }}>
+                      {fmtPct(summary.returnPct)}
+                    </span>
+                  )}
+                </span>
+              </div>
+              <div className={s.rcMobStat}>
+                <span className={s.rcMobStatLbl}>Net P/L</span>
+                <span className={s.rcMobStatVal} style={{ color: plInk(summary.totalPnl) }}>
+                  {fmtMoney(summary.totalPnl, true)}
+                </span>
+              </div>
+            </div>
+            <div className={s.rcMobActions}>
+              {reviewCount > 0 && onOpenReview && (
+                <button type="button" className={s.txMobileSortBtn} onClick={onOpenReview}>
+                  Review {reviewCount}
+                </button>
+              )}
+              <button
+                type="button"
+                className={s.rcMobToggle}
+                aria-expanded={expanded}
+                onClick={() => setExpanded(v => !v)}
+              >
+                <span>Stats</span>
+                <Icon
+                  d={IC.chevDown}
+                  size={14}
+                  color={C.textMuted}
+                  style={{ transform: expanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease' }}
+                />
+              </button>
+            </div>
+          </div>
+          <div className={s.rcMobMeta}>
+            <span>
+              <span className={s.rcWin}>{summary.wins}W</span>{' '}
+              <span className={s.rcLoss}>{summary.losses}L</span>{' '}
+              <span className={s.rcBe}>{summary.breakeven}BE</span>
+            </span>
+            {summary.winRate != null && <span>{summary.winRate.toFixed(0)}% win</span>}
+            <span>
+              Risk {summary.nextRiskPct}%
+              {summary.nextRiskValue > 0 ? ` (${fmtMoney(summary.nextRiskValue)})` : ''}
+            </span>
+          </div>
+        </div>
+      )}
+      {(!phone || expanded) && (
+        <>
+          <div className={s.rcKpiGrid}>
         <div className={s.rcKpiCell}>
           <span className={s.rcKpiLabel}>Portfolio</span>
           <span className={s.rcKpiValue}>
@@ -274,6 +341,8 @@ export function RecapHeaderCard({
           </div>
         </div>
       )}
+        </>
+      )}
     </section>
   );
 }
@@ -306,6 +375,7 @@ export function TradingLedger({
   onJournalTrade: (t: AnyTrade) => void;
   onLinkTradeToExisting: (t: AnyTrade) => void;
 }) {
+  const phone = useIsPhone();
   const [weekFilter, setWeekFilter] = useState<string>('all');
   const [openKey, setOpenKey] = useState<string | null>(null);
 
@@ -384,7 +454,7 @@ export function TradingLedger({
             />
           )}
         </div>
-        {rows.length > 0 && (
+        {!phone && rows.length > 0 && (
           <button type="button" className={s.textBtnSm} onClick={downloadCsv} title="Export recap CSV">
             Export CSV
           </button>
@@ -393,6 +463,33 @@ export function TradingLedger({
 
       {visible.length === 0 ? (
         <div style={{ padding: '36px 20px', textAlign: 'center', fontSize: 14, color: C.textMuted }}>No trades match.</div>
+      ) : phone ? (
+        <div className={s.rcMobList}>
+          {visible.map(r => {
+            const isOpen = openKey === r.trade.key;
+            const linked = entriesByTradeKey.get(r.trade.key) ?? [];
+            const isShort = r.trade.side === 'Short';
+            return (
+              <MobileLedgerRowGroup
+                key={r.trade.key}
+                r={r}
+                isOpen={isOpen}
+                isShort={isShort}
+                linked={linked}
+                hl={hl}
+                fmtMoney={fmtMoney}
+                fmtPx={v => fmtPx(v, r)}
+                manualMeta={r.trade.manual ? manualMeta[r.trade.manual.id] : undefined}
+                onToggle={() => setOpenKey(isOpen ? null : r.trade.key)}
+                onSaveManualMeta={onSaveManualMeta}
+                onEditManual={onEditManual}
+                onOpenJournalEntry={onOpenJournalEntry}
+                onJournalTrade={onJournalTrade}
+                onLinkTradeToExisting={onLinkTradeToExisting}
+              />
+            );
+          })}
+        </div>
       ) : (
         <div className={s.rcTableWrap}>
           <table className={s.rcTable}>
@@ -439,6 +536,145 @@ export function TradingLedger({
         </div>
       )}
     </section>
+  );
+}
+
+function MobileLedgerRowGroup({
+  r,
+  isOpen,
+  isShort,
+  linked,
+  hl,
+  fmtMoney,
+  fmtPx,
+  manualMeta,
+  onToggle,
+  onSaveManualMeta,
+  onEditManual,
+  onOpenJournalEntry,
+  onJournalTrade,
+  onLinkTradeToExisting,
+}: {
+  r: RecapRow;
+  isOpen: boolean;
+  isShort: boolean;
+  linked: JournalEntry[];
+  hl: Perps;
+  fmtMoney: (v: number, signed?: boolean) => string;
+  fmtPx: (v: number | null) => string;
+  manualMeta?: ManualTradeMeta;
+  onToggle: () => void;
+  onSaveManualMeta: (tradeId: string, patch: ManualTradeMeta) => void;
+  onEditManual: (t: Trade) => void;
+  onOpenJournalEntry: (entryId: string) => void;
+  onJournalTrade: (t: AnyTrade) => void;
+  onLinkTradeToExisting: (t: AnyTrade) => void;
+}) {
+  const { outcome } = r;
+  const effText =
+    r.effectiveLeverage != null && r.effectiveLeverage >= 0.1
+      ? `${r.effectiveLeverage >= 10 ? Math.round(r.effectiveLeverage) : r.effectiveLeverage.toFixed(1)}x eff`
+      : '';
+  const sizeLabel =
+    r.marginUsed != null && r.marginUsed > 0 && r.leverage != null && r.leverage > 1.05
+      ? `${fmtMoney(r.marginUsed)} used`
+      : r.notionalValue > 0
+        ? fmtMoney(r.notionalValue)
+        : fmtNum(r.positionSize);
+  const levLabel =
+    r.leverage != null && r.leverage >= 0.1
+      ? r.leverageSource === 'exact'
+        ? `${Math.round(r.leverage * 10) / 10}x`
+        : r.leverageSource === 'coin'
+          ? `~${Math.round(r.leverage * 10) / 10}x`
+          : `~${r.leverage >= 10 ? Math.round(r.leverage) : r.leverage.toFixed(1)}x`
+      : '';
+  return (
+    <div className={s.rcMobItem}>
+      <div className={s.rcMobRow} data-open={isOpen || undefined} data-live={outcome === 'OPEN' || undefined} onClick={onToggle}>
+        <div className={s.rcMobRowTop}>
+          <div className={s.rcMobRowLeft}>
+            <span className={s.rcMobAsset}>{r.trade.name}</span>
+            <span className={s.rcSideBadge} data-side={r.trade.side}>
+              {isShort ? 'S' : 'L'}
+            </span>
+            {levLabel && <span className={s.rcLevTag}>{levLabel}</span>}
+            {r.setup && <span className={s.rcMobSetup}>{r.setup}</span>}
+          </div>
+          <div className={s.rcMobRowRight}>
+            <span className={s.rcMobPnl} style={{ color: r.outcome === 'OPEN' && r.pnl === 0 ? C.textMuted : plInk(r.pnl) }}>
+              {r.outcome === 'OPEN' && r.pnl === 0 ? '—' : fmtMoney(r.pnl, true)}
+            </span>
+            <span className={s.rcOutcome} data-outcome={outcome}>
+              {outcome === 'BE' ? 'BE' : r.rr != null ? fmtRVal(r.rr) : outcome === 'OPEN' ? 'Open' : outcome}
+            </span>
+          </div>
+        </div>
+        <div className={s.rcMobRowSub}>
+          <div className={s.rcMobRowLeft}>
+            <span className={s.rcMobSubText}>
+              #{r.nr} {dayMonth(r.trade.opened)}
+            </span>
+            <span className={s.rcMobSubText}>
+              {fmtPx(r.entryPrice)} → {r.exitPrice != null ? fmtPx(r.exitPrice) : r.markPrice != null ? fmtPx(r.markPrice) : 'Live'}
+            </span>
+          </div>
+          <div className={s.rcMobRowRight}>
+            {r.profitPct != null && (
+              <span className={s.rcMobSubText} style={{ color: plInk(r.profitPct) }}>
+                {fmtSignedPct(r.profitPct)}
+              </span>
+            )}
+            <span className={s.rcMobSubText}>{sizeLabel}</span>
+            {r.stopSet && <span className={s.rcPlanFlag} data-on="true">SL</span>}
+            {r.targetSet && <span className={s.rcPlanFlag} data-on="true">TP</span>}
+            {linked.length > 0 && <Icon d={IC.book} size={12} color={C.clayInk} />}
+          </div>
+        </div>
+      </div>
+      {isOpen && (
+        <div className={s.rcMobDrawer}>
+          {r.trade.perp ? (
+            <PerpLedgerEditor
+              key={r.trade.perp.id}
+              id={r.trade.perp.id}
+              note={hl.notes[r.trade.perp.id]}
+              fallbackLev={r.leverageSource === 'coin' ? r.leverage : null}
+              onSave={n => hl.saveNote(r.trade.perp!.id, n)}
+            />
+          ) : r.trade.manual ? (
+            <ManualLedgerEditor
+              trade={r.trade.manual}
+              meta={manualMeta}
+              onSaveMeta={patch => onSaveManualMeta(r.trade.manual!.id, patch)}
+              onEdit={() => onEditManual(r.trade.manual!)}
+            />
+          ) : null}
+          <div className={s.rcDrawerLinks}>
+            {linked.length > 0 && (
+              <button type="button" className={s.textBtnSm} style={{ padding: 0 }} onClick={() => onOpenJournalEntry(linked[0].id)}>
+                <Icon d={IC.book} size={13} /> {linked[0].title || 'Open journal'}
+              </button>
+            )}
+            <button type="button" className={s.textBtnSm} style={{ padding: 0 }} onClick={() => onJournalTrade(r.trade)}>
+              <Icon d={IC.edit} size={13} /> Write in Journal
+            </button>
+            <button type="button" className={s.textBtnSm} style={{ padding: 0 }} onClick={() => onLinkTradeToExisting(r.trade)}>
+              <Icon d={IC.link} size={13} /> Link to existing
+            </button>
+            {r.trade.perp && (
+              <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '4px 10px', fontSize: 11.5, color: C.textMuted, fontVariantNumeric: 'tabular-nums', width: '100%' }}>
+                <span>{fmtNum(r.positionSize)} {r.trade.name}</span>
+                {effText && <span>{effText}</span>}
+                {r.liquidationPx != null && <span>Liq {fmtPx(r.liquidationPx)}</span>}
+                <span>Fees {usd(r.trade.perp.fees)}</span>
+                <span>Funding {usd(r.trade.perp.funding, true)}</span>
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

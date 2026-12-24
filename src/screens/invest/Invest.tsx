@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { useData } from '../../lib/data';
 import { fmtFull, fmtShort, toISO } from '../../lib/format';
+import { useSwipeDown } from '../../lib/gestures';
+import { useIsPhone } from '../../lib/media';
 import { useSettings } from '../../lib/settings';
 import type { Cycle } from '../../lib/cycle';
 import type { Budget } from '../../lib/budget';
@@ -30,7 +33,7 @@ import { PriceModal } from './PriceModal';
 import { EntryModal } from './EntryModal';
 import { ConnectWallet, usePerps } from './Perps';
 import { allTrades, needsReview, type AnyTrade, type Source } from './trades';
-import { buildRecapRows, summarizeRecap, type ManualTradeMeta } from './recap';
+import { buildRecapRows, exportRecapCsv, summarizeRecap, type ManualTradeMeta } from './recap';
 import { RecapHeaderCard, TradingLedger } from './TradingRecap';
 import { buildEntriesByTradeKey, summarizeLinkedTrades } from './tradeJournal';
 import { AttachToJournalModal } from './TradeLinkPicker';
@@ -53,6 +56,8 @@ const WORLDS: [Source, string][] = [
   ['manual', 'Stocks & crypto'],
   ['perp', 'Perps'],
 ];
+const STATUS_LABELS: Record<Status, string> = { all: 'All', open: 'Open', closed: 'Closed' };
+const PERIOD_LABELS: Record<Period, string> = { all: 'All time', year: 'This year', '30': 'Last 30 days', '7': 'Last 7 days' };
 
 /** Google Finance prices are refreshed on open when older than this. */
 const QUOTE_MAX_AGE_MS = 30 * 60 * 1000;
@@ -143,9 +148,24 @@ export function Invest({
       window.removeEventListener('hashchange', onNav);
     };
   }, []);
+  const phone = useIsPhone();
   const [status, setStatus] = useState<Status>('all');
   const [period, setPeriod] = useState<Period>('all');
   const [q, setQ] = useState('');
+  const [tradeSearchOpen, setTradeSearchOpen] = useState(false);
+  const [tradeFilterOpen, setTradeFilterOpen] = useState(false);
+  const tradeSearchRef = useRef<HTMLInputElement>(null);
+  const tradeFilterSwipe = useSwipeDown(() => setTradeFilterOpen(false));
+  useEffect(() => {
+    if (phone && tradeSearchOpen) tradeSearchRef.current?.focus();
+  }, [phone, tradeSearchOpen]);
+  useEffect(() => {
+    if (!tradeFilterOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setTradeFilterOpen(false);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [tradeFilterOpen]);
+  const mobileTradeSearchVisible = phone && (tradeSearchOpen || q.length > 0);
   /** The quick review's queue, fixed when it opens so reviewed trades don't shift it. */
   const [reviewing, setReviewing] = useState<AnyTrade[] | null>(null);
   const { dF, dS } = useInvestFmt();
@@ -466,6 +486,26 @@ export function Invest({
     [settings.manualTradeMeta, update],
   );
 
+  const activeTradeFilterCount = (status !== 'all' ? 1 : 0) + (period !== 'all' ? 1 : 0) + (unjournaledOnly ? 1 : 0);
+  const clearTradeFilters = () => {
+    setStatus('all');
+    setPeriod('all');
+    setUnjournaledOnly(false);
+    setQ('');
+    setTradeSearchOpen(false);
+  };
+  const downloadRecapCsv = () => {
+    if (recapBundle.rows.length === 0) return;
+    const csv = exportRecapCsv(recapBundle.rows);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `maxie-${world}-recap-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   return (
     <div className={s.fadeReveal} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Current portfolio & daily history, account trades, editorial journal, and insights. */}
@@ -624,16 +664,18 @@ export function Invest({
             </div>
           ) : (
             <>
-              <div className={s.invPortStatus}>
-                <span style={{ color: hl.error && activePerpOnly ? C.redInk : px.stale && !activePerpOnly ? C.amberInk : undefined }}>
-                  {status_}
-                </span>
-                {!activePerpOnly && (
-                  <button type="button" className={s.linkBtn} style={{ fontSize: 12.5 }} onClick={() => setPxOpen(true)}>
-                    Enter prices
-                  </button>
-                )}
-              </div>
+              {(!phone || (hl.error && activePerpOnly) || (!activePerpOnly && px.stale)) && (
+                <div className={s.invPortStatus}>
+                  <span style={{ color: hl.error && activePerpOnly ? C.redInk : px.stale && !activePerpOnly ? C.amberInk : undefined }}>
+                    {status_}
+                  </span>
+                  {!activePerpOnly && (
+                    <button type="button" className={s.linkBtn} style={{ fontSize: 12.5 }} onClick={() => setPxOpen(true)}>
+                      Enter prices
+                    </button>
+                  )}
+                </div>
+              )}
               {!(activePerpOnly && hl.state && !hl.state.address) && (
                 <RecapHeaderCard
                   source={world}
@@ -642,13 +684,312 @@ export function Invest({
                   onSetInitialCapital={activePerpOnly ? v => update({ perpInitialCapital: v }) : undefined}
                   onChangeRiskPct={pct => update(activePerpOnly ? { perpDefaultRiskPct: pct } : { manualDefaultRiskPct: pct })}
                   fmtMoney={activePerpOnly ? usd : dS}
+                  reviewCount={toReview.length}
+                  onOpenReview={toReview.length > 0 ? () => setReviewing(toReview) : undefined}
                 />
               )}
             </>
           )}
 
-          {/* One filter bar: account scope, open or closed, period, search, and review. */}
-          <div className={s.invFilters} data-own-gestures>
+          {/* One filter bar: compact single-row mobile toolbar + bottom sheet, full inline bar on desktop. */}
+          {view === 'trades' && phone ? (
+            <div className={s.invMobToolbar} data-own-gestures>
+              <div className={s.invMobToolbarRow}>
+                <div className={s.sxMiniSeg} role="group" aria-label="Account">
+                  {WORLDS.map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={world === k}
+                      onClick={() => {
+                        setWorld(k);
+                        setQ('');
+                      }}
+                    >
+                      {k === 'manual' ? 'Stocks' : label}
+                    </button>
+                  ))}
+                </div>
+                <div className={s.mxViewSeg} role="tablist" aria-label="Trades display">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tradeView === 'list'}
+                    aria-pressed={tradeView === 'list'}
+                    aria-label="List view"
+                    title="List view"
+                    onClick={() => setTradeView('list')}
+                  >
+                    <Icon d={IC.list} size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tradeView === 'ledger'}
+                    aria-pressed={tradeView === 'ledger'}
+                    aria-label="Ledger view"
+                    title="Ledger view"
+                    onClick={() => setTradeView('ledger')}
+                  >
+                    <Icon d={IC.summary} size={15} />
+                  </button>
+                </div>
+                <div className={s.mxRightIcons}>
+                  <button
+                    type="button"
+                    className={`${s.mxTbtn} ${s.mxTbtnIcon}`}
+                    data-active={mobileTradeSearchVisible || undefined}
+                    aria-label={mobileTradeSearchVisible ? 'Close search' : 'Search trades'}
+                    aria-expanded={mobileTradeSearchVisible}
+                    title="Search trades"
+                    onClick={() => {
+                      if (mobileTradeSearchVisible) {
+                        setTradeSearchOpen(false);
+                        if (q) setQ('');
+                      } else {
+                        setTradeFilterOpen(false);
+                        setTradeSearchOpen(true);
+                      }
+                    }}
+                  >
+                    <Icon d={IC.search} size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`${s.mxTbtn} ${activeTradeFilterCount > 0 ? s.mxTbtnCompact : s.mxTbtnIcon}`}
+                    data-open={tradeFilterOpen || undefined}
+                    data-active={activeTradeFilterCount > 0 || undefined}
+                    aria-haspopup="dialog"
+                    aria-expanded={tradeFilterOpen}
+                    aria-label={activeTradeFilterCount > 0 ? `Filter trades (${activeTradeFilterCount} active)` : 'Filter trades'}
+                    title="Filter trades"
+                    onClick={() => setTradeFilterOpen(v => !v)}
+                  >
+                    <Icon d={IC.filter} size={15} />
+                    {activeTradeFilterCount > 0 && <span className={s.mxCount}>{activeTradeFilterCount}</span>}
+                  </button>
+                </div>
+              </div>
+              {mobileTradeSearchVisible && (
+                <label className={s.mxSearch} style={{ width: '100%', maxWidth: 'none' }}>
+                  <Icon d={IC.search} size={15} />
+                  <input
+                    ref={tradeSearchRef}
+                    type="search"
+                    value={q}
+                    onChange={e => setQ(e.target.value)}
+                    placeholder={perps ? 'Search BTC, HYPE…' : 'Search BBCA, NVDA…'}
+                    aria-label="Search trades"
+                  />
+                  <button
+                    type="button"
+                    className={s.mxSearchClear}
+                    aria-label={q ? 'Clear search' : 'Close search'}
+                    onClick={() => {
+                      if (q) {
+                        setQ('');
+                        tradeSearchRef.current?.focus();
+                      } else {
+                        setTradeSearchOpen(false);
+                      }
+                    }}
+                  >
+                    <Icon d={IC.close} size={14} />
+                  </button>
+                </label>
+              )}
+              {(activeTradeFilterCount > 0 || selectMode) && (
+                <div className={s.txActiveBar} role="region" aria-label="Active trade filters">
+                  {status !== 'all' && (
+                    <span className={s.txActiveTag}>
+                      <button type="button" className={s.txActiveTagBtn} onClick={() => setTradeFilterOpen(true)}>
+                        {STATUS_LABELS[status]}
+                      </button>
+                      <button type="button" className={s.txActiveTagX} aria-label="Reset status filter" onClick={() => setStatus('all')}>
+                        <Icon d={IC.close} size={12} />
+                      </button>
+                    </span>
+                  )}
+                  {period !== 'all' && (
+                    <span className={s.txActiveTag}>
+                      <button type="button" className={s.txActiveTagBtn} onClick={() => setTradeFilterOpen(true)}>
+                        {PERIOD_LABELS[period]}
+                      </button>
+                      <button type="button" className={s.txActiveTagX} aria-label="Reset period filter" onClick={() => setPeriod('all')}>
+                        <Icon d={IC.close} size={12} />
+                      </button>
+                    </span>
+                  )}
+                  {unjournaledOnly && (
+                    <span className={s.txActiveTag}>
+                      <button type="button" className={s.txActiveTagBtn} onClick={() => setTradeFilterOpen(true)}>
+                        Unjournaled
+                      </button>
+                      <button type="button" className={s.txActiveTagX} aria-label="Remove unjournaled filter" onClick={() => setUnjournaledOnly(false)}>
+                        <Icon d={IC.close} size={12} />
+                      </button>
+                    </span>
+                  )}
+                  {selectMode && (
+                    <span className={s.txActiveTag}>
+                      <button type="button" className={s.txActiveTagBtn} onClick={clearTradeSelection}>
+                        Select mode
+                      </button>
+                      <button type="button" className={s.txActiveTagX} aria-label="Exit select mode" onClick={clearTradeSelection}>
+                        <Icon d={IC.close} size={12} />
+                      </button>
+                    </span>
+                  )}
+                  <button type="button" className={s.mxLinkBtn} onClick={() => { clearTradeFilters(); clearTradeSelection(); }}>
+                    Clear all
+                  </button>
+                </div>
+              )}
+              {tradeFilterOpen &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                  <>
+                    <div className={s.sheetBackdrop} onClick={() => setTradeFilterOpen(false)} aria-hidden="true" />
+                    <div
+                      className={`${s.mxPop} ${s.mxPopFilter}`}
+                      role="dialog"
+                      aria-label="Filter trades"
+                      style={tradeFilterSwipe.style}
+                      {...tradeFilterSwipe.handlers}
+                    >
+                      <div className={s.sheetGrab} aria-hidden="true" />
+                      <div className={s.mxPopHead}>
+                        <span className={s.mxPopTitle}>Filters</span>
+                        <button type="button" className={`${s.iconBtnSm} ${s.mobileOnly}`} aria-label="Close filters" onClick={() => setTradeFilterOpen(false)}>
+                          <Icon d={IC.close} size={16} />
+                        </button>
+                      </div>
+                      <div className={s.txFilterBody}>
+                        <div className={s.txFilterField}>
+                          <span className={s.txFilterLabel}>Status</span>
+                          <div className={s.txTypeSeg3} role="group" aria-label="Open or closed">
+                            {(['all', 'open', 'closed'] as Status[]).map(k => (
+                              <button
+                                key={k}
+                                type="button"
+                                className={s.txTypeBtn}
+                                aria-pressed={status === k}
+                                onClick={() => setStatus(k)}
+                              >
+                                {STATUS_LABELS[k]}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className={s.txFilterField}>
+                          <span className={s.txFilterLabel}>Period</span>
+                          <div className={s.txChipGrid} role="group" aria-label="Period">
+                            {(['all', 'year', '30', '7'] as Period[]).map(k => (
+                              <button
+                                key={k}
+                                type="button"
+                                className={s.txChipBtn}
+                                aria-pressed={period === k}
+                                onClick={() => setPeriod(k)}
+                              >
+                                {PERIOD_LABELS[k]}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        {(unjournaledCount > 0 || shown.length > 0) && (
+                          <div className={s.txFilterField}>
+                            <span className={s.txFilterLabel}>Quick options</span>
+                            <div className={s.txQuickRow}>
+                              {unjournaledCount > 0 && (
+                                <button
+                                  type="button"
+                                  className={s.txChipBtn}
+                                  aria-pressed={unjournaledOnly}
+                                  onClick={() => setUnjournaledOnly(v => !v)}
+                                >
+                                  <span>Unjournaled</span>
+                                  <span className={s.txChipCount}>{unjournaledCount}</span>
+                                </button>
+                              )}
+                              {shown.length > 0 && (
+                                <button
+                                  type="button"
+                                  className={s.txChipBtn}
+                                  aria-pressed={selectMode || selectedTradeKeys.size > 0}
+                                  onClick={() => {
+                                    if (selectMode || selectedTradeKeys.size > 0) clearTradeSelection();
+                                    else setSelectMode(true);
+                                    setTradeFilterOpen(false);
+                                  }}
+                                >
+                                  <span>{selectMode || selectedTradeKeys.size > 0 ? 'Done selecting' : 'Select to journal'}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                        {(toReview.length > 0 || !activePerpOnly || recapBundle.rows.length > 0) && (
+                          <div className={s.txFilterDivider} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            {toReview.length > 0 && (
+                              <button
+                                type="button"
+                                className={s.txSheetAction}
+                                onClick={() => {
+                                  setTradeFilterOpen(false);
+                                  setReviewing(toReview);
+                                }}
+                              >
+                                <span className={s.badgeDot} style={{ background: C.amber }} aria-hidden="true" />
+                                <span>Review {toReview.length} {toReview.length === 1 ? 'trade' : 'trades'}</span>
+                              </button>
+                            )}
+                            {!activePerpOnly && (
+                              <button
+                                type="button"
+                                className={s.txSheetAction}
+                                onClick={() => {
+                                  setTradeFilterOpen(false);
+                                  setPxOpen(true);
+                                }}
+                              >
+                                <Icon d={IC.edit} size={15} />
+                                <span>Enter manual prices</span>
+                              </button>
+                            )}
+                            {recapBundle.rows.length > 0 && (
+                              <button
+                                type="button"
+                                className={s.txSheetAction}
+                                onClick={() => {
+                                  downloadRecapCsv();
+                                  setTradeFilterOpen(false);
+                                }}
+                              >
+                                <Icon d={IC.download} size={15} />
+                                <span>Export {recapBundle.rows.length} {recapBundle.rows.length === 1 ? 'trade' : 'trades'} to CSV</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <div className={s.txFilterFoot}>
+                        {activeTradeFilterCount > 0 && (
+                          <button type="button" className={s.btnOutlineSm} onClick={clearTradeFilters}>
+                            Reset
+                          </button>
+                        )}
+                        <button type="button" className={`${s.btnPrimary} ${s.txFilterApply}`} onClick={() => setTradeFilterOpen(false)}>
+                          Show {shown.length} {shown.length === 1 ? 'trade' : 'trades'}
+                        </button>
+                      </div>
+                    </div>
+                  </>,
+                  document.body,
+                )}
+            </div>
+          ) : (
+            <div className={s.invFilters} data-own-gestures>
             {view === 'insights' && (
               <div className={s.sxMiniSeg} role="group" aria-label="Account scope">
                 <button type="button" aria-pressed={insightsScope === 'all'} onClick={() => setInsightsScope('all')}>
@@ -772,7 +1113,8 @@ export function Invest({
                 )}
               </>
             )}
-          </div>
+            </div>
+          )}
 
           {activePerpOnly && hl.state && !hl.state.address ? (
             <ConnectWallet hl={hl} />

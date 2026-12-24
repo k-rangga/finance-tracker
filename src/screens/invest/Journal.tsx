@@ -3,6 +3,7 @@ import s from '../../styles/ui.module.css';
 import { Dot } from '../../components/ui';
 import { DatePicker } from '../../components/DatePicker';
 import { isPreTradeEntry, type JournalEntry } from '../../lib/journal';
+import { useIsPhone } from '../../lib/media';
 import { usd } from '../../lib/perps';
 import { IC, Icon } from '../../components/Icon';
 import { diffDays, fmtPct, parseISO } from '../../lib/format';
@@ -115,10 +116,39 @@ function TradeHead({
 }
 
 /** Setup, mistakes, followed plan, and journal link status tags on a trade row. */
-function ReviewLine({ item: t, journalCount = 0 }: { item: AnyTrade; journalCount?: number }) {
+function ReviewLine({ item: t, journalCount = 0, compact = false }: { item: AnyTrade; journalCount?: number; compact?: boolean }) {
   const showNeedsReview = !!t.closed && needsReview(t);
   const showReviewTags = !!t.closed && !showNeedsReview && (!!t.followed || !!t.setup || t.mistakes.length > 0 || !!t.lesson);
   if (!showNeedsReview && !showReviewTags && journalCount === 0) return null;
+
+  if (compact) {
+    if (showNeedsReview) {
+      return (
+        <span className={s.tradeTags}>
+          <span className={s.badgeDot} style={{ background: C.amber }} aria-hidden="true" />
+          <span style={{ color: C.amberInk, fontWeight: 600 }}>Needs review</span>
+        </span>
+      );
+    }
+    if (journalCount > 0) {
+      return (
+        <span className={s.tradeTags}>
+          <span className={s.tradeJournalPill}>
+            <Icon d={IC.edit} size={11} />
+            <span>{journalCount === 1 ? 'Journaled' : `${journalCount} journals`}</span>
+          </span>
+        </span>
+      );
+    }
+    if (t.setup) {
+      return (
+        <span className={s.tradeTags}>
+          <span className={s.tradeChip}>{t.setup}</span>
+        </span>
+      );
+    }
+    return null;
+  }
 
   return (
     <span className={s.tradeTags}>
@@ -268,6 +298,7 @@ export function Journal({
 }: Props) {
   const { settings } = useSettings();
   const { dS } = useInvestFmt();
+  const phone = useIsPhone();
   const selectingAny = selectMode || (selectedKeys?.size ?? 0) > 0;
   /** Add/edit update form, and the detail view of one update. */
   const [form, setForm] = useState<{ t: Trade; editing?: TradeUpdate } | null>(null);
@@ -296,7 +327,7 @@ export function Journal({
     const isSelected = !!selectedKeys?.has(item.key);
     const linked = entriesByTradeKey?.get(item.key) ?? [];
     return (
-      <div key={item.key} style={{ borderBottom: `1px solid ${C.divider}`, background: isOpen ? C.bg : 'transparent' }}>
+      <div key={item.key} className={s.tradeListItem} data-open={isOpen || undefined}>
         <TradeHead
           open={isOpen}
           onClick={() => setOpenId(isOpen ? null : item.key)}
@@ -309,12 +340,12 @@ export function Journal({
           line={(t.closed ? `${when(t.opened)} → ${when(t.closed)}` : 'Open since ' + when(t.opened)) + `, ${px(t.maxSize)} @ ${px(t.entry)}`}
           pct={item.ret}
           money={t.closed ? usd(t.pnl, true) : 'Open'}
-          review={<ReviewLine item={item} journalCount={linked.length} />}
+          review={<ReviewLine item={item} journalCount={linked.length} compact={phone} />}
         />
         {isOpen && (
           <>
             <PerpDetail key={t.id} t={t} note={hl.notes[t.id]} onSave={n => hl.saveNote(t.id, n)} />
-            <div style={{ padding: '0 20px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ padding: phone ? '0 16px 16px' : '0 20px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
               <LinkedJournalsBlock entries={linked} onOpenEntry={onOpenJournalEntry} />
               {(onJournalTrade || onLinkTradeToExisting) && (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -339,7 +370,7 @@ export function Journal({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div className={s.cardFlush}>
+      <div className={`${s.cardFlush} ${s.txFeed}`}>
         {items.length === 0 && <div style={{ padding: '48px 24px', textAlign: 'center', fontSize: 15, color: C.textMuted }}>No trades match.</div>}
         {items.map(item => {
           if (item.perp) return perpRow(item);
@@ -383,7 +414,7 @@ export function Journal({
           const linked = entriesByTradeKey?.get(item.key) ?? [];
 
           return (
-            <div key={t.id} style={{ borderBottom: `1px solid ${C.divider}`, background: isOpen ? C.bg : 'transparent' }}>
+            <div key={t.id} className={s.tradeListItem} data-open={isOpen || undefined}>
               <TradeHead
                 open={isOpen}
                 onClick={() => {
@@ -410,10 +441,10 @@ export function Journal({
                 }
                 pct={ret}
                 money={(cl ? '' : 'Open ') + dS(pl, true)}
-                review={<ReviewLine item={item} journalCount={linked.length} />}
+                review={<ReviewLine item={item} journalCount={linked.length} compact={phone} />}
               />
               {isOpen && (
-                <div className="fade-in" style={{ padding: '8px 20px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div className="fade-in" style={{ padding: phone ? '8px 16px 16px' : '8px 20px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
                   {(roc.totalRecovered > 0 || srcMeta) && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                       {roc.isFreeRoll ? (

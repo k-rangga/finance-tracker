@@ -2614,7 +2614,7 @@ textarea.input {
 }
 @media (max-width: 759px) {
   .invHead {
-    gap: 10px 12px;
+    gap: 8px 10px;
   }
   .invStrip {
     gap: 10px 20px;
@@ -2831,15 +2831,64 @@ textarea.input {
 }
 @media (max-width: 759px) {
   .invBulkBar {
-    bottom: calc(82px + env(safe-area-inset-bottom));
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    padding: 10px 14px;
+    gap: 8px;
   }
   .tradeSelectSlot {
     width: 38px;
     margin-left: 4px;
   }
   .tradeRowBtn {
-    padding: 14px 16px 14px 4px;
+    padding: 11px 16px 11px 4px;
+    gap: 10px;
   }
+  .tradeName {
+    font-size: 14.5px;
+  }
+  .tradeLine {
+    font-size: 12.5px;
+  }
+  .tradeListItem {
+    position: relative;
+    border-bottom: none;
+  }
+  .tradeListItem + .tradeListItem::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 42px;
+    right: 16px;
+    height: 1px;
+    background: var(--divider);
+    pointer-events: none;
+  }
+}
+.tradeListItem {
+  border-bottom: 1px solid var(--divider);
+}
+.tradeListItem[data-open] {
+  background: var(--bg);
+}
+.invMobToolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.invMobToolbarRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.txTypeSeg3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--surface-200);
+  border: 1px solid var(--line);
 }
 .tradeRow {
   composes: rowBtn;
@@ -19086,12 +19135,207 @@ button.sumPulsePill:hover {
     gap: 8px;
   }
   .rcWeekBar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
     gap: 5px;
   }
+  .rcWeekBar::-webkit-scrollbar {
+    display: none;
+  }
   .rcWeekPill {
+    flex: none;
     height: 32px;
     padding: 0 11px;
     font-size: 12px;
+  }
+  .rcCardMobile {
+    margin: 0 -16px;
+    border-left: none;
+    border-right: none;
+    border-radius: 0;
+    background: transparent;
+  }
+  .rcMobStrip {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 16px;
+  }
+  .rcMobTop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .rcMobStats {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .rcMobStat {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .rcMobStatLbl {
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .rcMobStatVal {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+  .rcMobActions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .rcMobToggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    border: none;
+    background: transparent;
+    padding: 4px 0;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .rcMobMeta {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .rcCardMobile .rcKpiGrid {
+    border-top: 1px solid var(--divider);
+    background: var(--surface);
+  }
+  .rcCardMobile .rcRiskBar,
+  .rcCardMobile .rcCalcBar {
+    background: var(--surface);
+  }
+  .rcLedgerCard {
+    margin: 0 -16px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+  }
+  .rcLedgerBar {
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--divider);
+  }
+  .rcMobList {
+    display: flex;
+    flex-direction: column;
+  }
+  .rcMobItem {
+    display: flex;
+    flex-direction: column;
+  }
+  .rcMobRow {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 11px 16px;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+  .rcMobRow:active {
+    background: var(--hover);
+  }
+  .rcMobRow[data-live] {
+    background: color-mix(in srgb, var(--clay-soft) 28%, transparent);
+  }
+  .rcMobRow[data-open] {
+    background: var(--surface);
+  }
+  .rcMobItem + .rcMobItem .rcMobRow::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 16px;
+    right: 16px;
+    height: 1px;
+    background: var(--divider);
+    pointer-events: none;
+  }
+  .rcMobRowTop,
+  .rcMobRowSub {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+  }
+  .rcMobRowLeft,
+  .rcMobRowRight {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .rcMobRowLeft {
+    flex: 1;
+    overflow: hidden;
+  }
+  .rcMobRowRight {
+    flex: none;
+  }
+  .rcMobAsset {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .rcMobSetup {
+    font-size: 12px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rcMobPnl {
+    font-size: 14.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .rcMobSubText {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rcMobDrawer {
+    padding: 12px 16px 16px;
+    background: var(--surface);
+    border-top: 1px solid var(--divider);
+    border-bottom: 1px solid var(--divider);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
   }
   .rcMiniInput {
     width: 104px;
