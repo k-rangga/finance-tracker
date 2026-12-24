@@ -807,18 +807,30 @@ export function Activity({
   );
 
   return (
-    <div className={s.splitGrid} style={{ ['--bar-h' as string]: barH + 'px' }}>
+    <div className={s.splitGrid} style={{ ['--bar-h' as string]: (phone ? 0 : barH) + 'px' }}>
       <div className={s.splitMain}>
         {/* Maxie Toolbar: view switcher, date chip, Filter, Sort on the left; Search on the right. */}
         <div ref={bar} className={s.stickyBar}>
           <div ref={toolbarRef} className={s.mxToolbar} role="toolbar" aria-label="Transaction view controls">
             <div className={s.mxToolbarLeft} data-own-gestures>
               <div className={s.mxViewSeg} role="group" aria-label="View mode">
-                <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>
-                  List
+                <button
+                  type="button"
+                  aria-pressed={view === 'list'}
+                  aria-label="List view"
+                  title="List view"
+                  onClick={() => setView('list')}
+                >
+                  <Icon d={IC.list} size={16} />
                 </button>
-                <button type="button" aria-pressed={view === 'calendar'} onClick={() => { setPanel(null); setView('calendar'); }}>
-                  Calendar
+                <button
+                  type="button"
+                  aria-pressed={view === 'calendar'}
+                  aria-label="Calendar view"
+                  title="Calendar view"
+                  onClick={() => { setPanel(null); setView('calendar'); }}
+                >
+                  <Icon d={IC.calendar} size={16} />
                 </button>
               </div>
 
@@ -834,7 +846,6 @@ export function Activity({
                     aria-expanded={panel === 'cal'}
                     onClick={() => setPanel(panel === 'cal' ? null : 'cal')}
                   >
-                    <Icon d={IC.calendar} size={15} />
                     <span>{dateChipLabel}</span>
                     <Icon d={IC.chevDown} size={14} style={{ transform: panel === 'cal' ? 'rotate(180deg)' : undefined, transition: 'transform 160ms ease' }} />
                   </button>
@@ -842,10 +853,10 @@ export function Activity({
                 </div>
               )}
 
-              <div className={s.mxPopWrap}>
+              <div className={`${s.mxPopWrap} ${s.mxFilterWrap}`}>
                 <button
                   type="button"
-                  className={`${s.mxTbtn} ${s.mxTbtnCompact}`}
+                  className={`${s.mxTbtn} ${activeFilterCount > 0 ? s.mxTbtnCompact : s.mxTbtnIcon}`}
                   data-open={panel === 'filter' || undefined}
                   data-active={activeFilterCount > 0 || undefined}
                   aria-haspopup="dialog"
@@ -855,7 +866,6 @@ export function Activity({
                   onClick={() => setPanel(panel === 'filter' ? null : 'filter')}
                 >
                   <Icon d={IC.filter} size={15} />
-                  <span className={s.mxTbtnLabel}>Filter</span>
                   {activeFilterCount > 0 && <span className={s.mxCount}>{activeFilterCount}</span>}
                 </button>
                 {!phone && panel === 'filter' && filterPanel}
@@ -1038,7 +1048,7 @@ export function Activity({
 
         {view === 'list' && phone && (
           <section className={`${s.splitSide} ${s.txRecapStrip}`}>
-            <button type="button" className={s.rowBtn} aria-expanded={recapOpen} onClick={() => setRecapOpen(!recapOpen)} style={{ padding: '11px 14px', minHeight: 46 }}>
+            <button type="button" className={s.rowBtn} aria-expanded={recapOpen} onClick={() => setRecapOpen(!recapOpen)} style={{ padding: '9px 12px', minHeight: 42 }}>
               <span style={{ display: 'flex', flexDirection: 'column', gap: 2, marginRight: 'auto', textAlign: 'left', minWidth: 0 }}>
                 <strong className={s.recapNum} style={{ fontSize: 15, fontWeight: 600, color: C.text }}>{full(out)} spent</strong>
                 <span style={{ fontSize: 12.5, color: C.textMuted }}>
@@ -1094,7 +1104,7 @@ export function Activity({
             )}
 
             {/* overflow visible: the "paid back for" picker floats past the card's edge. */}
-            <div className={s.cardFlush} style={{ padding: '0 0 4px', overflow: 'visible' }}>
+            <div className={s.cardFlush} style={{ padding: '0 0 2px', overflow: 'visible' }}>
               {groups.length === 0 && (
                 <div style={{ padding: '40px 24px', textAlign: 'center', fontSize: 14, color: C.textMuted, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
                   <Logo size={44} mood={!cat && !account && txType === 'all' && !needle && range === 'today' ? 'happy' : 'curious'} interactive cheer="Nice and quiet." />

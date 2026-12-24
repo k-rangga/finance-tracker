@@ -543,7 +543,7 @@ export default function App() {
     const el = header;
     const root = document.documentElement.style;
     if (!el || !phone) return void root.setProperty('--sticky-top', '0px');
-    const ro = new ResizeObserver(() => root.setProperty('--sticky-top', el.offsetHeight + 'px'));
+    const ro = new ResizeObserver(() => root.setProperty('--sticky-top', Math.floor(el.getBoundingClientRect().height) + 'px'));
     ro.observe(el);
     return () => ro.disconnect();
   }, [header, phone]);

@@ -46,23 +46,28 @@
   max-width: 480px;
   margin: 0 auto;
   z-index: 30;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-md);
-  padding: 5px;
+  background: var(--nav-glass-bg);
+  border: 1px solid var(--nav-glass-border);
+  border-radius: 999px;
+  box-shadow: var(--nav-glass-shadow);
+  backdrop-filter: blur(24px) saturate(190%);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  padding: 4px;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 0;
   display: none;
 }
 .bottomNavPill {
   position: absolute;
-  top: 5px;
-  bottom: 5px;
-  left: 5px;
-  width: calc((100% - 10px) / 5);
-  border-radius: 18px;
-  background: var(--accent-tint);
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 5);
+  border-radius: 999px;
+  box-sizing: border-box;
+  background: var(--nav-glass-pill-bg);
+  border: 1px solid var(--nav-glass-pill-border);
+  box-shadow: var(--nav-glass-pill-shadow);
   pointer-events: none;
   z-index: 0;
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -124,11 +129,11 @@
 @media (max-width: 759px) {
   .main {
     /* Room for the tab bar so the last card isn't hidden behind it. */
-    padding: 16px 16px calc(120px + env(safe-area-inset-bottom));
+    padding: 16px 16px calc(104px + env(safe-area-inset-bottom));
   }
   .content,
   .stack {
-    gap: 16px;
+    gap: 12px;
   }
 }
 
@@ -231,22 +236,21 @@
 .bottomBtn {
   position: relative;
   z-index: 1;
-  min-height: 54px;
+  min-height: 48px;
   border: none;
-  border-radius: 18px;
+  border-radius: 999px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   /* Labels shrink a little on narrow phones so "Transactions" still fits its fifth of the bar (Inter runs wide). */
   font-size: clamp(10px, 2.75vw, 12.5px);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   font-weight: 500;
   color: var(--text-muted);
   background: transparent;
-  padding: 6px 2px;
-  letter-spacing: -0.02em;
+  padding: 5px 2px;
   min-width: 0;
   transition: color 180ms ease, transform 120ms ease;
 }
@@ -300,8 +304,10 @@
     top: 0;
     z-index: 30;
     margin: -16px -16px 0;
-    padding: calc(12px + env(safe-area-inset-top)) 16px 10px;
-    background: var(--bg);
+    padding: calc(10px + env(safe-area-inset-top)) 16px 8px;
+    background: color-mix(in srgb, var(--bg) 86%, transparent);
+    backdrop-filter: blur(20px) saturate(160%);
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
     border-bottom: 1px solid var(--divider);
   }
 }
@@ -1631,14 +1637,9 @@ textarea.input {
     position: static;
     margin: 0;
     padding: 0;
-    gap: 8px;
+    gap: 6px;
     background-image: none;
     background-attachment: scroll;
-  }
-  .dayHead {
-    top: var(--sticky-top, 0px);
-    padding: 10px 14px 8px;
-    font-size: 12px;
   }
 }
 .dayHead {
@@ -1657,6 +1658,17 @@ textarea.input {
   padding: 12px 18px 8px;
   background: var(--surface);
   border-bottom: 1px solid var(--divider);
+}
+.txGroup:first-child .dayHead {
+  border-top-left-radius: 11px;
+  border-top-right-radius: 11px;
+}
+@media (max-width: 759px) {
+  .dayHead {
+    top: var(--sticky-top, 0px);
+    padding: 8px 12px 7px;
+    font-size: 12px;
+  }
 }
 .ellipsis {
   min-width: 0;
@@ -1849,6 +1861,14 @@ textarea.input {
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+@media (max-width: 759px) {
+  .splitGrid {
+    gap: 12px;
+  }
+  .splitMain {
+    gap: 8px;
+  }
 }
 /* Narrow screens: the recap follows the list. */
 .splitSide {
@@ -7318,14 +7338,15 @@ button.sxBarCol:focus-visible .sxBarTrack {
   justify-content: center;
   flex: none;
 }
+.mxTbtnCompact {
+  min-width: 36px;
+  padding: 0 9px;
+  gap: 5px;
+  justify-content: center;
+}
 @media (min-width: 760px) and (max-width: 1420px) {
   .mxTbtnLabel {
     display: none;
-  }
-  .mxTbtnCompact {
-    min-width: 36px;
-    padding: 0 9px;
-    justify-content: center;
   }
 }
 .mxViewSeg {
@@ -7342,8 +7363,10 @@ button.sxBarCol:focus-visible .sxBarTrack {
 .mxViewSeg button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 32px;
   height: 100%;
-  padding: 0 12px;
+  padding: 0;
   border: none;
   border-radius: 7px;
   background: transparent;
@@ -7531,6 +7554,8 @@ button.sxBarCol:focus-visible .sxBarTrack {
     flex-wrap: wrap;
   }
   .mxToolbarLeft {
+    flex: 1 1 100%;
+    width: 100%;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
@@ -7540,23 +7565,28 @@ button.sxBarCol:focus-visible .sxBarTrack {
   .mxToolbarLeft::-webkit-scrollbar {
     display: none;
   }
+  .mxFilterWrap {
+    margin-left: auto;
+  }
   .mxTbtn {
-    padding: 0 10px;
-    gap: 6px;
-    font-size: 13.5px;
+    height: 36px;
+    padding: 0 9px 0 11px;
+    gap: 5px;
+    font-size: 13px;
     flex: none;
   }
   .mxTbtnIcon {
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
     padding: 0;
   }
   .mxViewSeg {
     flex: none;
+    height: 36px;
   }
   .mxViewSeg button {
-    padding: 0 10px;
-    font-size: 13px;
+    width: 32px;
+    padding: 0;
   }
   .mxToolbarRight {
     flex-basis: 100%;
@@ -7568,7 +7598,7 @@ button.sxBarCol:focus-visible .sxBarTrack {
     min-width: 0;
     max-width: none;
     width: auto;
-    height: 40px;
+    height: 38px;
   }
   .mxPop,
   .calPop {
@@ -15867,8 +15897,8 @@ button.sumPulsePill:hover {
   border-top: 1px solid var(--divider);
 }
 .txRowCompact {
-  gap: 10px;
-  padding: 11px 14px;
+  gap: 9px;
+  padding: 9px 12px;
   cursor: pointer;
 }
 .txRowCompact:active {
@@ -16211,8 +16241,8 @@ button.sumPulsePill:hover {
   }
   .sortBanner {
     flex-wrap: nowrap;
-    padding: 9px 12px;
-    gap: 10px;
+    padding: 8px 12px;
+    gap: 8px;
     border-radius: 12px;
   }
   .txRecapStrip {
