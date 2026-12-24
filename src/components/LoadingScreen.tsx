@@ -9,7 +9,7 @@ import { parseJournalHash } from '../screens/invest/journalRoute';
 
 const MAX_PROGRESS_MS = 5500;
 const ENTER_DURATION_MS = 380;
-const RING_RADIUS = 44;
+const RING_RADIUS = 48;
 const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
 const PET_MOODS: MaxieMood[] = ['happy', 'wink', 'curious', 'cozy'];
@@ -82,14 +82,13 @@ export function LoadingScreen({
   const pct = allReady
     ? 100
     : ready && bootSync.phase === 'syncing'
-      ? 82
+      ? 86
       : ready
-        ? 74
+        ? 76
         : mountStep > 0
           ? 48
           : 18;
   const ringOffset = Number((RING_CIRC * (1 - pct / 100)).toFixed(2));
-  const ringDeg = Number(((pct / 100) * 360).toFixed(2));
 
   const launchEnterAnimation = useCallback(
     (skip = false, dest: BootDestination = 'summary') => {
@@ -240,7 +239,6 @@ export function LoadingScreen({
     [mountedAt, id],
   );
   const shortPulse = hint?.pulse ? hint.pulse.split(',')[0].trim() : '';
-  const bufferCount = hint?.bufferCount ?? 0;
 
   return (
     <div
@@ -257,34 +255,24 @@ export function LoadingScreen({
         </span>
 
         <div className={s.bootHaloWrap}>
-          <svg className={s.bootRingSvg} viewBox="0 0 96 96" aria-hidden="true">
+          <svg className={s.bootRingSvg} viewBox="0 0 104 104" aria-hidden="true">
             <defs>
               <linearGradient id={ringGradId} x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="var(--clay)" />
-                <stop offset="100%" stopColor={allReady ? 'var(--good)' : 'var(--amber)'} />
+                <stop offset="100%" stopColor="var(--amber)" />
               </linearGradient>
             </defs>
-            <circle cx={48} cy={48} r={RING_RADIUS} className={s.bootRingTrack} />
+            <circle cx={52} cy={52} r={RING_RADIUS} className={s.bootRingTrack} />
             <circle
-              cx={48}
-              cy={48}
+              cx={52}
+              cy={52}
               r={RING_RADIUS}
               className={s.bootRingArc}
               stroke={`url(#${ringGradId})`}
               strokeDasharray={RING_CIRC}
               strokeDashoffset={ringOffset}
-              transform="rotate(-90 48 48)"
+              transform="rotate(-90 52 52)"
             />
-            <g
-              className={s.bootRingDotWrap}
-              style={{
-                transformOrigin: '48px 48px',
-                transform: `rotate(${ringDeg}deg)`,
-                opacity: pct > 3 && !allReady ? 1 : 0,
-              }}
-            >
-              <circle cx={48} cy={48 - RING_RADIUS} r={2.5} className={s.bootRingDot} />
-            </g>
           </svg>
           <button
             type="button"
@@ -296,14 +284,14 @@ export function LoadingScreen({
             onPointerLeave={() => setHovered(false)}
             onClick={handlePetMaxie}
           >
-            <Logo size={54} mood={activeMood} followCursor={!phone} celebrate={booping} />
+            <Logo size={58} mood={activeMood} followCursor={!phone} celebrate={booping} />
           </button>
         </div>
 
         <h1 className={s.bootGreeting}>{greeting}</h1>
 
-        {!hint?.quiet && (
-          <div className={s.bootInsight}>
+        <div className={s.bootInsight}>
+          {!hint?.quiet && (
             <button
               type="button"
               className={s.bootReflectionBtn}
@@ -319,55 +307,40 @@ export function LoadingScreen({
                 </span>
               )}
             </button>
-          </div>
-        )}
-
-        {!allReady && <span className={s.bootStatus}>{statusText}</span>}
-
-        <div className={s.bootActions}>
-          {ready && bootSync.phase === 'syncing' && onSkipSync && (
-            <button
-              type="button"
-              className={s.bootActionGhost}
-              onClick={e => {
-                e.stopPropagation();
-                launchEnterAnimation(true, 'summary');
-              }}
-            >
-              {id ? 'Masuk sambil sinkronkan' : 'Enter while syncing'}
-            </button>
           )}
-          {allReady && onEnter && !isJournalLink && (
-            <>
-              <button
-                type="button"
-                className={s.bootEnterBtn}
-                onClick={e => {
-                  e.stopPropagation();
-                  launchEnterAnimation(false, 'summary');
-                }}
-              >
-                <span>{id ? 'Masuk ke siklusmu' : 'Enter your cycle'}</span>
-                <Icon d={IC.arrowRight} size={14} strokeWidth={1.9} />
-              </button>
-              <div className={s.bootShortcuts}>
-                {bufferCount > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      className={s.bootShortcutBtn}
-                      onClick={e => {
-                        e.stopPropagation();
-                        launchEnterAnimation(false, 'buffer');
-                      }}
-                    >
-                      {id ? `Rapikan ${bufferCount} di Buffer` : `Sort ${bufferCount} in Buffer`}
-                    </button>
-                    <span className={s.bootShortcutSep} aria-hidden="true">
-                      /
-                    </span>
-                  </>
-                )}
+        </div>
+
+        <div className={s.bootFooter}>
+          {!allReady ? (
+            <div key="loading" className={s.bootStatusSlot}>
+              <span className={s.bootStatus}>{statusText}</span>
+              {ready && bootSync.phase === 'syncing' && onSkipSync && (
+                <button
+                  type="button"
+                  className={s.bootActionGhost}
+                  onClick={e => {
+                    e.stopPropagation();
+                    launchEnterAnimation(true, 'summary');
+                  }}
+                >
+                  {id ? 'Masuk sekarang' : 'Enter now'}
+                </button>
+              )}
+            </div>
+          ) : (
+            onEnter && !isJournalLink && (
+              <div key="ready" className={s.bootReadySlot}>
+                <button
+                  type="button"
+                  className={s.bootEnterBtn}
+                  onClick={e => {
+                    e.stopPropagation();
+                    launchEnterAnimation(false, 'summary');
+                  }}
+                >
+                  <span>{id ? 'Masuk ke siklusmu' : 'Enter your cycle'}</span>
+                  <Icon d={IC.arrowRight} size={14} strokeWidth={1.9} />
+                </button>
                 <button
                   type="button"
                   className={s.bootShortcutBtn}
@@ -379,7 +352,7 @@ export function LoadingScreen({
                   {id ? 'Tanya Maxie' : 'Ask Maxie'}
                 </button>
               </div>
-            </>
+            )
           )}
         </div>
       </div>

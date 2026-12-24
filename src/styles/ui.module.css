@@ -16365,15 +16365,15 @@ button.sumPulsePill:hover {
   inset: 0;
   width: 100%;
   max-width: 100%;
+  height: 100dvh;
   z-index: 999;
   overflow: hidden;
-  min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 32px 24px;
+  padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
   background-color: var(--bg);
   background-image: radial-gradient(
-    380px circle at 50% 42%,
+    360px circle at 50% 50%,
     color-mix(in srgb, var(--aura) 6%, transparent),
     transparent 72%
   );
@@ -16396,21 +16396,14 @@ button.sumPulsePill:hover {
   align-items: center;
   text-align: center;
   gap: 14px;
+  animation: bootStageIn 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.bootStage > * {
-  animation: bootStageIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-.bootStage > :nth-child(1) { animation-delay: 20ms; }
-.bootStage > :nth-child(2) { animation-delay: 65ms; }
-.bootStage > :nth-child(3) { animation-delay: 115ms; }
-.bootStage > :nth-child(4) { animation-delay: 160ms; }
-.bootStage > :nth-child(5) { animation-delay: 200ms; }
-.bootStage > :nth-child(6) { animation-delay: 240ms; }
 @keyframes bootStageIn {
-  from { opacity: 0; transform: translateY(7px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .bootEyebrow {
+  min-height: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -16430,16 +16423,16 @@ button.sumPulsePill:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 96px;
-  height: 96px;
+  width: 104px;
+  height: 104px;
 }
 .bootHaloBtn {
   position: relative;
   z-index: 1;
   display: grid;
   place-items: center;
-  width: 76px;
-  height: 76px;
+  width: 84px;
+  height: 84px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -16483,20 +16476,26 @@ button.sumPulsePill:hover {
 .bootInsight {
   width: 100%;
   max-width: 340px;
+  height: 62px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  margin-top: -4px;
+  margin-top: 0;
 }
 .bootReflection {
   margin: 0;
   font-family: var(--font-serif);
   font-style: italic;
   font-size: 16px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--text-soft);
   max-width: 340px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   animation: bootQuoteIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 @keyframes bootQuoteIn {
@@ -16540,8 +16539,8 @@ button.sumPulsePill:hover {
 .bootRingSvg {
   position: absolute;
   inset: 0;
-  width: 96px;
-  height: 96px;
+  width: 104px;
+  height: 104px;
   pointer-events: none;
   z-index: 0;
   overflow: visible;
@@ -16555,14 +16554,7 @@ button.sumPulsePill:hover {
   fill: none;
   stroke-width: 2;
   stroke-linecap: round;
-  transition: stroke-dashoffset 380ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.bootRingDotWrap {
-  pointer-events: none;
-  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease;
-}
-.bootRingDot {
-  fill: var(--aura);
+  transition: stroke-dashoffset 480ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* ---- Calm Soft Lift & Dissolve entry transition ---- */
@@ -16581,22 +16573,35 @@ button.sumPulsePill:hover {
   from { opacity: 1; transform: translate3d(0, 0, 0); }
   to { opacity: 0; transform: translate3d(0, -12px, 0); }
 }
-.bootActions {
-  min-height: 72px;
+.bootFooter {
+  height: 84px;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  margin-top: 8px;
+  justify-content: center;
+  margin-top: 4px;
+}
+.bootStatusSlot,
+.bootReadySlot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  animation: bootFadeIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes bootFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .bootEnterBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 42px;
-  padding: 0 24px;
+  height: 40px;
+  padding: 0 22px;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
   background: color-mix(in srgb, var(--surface) 45%, transparent);
@@ -16607,7 +16612,6 @@ button.sumPulsePill:hover {
   white-space: nowrap;
   cursor: pointer;
   transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease, transform 160ms ease;
-  animation: bootFadeUp 280ms ease;
 }
 .bootEnterBtn:hover {
   border-color: color-mix(in srgb, var(--ink) 28%, var(--border-strong));
@@ -16636,8 +16640,8 @@ button.sumPulsePill:hover {
 .bootShortcutBtn {
   border: none;
   background: transparent;
-  min-height: 36px;
-  padding: 4px 10px;
+  min-height: 32px;
+  padding: 4px 12px;
   border-radius: 8px;
   color: var(--text-muted);
   font: inherit;
@@ -16660,12 +16664,12 @@ button.sumPulsePill:hover {
 .bootActionGhost {
   border: none;
   background: transparent;
-  min-height: 38px;
-  padding: 6px 14px;
+  min-height: 30px;
+  padding: 4px 12px;
   border-radius: 8px;
   color: var(--text-muted);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -16690,10 +16694,16 @@ button.sumPulsePill:hover {
 
 @media (max-width: 759px) {
   .bootScreen {
-    padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+    padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
   }
   .bootStage {
     gap: 12px;
+  }
+  .bootInsight {
+    height: 58px;
+  }
+  .bootFooter {
+    height: 82px;
   }
   .bootEyebrow {
     font-size: 10px;
@@ -16705,7 +16715,7 @@ button.sumPulsePill:hover {
   }
   .bootReflection {
     font-size: 15px;
-    line-height: 1.48;
+    line-height: 1.45;
   }
   .bootSteam {
     animation: none;
@@ -16713,17 +16723,16 @@ button.sumPulsePill:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bootStage > *,
+  .bootStage,
   .bootReflection,
   .bootSteam,
   .bootHaloBtn[data-boop],
-  .bootEnterBtn,
-  .bootShortcuts,
+  .bootStatusSlot,
+  .bootReadySlot,
   .bootStage[data-entering] {
     animation: none;
   }
-  .bootRingArc,
-  .bootRingDotWrap {
+  .bootRingArc {
     transition: none;
   }
   .bootScreen[data-entering] {
@@ -17875,8 +17884,9 @@ button.sumPulsePill:hover {
   display: grid;
   place-items: center;
   padding: 24px;
-  background: color-mix(in srgb, var(--bg) 52%, transparent);
-  backdrop-filter: blur(4px);
+  background: color-mix(in srgb, var(--bg) 56%, transparent);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
   animation: maxieFadeIn 140ms ease-out both;
 }
 .loadingCenter {
@@ -17890,12 +17900,14 @@ button.sumPulsePill:hover {
   gap: 9px;
   padding: 8px 14px;
   border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--text-muted);
+  background: var(--nav-glass-bg);
+  border: 1px solid var(--nav-glass-border);
+  color: var(--ink-muted);
   font-size: 13px;
   line-height: 1.3;
-  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--nav-glass-shadow);
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
 }
 .loadingSpinner {
   width: 14px;
