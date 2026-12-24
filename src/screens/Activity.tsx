@@ -150,6 +150,11 @@ export function Activity({
   const [recurringTx, setRecurringTx] = useState<TxView | null>(null);
   const [panel, setPanel] = useState<'cal' | 'filter' | 'sort' | null>(null);
   const [catQuery, setCatQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (phone && searchOpen) searchInputRef.current?.focus();
+  }, [phone, searchOpen]);
   const panelSwipe = useSwipeDown(() => setPanel(null));
   const toolbarRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -324,6 +329,7 @@ export function Activity({
   };
   const expenses = budget.txs.filter(t => !t.isIncome && !t.isTransfer);
   const { range, cat, q } = filter;
+  const mobileSearchVisible = phone && (searchOpen || q.length > 0);
   const todayISO = toISO(cycle.today);
   const earliestISO = allTxs.length ? toISO(allTxs[allTxs.length - 1].date) : toISO(cycle.start);
   // Calendar weeks (Monday to Sunday), not weeks of the pay cycle, which start on payday's weekday.
@@ -853,22 +859,46 @@ export function Activity({
                 </div>
               )}
 
-              <div className={`${s.mxPopWrap} ${s.mxFilterWrap}`}>
-                <button
-                  type="button"
-                  className={`${s.mxTbtn} ${activeFilterCount > 0 ? s.mxTbtnCompact : s.mxTbtnIcon}`}
-                  data-open={panel === 'filter' || undefined}
-                  data-active={activeFilterCount > 0 || undefined}
-                  aria-haspopup="dialog"
-                  aria-expanded={panel === 'filter'}
-                  aria-label={activeFilterCount > 0 ? `Filter transactions (${activeFilterCount} active)` : 'Filter transactions'}
-                  title={activeFilterCount > 0 ? `Filters (${activeFilterCount} active)` : 'Filter transactions'}
-                  onClick={() => setPanel(panel === 'filter' ? null : 'filter')}
-                >
-                  <Icon d={IC.filter} size={15} />
-                  {activeFilterCount > 0 && <span className={s.mxCount}>{activeFilterCount}</span>}
-                </button>
-                {!phone && panel === 'filter' && filterPanel}
+              <div className={s.mxRightIcons}>
+                {phone && (
+                  <button
+                    type="button"
+                    className={`${s.mxTbtn} ${s.mxTbtnIcon}`}
+                    data-active={mobileSearchVisible || undefined}
+                    aria-label={mobileSearchVisible ? 'Close search' : 'Search transactions'}
+                    aria-expanded={mobileSearchVisible}
+                    title="Search transactions"
+                    onClick={() => {
+                      if (mobileSearchVisible) {
+                        setSearchOpen(false);
+                        if (q) setFilter({ ...filter, q: '' });
+                      } else {
+                        setPanel(null);
+                        setSearchOpen(true);
+                      }
+                    }}
+                  >
+                    <Icon d={IC.search} size={15} />
+                  </button>
+                )}
+
+                <div className={s.mxPopWrap}>
+                  <button
+                    type="button"
+                    className={`${s.mxTbtn} ${activeFilterCount > 0 ? s.mxTbtnCompact : s.mxTbtnIcon}`}
+                    data-open={panel === 'filter' || undefined}
+                    data-active={activeFilterCount > 0 || undefined}
+                    aria-haspopup="dialog"
+                    aria-expanded={panel === 'filter'}
+                    aria-label={activeFilterCount > 0 ? `Filter transactions (${activeFilterCount} active)` : 'Filter transactions'}
+                    title={activeFilterCount > 0 ? `Filters (${activeFilterCount} active)` : 'Filter transactions'}
+                    onClick={() => setPanel(panel === 'filter' ? null : 'filter')}
+                  >
+                    <Icon d={IC.filter} size={15} />
+                    {activeFilterCount > 0 && <span className={s.mxCount}>{activeFilterCount}</span>}
+                  </button>
+                  {!phone && panel === 'filter' && filterPanel}
+                </div>
               </div>
 
               {!phone && view === 'list' && (
@@ -903,35 +933,50 @@ export function Activity({
                 document.body,
               )}
 
-            <div className={s.mxToolbarRight}>
-              <label className={s.mxSearch}>
-                <Icon d={IC.search} size={15} />
-                <input
-                  type="search"
-                  value={q}
-                  onChange={e => setFilter({ ...filter, q: e.target.value })}
-                  placeholder="Search"
-                  aria-label="Search transactions"
-                />
-                {q && (
-                  <button type="button" className={s.mxSearchClear} aria-label="Clear search" onClick={() => setFilter({ ...filter, q: '' })}>
-                    <Icon d={IC.close} size={14} />
+            {(!phone || mobileSearchVisible) && (
+              <div className={s.mxToolbarRight}>
+                <label className={s.mxSearch}>
+                  <Icon d={IC.search} size={15} />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    value={q}
+                    onChange={e => setFilter({ ...filter, q: e.target.value })}
+                    placeholder="Search"
+                    aria-label="Search transactions"
+                  />
+                  {(q || phone) && (
+                    <button
+                      type="button"
+                      className={s.mxSearchClear}
+                      aria-label={q ? 'Clear search' : 'Close search'}
+                      onClick={() => {
+                        if (q) {
+                          setFilter({ ...filter, q: '' });
+                          if (phone) searchInputRef.current?.focus();
+                        } else if (phone) {
+                          setSearchOpen(false);
+                        }
+                      }}
+                    >
+                      <Icon d={IC.close} size={14} />
+                    </button>
+                  )}
+                </label>
+                {!phone && view === 'list' && (
+                  <button
+                    type="button"
+                    className={`${s.mxTbtn} ${s.mxTbtnIcon}`}
+                    onClick={exportCsv}
+                    disabled={txs.length === 0}
+                    title={txs.length === 0 ? 'Nothing to export for these filters' : `Export ${txs.length} visible ${txs.length === 1 ? 'transaction' : 'transactions'} to CSV`}
+                    aria-label="Export visible transactions to CSV"
+                  >
+                    <Icon d={IC.download} size={15} />
                   </button>
                 )}
-              </label>
-              {!phone && view === 'list' && (
-                <button
-                  type="button"
-                  className={`${s.mxTbtn} ${s.mxTbtnIcon}`}
-                  onClick={exportCsv}
-                  disabled={txs.length === 0}
-                  title={txs.length === 0 ? 'Nothing to export for these filters' : `Export ${txs.length} visible ${txs.length === 1 ? 'transaction' : 'transactions'} to CSV`}
-                  aria-label="Export visible transactions to CSV"
-                >
-                  <Icon d={IC.download} size={15} />
-                </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {(activeFilterCount > 0 || (view === 'list' && sort !== 'newest')) && (
@@ -1047,25 +1092,45 @@ export function Activity({
         )}
 
         {view === 'list' && phone && (
-          <section className={`${s.splitSide} ${s.txRecapStrip}`}>
-            <button type="button" className={s.rowBtn} aria-expanded={recapOpen} onClick={() => setRecapOpen(!recapOpen)} style={{ padding: '9px 12px', minHeight: 42 }}>
-              <span style={{ display: 'flex', flexDirection: 'column', gap: 2, marginRight: 'auto', textAlign: 'left', minWidth: 0 }}>
-                <strong className={s.recapNum} style={{ fontSize: 15, fontWeight: 600, color: C.text }}>{full(out)} spent</strong>
-                <span style={{ fontSize: 12.5, color: C.textMuted }}>
-                  {inRange.length} {inRange.length === 1 ? 'transaction' : 'transactions'}
+          <section className={s.txMobileStrip}>
+            <div className={s.txMobileStripHead}>
+              <button
+                type="button"
+                className={s.txMobileStripToggle}
+                aria-expanded={recapOpen}
+                onClick={() => setRecapOpen(!recapOpen)}
+              >
+                <strong className={s.recapNum}>{full(out)} spent</strong>
+                <span className={s.txMobileStripMeta}>
+                  {inRange.length} {inRange.length === 1 ? 'tx' : 'txs'}
                   {bills.length > 0 ? `, ${bills.length} upcoming` : ''}
                 </span>
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12.5, fontWeight: 500, color: C.textMuted, flex: 'none' }}>
-                Recap
-                <Icon d={IC.chevDown} size={15} color={C.textMuted} style={{ transform: recapOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease' }} />
-              </span>
-            </button>
-            {recapOpen && (
-              <div className="fade-in" style={{ borderTop: `1px solid ${C.divider}` }}>
-                {recap}
-              </div>
-            )}
+              </button>
+              {guesses.toSort.length > 0 && (
+                <button
+                  type="button"
+                  className={s.txMobileSortBtn}
+                  onClick={() => setSorting(guesses.toSort.map(t => t.id))}
+                >
+                  Sort {guesses.toSort.length}
+                </button>
+              )}
+              <button
+                type="button"
+                className={s.txMobileRecapBtn}
+                aria-expanded={recapOpen}
+                onClick={() => setRecapOpen(!recapOpen)}
+              >
+                <span>Recap</span>
+                <Icon
+                  d={IC.chevDown}
+                  size={14}
+                  color={C.textMuted}
+                  style={{ transform: recapOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease' }}
+                />
+              </button>
+            </div>
+            {recapOpen && <div className={`fade-in ${s.txMobileStripBody}`}>{recap}</div>}
           </section>
         )}
 
@@ -1082,7 +1147,7 @@ export function Activity({
           />
         ) : (
           <>
-            {guesses.toSort.length > 0 && (
+            {!phone && guesses.toSort.length > 0 && (
               <div className={s.sortBanner}>
                 <Logo size={phone ? 24 : 32} mood="curious" interactive cheer="Let's give every rupiah a calm home." />
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 1, marginRight: 'auto', minWidth: 0 }}>
@@ -1104,7 +1169,7 @@ export function Activity({
             )}
 
             {/* overflow visible: the "paid back for" picker floats past the card's edge. */}
-            <div className={s.cardFlush} style={{ padding: '0 0 2px', overflow: 'visible' }}>
+            <div className={`${s.cardFlush} ${s.txFeed}`} style={{ padding: '0 0 2px', overflow: 'visible' }}>
               {groups.length === 0 && (
                 <div style={{ padding: '40px 24px', textAlign: 'center', fontSize: 14, color: C.textMuted, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
                   <Logo size={44} mood={!cat && !account && txType === 'all' && !needle && range === 'today' ? 'happy' : 'curious'} interactive cheer="Nice and quiet." />
