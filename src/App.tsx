@@ -702,6 +702,7 @@ export default function App() {
             key={t.key}
             type="button"
             className={tab === t.key ? s.bottomBtnActive : s.bottomBtn}
+            title={t.label}
             aria-label={t.label}
             aria-current={tab === t.key ? 'page' : undefined}
             onMouseEnter={() => preloadTab(t.key)}
@@ -711,8 +712,7 @@ export default function App() {
               setTab(t.key);
             }}
           >
-            <Icon d={t.icon} size={20} />
-            <span>{t.short}</span>
+            <Icon d={t.icon} size={22} strokeWidth={tab === t.key ? 2.25 : 1.75} />
           </button>
         ))}
       </nav>
