@@ -1033,8 +1033,12 @@ export default function App() {
             email={email}
             onClose={() => setSettingsOpen(false)}
             onReplayOnboarding={() => setOnboardingReplay(true)}
+            onOpenGmail={() => {
+              setSettingsOpen(false);
+              setGmailOpen(true);
+            }}
             onEditCategory={name => {
-              // Settings keeps its own copy of every setting, so close it rather than stacking dialogs.
+              // Close Settings so the category editor opens cleanly on its own.
               setSettingsOpen(false);
               setCatDialog({ editing: name });
             }}
