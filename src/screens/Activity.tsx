@@ -733,6 +733,26 @@ export function Activity({
             </Checkbox>
           </div>
         )}
+        {phone && view === 'list' && (
+          <div className={s.txFilterDivider}>
+            <button
+              type="button"
+              className={s.txSheetAction}
+              disabled={txs.length === 0}
+              onClick={() => {
+                exportCsv();
+                setPanel(null);
+              }}
+            >
+              <Icon d={IC.download} size={15} />
+              <span>
+                {txs.length === 0
+                  ? 'No transactions to export'
+                  : `Export ${txs.length} ${txs.length === 1 ? 'transaction' : 'transactions'} to CSV`}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
       {phone && (
         <div className={s.txFilterFoot}>
@@ -889,7 +909,7 @@ export function Activity({
                   </button>
                 )}
               </label>
-              {view === 'list' && (
+              {!phone && view === 'list' && (
                 <button
                   type="button"
                   className={`${s.mxTbtn} ${s.mxTbtnIcon}`}
@@ -993,8 +1013,8 @@ export function Activity({
           )}
         </div>
 
-        {/* Narrow screens: the recap as one short line + quick collapsible Recap card above the list. */}
-        {view === 'list' && (
+        {/* Narrow desktop/tablet: the recap as one short line above the list. */}
+        {view === 'list' && !phone && (
           <div className={s.txSummaryLine} aria-live="polite">
             <strong className={s.recapNum} style={{ color: C.text, fontWeight: 600 }}>{full(out)} spent</strong>
             {`, ${rangeLabel}`}, {inRange.length} {inRange.length === 1 ? 'transaction' : 'transactions'}
@@ -1017,17 +1037,19 @@ export function Activity({
         )}
 
         {view === 'list' && phone && (
-          <section className={s.splitSide}>
-            <button type="button" className={s.rowBtn} aria-expanded={recapOpen} onClick={() => setRecapOpen(!recapOpen)} style={{ padding: '10px 14px', minHeight: 44 }}>
-              <span style={{ display: 'flex', flexDirection: 'column', gap: 1, marginRight: 'auto', textAlign: 'left' }}>
-                <span style={{ fontSize: 14, fontWeight: 600 }}>Recap &amp; categories</span>
+          <section className={`${s.splitSide} ${s.txRecapStrip}`}>
+            <button type="button" className={s.rowBtn} aria-expanded={recapOpen} onClick={() => setRecapOpen(!recapOpen)} style={{ padding: '11px 14px', minHeight: 46 }}>
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 2, marginRight: 'auto', textAlign: 'left', minWidth: 0 }}>
+                <strong className={s.recapNum} style={{ fontSize: 15, fontWeight: 600, color: C.text }}>{full(out)} spent</strong>
                 <span style={{ fontSize: 12.5, color: C.textMuted }}>
-                  {bills.length > 0
-                    ? `Totals, categories, and ${bills.length} upcoming ${bills.length === 1 ? 'bill' : 'bills'}`
-                    : 'Totals and tap-to-filter breakdown'}
+                  {inRange.length} {inRange.length === 1 ? 'transaction' : 'transactions'}
+                  {bills.length > 0 ? `, ${bills.length} upcoming` : ''}
                 </span>
               </span>
-              <Icon d={IC.chevDown} size={16} color={C.textMuted} style={{ transform: recapOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease' }} />
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12.5, fontWeight: 500, color: C.textMuted, flex: 'none' }}>
+                Recap
+                <Icon d={IC.chevDown} size={15} color={C.textMuted} style={{ transform: recapOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease' }} />
+              </span>
             </button>
             {recapOpen && (
               <div className="fade-in" style={{ borderTop: `1px solid ${C.divider}` }}>
@@ -1052,17 +1074,21 @@ export function Activity({
           <>
             {guesses.toSort.length > 0 && (
               <div className={s.sortBanner}>
-                <Logo size={32} mood="curious" interactive cheer="Let's give every rupiah a calm home." />
+                <Logo size={phone ? 24 : 32} mood="curious" interactive cheer="Let's give every rupiah a calm home." />
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 1, marginRight: 'auto', minWidth: 0 }}>
-                  <strong style={{ fontSize: 14, fontWeight: 600 }}>
-                    {guesses.toSort.length} {guesses.toSort.length === 1 ? 'item' : 'items'} in Buffer ready to sort
+                  <strong style={{ fontSize: phone ? 13.5 : 14, fontWeight: 600 }}>
+                    {phone
+                      ? `${guesses.toSort.length} in Buffer to sort`
+                      : `${guesses.toSort.length} ${guesses.toSort.length === 1 ? 'item' : 'items'} in Buffer ready to sort`}
                   </strong>
-                  <span style={{ fontSize: 12.5, color: C.textMuted }}>
-                    {guesses.status === 'asking' ? 'Maxie is guessing the best categories…' : 'Quick 1-tap cards with Maxie’s guesses — takes seconds.'}
-                  </span>
+                  {!phone && (
+                    <span style={{ fontSize: 12.5, color: C.textMuted }}>
+                      {guesses.status === 'asking' ? 'Maxie is guessing the best categories…' : 'Quick 1-tap cards with Maxie’s guesses — takes seconds.'}
+                    </span>
+                  )}
                 </span>
                 <button type="button" className={s.btnPrimarySm} onClick={() => setSorting(guesses.toSort.map(t => t.id))}>
-                  Start sorting
+                  {phone ? 'Sort' : 'Start sorting'}
                 </button>
               </div>
             )}
@@ -1564,13 +1590,19 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
     >
       {compact && popover && <div className={s.sheetBackdrop} onClick={e => (e.stopPropagation(), setPopover(null))} aria-hidden="true" />}
       <span className={s.rowIcon}>
-        <IconChip d={c ? c.icon : t.isCcPayment || t.isInstallment ? IC.card : t.isInvestment ? IC.trend : t.isSavings ? IC.piggy : t.isTransfer ? IC.transfer : IC.coins} bg={ic.bg} ink={ic.ink} />
+        <IconChip
+          d={c ? c.icon : t.isCcPayment || t.isInstallment ? IC.card : t.isInvestment ? IC.trend : t.isSavings ? IC.piggy : t.isTransfer ? IC.transfer : IC.coins}
+          bg={ic.bg}
+          ink={ic.ink}
+          size={compact ? 30 : 38}
+          iconSize={compact ? 15 : 17}
+        />
       </span>
       <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 3, flex: 1, minWidth: 0 }}>
-        <span className={s.ellipsis} style={{ fontSize: 15, fontWeight: 600 }}>
+        <span className={s.ellipsis} style={{ fontSize: compact ? 14 : 15, fontWeight: 600 }}>
           {tidyName(t.title)}
         </span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, fontSize: 13, color: C.textMuted }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: compact ? 6 : 8, minWidth: 0, fontSize: compact ? 12.5 : 13, color: C.textMuted }}>
           {t.isCcPayment ? (
             <span className={`${s.ellipsis} ${s.txTransferLabel}`} style={{ maxWidth: '100%' }}>
               Transfer: {t.account} → {t.toAccount ?? 'card'}
@@ -1719,7 +1751,7 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
             {amount.note}
           </span>
         )}
-        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: C.textMuted, maxWidth: '100%' }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: compact ? 11.5 : 13, color: C.textMuted, maxWidth: '100%' }}>
           {uploading ? (
             'Uploading…'
           ) : receipt ? (
@@ -1747,18 +1779,21 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
           }}
         />
       </div>
-      <div style={{ position: 'relative', flex: 'none' }}>
-        <button
-          type="button"
-          className={s.rowMore}
-          aria-haspopup="menu"
-          aria-expanded={popover === 'more'}
-          aria-label={`More for ${t.title}`}
-          onClick={() => setPopover(popover === 'more' ? null : 'more')}
-        >
-          <Icon d={IC.more} size={18} strokeWidth={3} />
-        </button>
-        {popover === 'more' && (
+      {(!compact || popover === 'more') && (
+        <div style={{ position: 'relative', flex: 'none' }}>
+          {!compact && (
+            <button
+              type="button"
+              className={s.rowMore}
+              aria-haspopup="menu"
+              aria-expanded={popover === 'more'}
+              aria-label={`More for ${t.title}`}
+              onClick={() => setPopover(popover === 'more' ? null : 'more')}
+            >
+              <Icon d={IC.more} size={18} strokeWidth={3} />
+            </button>
+          )}
+          {popover === 'more' && (
           <MoreMenu title={showDate ? `${tidyName(t.title)} — ${dayMonth(t.date)}, ${t.time}` : tidyName(t.title)} onClose={() => setPopover(null)}>
             {moreSections.map((items, idx) => (
               <div key={idx}>
@@ -1782,7 +1817,8 @@ function TxRow({ t, showDate, sameMerchant, suggested, guess, onRecat, onLink, o
             ))}
           </MoreMenu>
         )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

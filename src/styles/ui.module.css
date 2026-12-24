@@ -1628,10 +1628,17 @@ textarea.input {
 }
 @media (max-width: 759px) {
   .stickyBar {
+    position: static;
+    margin: 0;
+    padding: 0;
+    gap: 8px;
     background-image: none;
     background-attachment: scroll;
-    padding: 8px 10px 6px;
-    gap: 8px;
+  }
+  .dayHead {
+    top: var(--sticky-top, 0px);
+    padding: 10px 14px 8px;
+    font-size: 12px;
   }
 }
 .dayHead {
@@ -1660,10 +1667,12 @@ textarea.input {
 .rowIcon {
   display: contents;
 }
-/* Narrow phones: the category pill already carries the colour, so the round icon gives its room to the text. */
-@media (max-width: 480px) {
-  .rowIcon {
-    display: none;
+/* Phones: compact rounded-square category icon matching Summary rows. */
+@media (max-width: 759px) {
+  .rowIcon > * {
+    width: 30px !important;
+    height: 30px !important;
+    border-radius: 9px !important;
   }
 }
 
@@ -15862,6 +15871,12 @@ button.sumPulsePill:hover {
   padding: 11px 14px;
   cursor: pointer;
 }
+.txRowCompact:active {
+  background: var(--hover);
+}
+.txRowCompact .txAmt {
+  font-size: 14px;
+}
 .txCatBtn {
   display: inline-flex;
   align-items: center;
@@ -16072,6 +16087,29 @@ button.sumPulsePill:hover {
   border-radius: 12px;
   font-size: 14px;
 }
+.txSheetAction {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-100);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.txSheetAction:hover:not(:disabled) {
+  background: var(--surface-200);
+}
+.txSheetAction:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 
 /* Active filter strip below toolbar */
 .txActiveBar {
@@ -16143,6 +16181,43 @@ button.sumPulsePill:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+@media (max-width: 759px) {
+  .mxPopFilter .txChipGrid {
+    max-height: none;
+    overflow-y: visible;
+  }
+  .txChipSearch {
+    height: 40px;
+  }
+  .txTypeBtn {
+    height: 34px;
+    font-size: 13px;
+  }
+  .txActiveBar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 2px 0;
+    -webkit-overflow-scrolling: touch;
+  }
+  .txActiveBar::-webkit-scrollbar {
+    display: none;
+  }
+  .txActiveTag,
+  .txActiveBar .mxLinkBtn {
+    flex: none;
+    white-space: nowrap;
+  }
+  .sortBanner {
+    flex-wrap: nowrap;
+    padding: 9px 12px;
+    gap: 10px;
+    border-radius: 12px;
+  }
+  .txRecapStrip {
+    border-radius: 14px;
+  }
 }
 @media (max-width: 600px) {
   .txExportLabel {
