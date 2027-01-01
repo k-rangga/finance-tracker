@@ -34,6 +34,7 @@ import { useInvestFmt } from './Invest';
 import { UpdateDetail, UpdateForm, UpdateTimeline } from './Updates';
 import { manualDraft, needsReview, withReview, type AnyTrade } from './trades';
 import { ReviewFields, useAutosave, type ReviewDraft } from './ReviewFields';
+import { TradeChartPreview } from './TradeChartPreview';
 import { PerpDetail, px, ReviewBox, when, type Perps } from './Perps';
 
 /** Perps' colour: beside their trades and on the Perps switch, as markets have theirs. */
@@ -243,6 +244,8 @@ type Props = {
   onEdit: (t: Trade) => void;
   onSaveUpdate: (u: TradeUpdate) => void;
   onDeleteUpdate: (id: string) => void;
+  manualMeta?: Record<string, { tf?: string; chartUrl?: string }>;
+  onSaveManualMeta?: (tradeId: string, patch: { chartUrl?: string }) => void;
   selectedKeys?: Set<string>;
   selectMode?: boolean;
   onToggleSelect?: (key: string) => void;
@@ -288,6 +291,8 @@ export function Journal({
   onEdit,
   onSaveUpdate,
   onDeleteUpdate,
+  manualMeta,
+  onSaveManualMeta,
   selectedKeys,
   selectMode = false,
   onToggleSelect,
@@ -445,6 +450,17 @@ export function Journal({
               />
               {isOpen && (
                 <div className="fade-in" style={{ padding: phone ? '8px 16px 16px' : '8px 20px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <TradeChartPreview
+                    entryPrice={t.px}
+                    exitPrice={t.ex?.px ?? null}
+                    markPrice={cl ? null : P.lastOf(t)}
+                    stopLoss={t.sl ?? null}
+                    targetPrice={t.tg ?? null}
+                    side={dirOf(t) < 0 ? 'Short' : 'Long'}
+                    tf={manualMeta?.[t.id]?.tf}
+                    chartUrl={manualMeta?.[t.id]?.chartUrl}
+                    onChangeChartUrl={onSaveManualMeta ? url => onSaveManualMeta(t.id, { chartUrl: url }) : undefined}
+                  />
                   {(roc.totalRecovered > 0 || srcMeta) && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                       {roc.isFreeRoll ? (

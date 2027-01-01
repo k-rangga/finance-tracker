@@ -176,7 +176,10 @@ export function Invest({
   const P = useMemo(() => computePortfolio(journal, prices, settings.fxRate, cycle.today.getFullYear()), [journal, prices, settings.fxRate, cycle.today]);
   // Hyperliquid, synced once for every tab; its trades join the typed-in ones in one list, in rupiah.
   const hl = usePerps();
-  const items = useMemo(() => allTrades(P, journal, hl.trades, hl.notes, settings.fxRate), [P, journal, hl.trades, hl.notes, settings.fxRate]);
+  const items = useMemo(
+    () => allTrades(P, journal, hl.trades, hl.notes, settings.fxRate, settings.manualTradeMeta),
+    [P, journal, hl.trades, hl.notes, settings.fxRate, settings.manualTradeMeta],
+  );
 
   // Lift Journal entries into Invest with session cache so tab switching never re-flashes loading.
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>(() => getCachedJournalEntries() ?? []);
@@ -1158,6 +1161,8 @@ export function Invest({
                   onEdit={setEditing}
                   onSaveUpdate={saveUpdate}
                   onDeleteUpdate={deleteUpdate}
+                  manualMeta={settings.manualTradeMeta ?? {}}
+                  onSaveManualMeta={saveManualMeta}
                   selectedKeys={selectedTradeKeys}
                   selectMode={selectMode}
                   onToggleSelect={toggleSelectTrade}

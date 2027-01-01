@@ -11,6 +11,7 @@ import { nat, type Trade } from './model';
 import { px, type Perps } from './Perps';
 import { calcPositionSize, exportRecapCsv, type ManualTradeMeta, type RecapRow, type RecapSummary } from './recap';
 import { ReviewFields, useAutosave } from './ReviewFields';
+import { TradeChartPreview } from './TradeChartPreview';
 import { perpDraft, perpNoteOf, type AnyTrade, type Source } from './trades';
 
 const RISK_PRESETS = [0.25, 0.5, 1];
@@ -634,6 +635,24 @@ function MobileLedgerRowGroup({
       </div>
       {isOpen && (
         <div className={s.rcMobDrawer}>
+          <TradeChartPreview
+            perp={r.trade.perp}
+            entryPrice={r.entryPrice}
+            exitPrice={r.exitPrice}
+            markPrice={r.markPrice}
+            stopLoss={r.stopLoss}
+            targetPrice={r.trade.manual?.tg ?? null}
+            side={r.trade.side}
+            tf={r.tf || undefined}
+            chartUrl={r.chartUrl || undefined}
+            onChangeChartUrl={
+              r.trade.perp
+                ? nextUrl => hl.saveNote(r.trade.perp!.id, perpNoteOf({ ...perpDraft(hl.notes[r.trade.perp!.id]), chartUrl: nextUrl }))
+                : r.trade.manual
+                  ? nextUrl => onSaveManualMeta(r.trade.manual!.id, { chartUrl: nextUrl })
+                  : undefined
+            }
+          />
           {r.trade.perp ? (
             <PerpLedgerEditor
               key={r.trade.perp.id}
@@ -864,6 +883,24 @@ function LedgerRowGroup({
         <tr className={s.rcDrawerRow}>
           <td colSpan={9} className={s.rcDrawerCell}>
             <div className={s.rcDrawer}>
+              <TradeChartPreview
+                perp={r.trade.perp}
+                entryPrice={r.entryPrice}
+                exitPrice={r.exitPrice}
+                markPrice={r.markPrice}
+                stopLoss={r.stopLoss}
+                targetPrice={r.trade.manual?.tg ?? null}
+                side={r.trade.side}
+                tf={r.tf || undefined}
+                chartUrl={r.chartUrl || undefined}
+                onChangeChartUrl={
+                  r.trade.perp
+                    ? nextUrl => hl.saveNote(r.trade.perp!.id, perpNoteOf({ ...perpDraft(hl.notes[r.trade.perp!.id]), chartUrl: nextUrl }))
+                    : r.trade.manual
+                      ? nextUrl => onSaveManualMeta(r.trade.manual!.id, { chartUrl: nextUrl })
+                      : undefined
+                }
+              />
               {r.trade.perp ? (
                 <PerpLedgerEditor
                   key={r.trade.perp.id}
@@ -926,7 +963,7 @@ function PerpLedgerEditor({
     { ...baseDraft, autoLev: baseDraft.autoLev ?? fallbackLev ?? null },
     d => onSave(perpNoteOf(d)),
   );
-  return <ReviewFields key={id} value={draft} onChange={change} showPlanFields compact statusLabel={label} />;
+  return <ReviewFields key={id} value={draft} onChange={change} showPlanFields compact statusLabel={label} hideChartInput />;
 }
 
 function ManualLedgerEditor({
@@ -942,8 +979,6 @@ function ManualLedgerEditor({
 }) {
   const stopOn = meta?.stopSet ?? trade.sl != null;
   const targetOn = meta?.targetSet ?? trade.tg != null;
-  const hasChart = !!meta?.chartUrl?.trim();
-  const [chartOpen, setChartOpen] = useState(hasChart);
   return (
     <div className={s.rcReviewCompact}>
       <div className={s.rcExecStrip}>
@@ -965,31 +1000,10 @@ function ManualLedgerEditor({
         <button type="button" className={s.rcExecPill} aria-pressed={targetOn} onClick={() => onSaveMeta({ targetSet: !targetOn })}>
           TP
         </button>
-        <button
-          type="button"
-          className={s.rcTagToggle}
-          data-has={hasChart || undefined}
-          aria-expanded={chartOpen}
-          onClick={() => setChartOpen(o => !o)}
-        >
-          <Icon d={IC.trend} size={11} />
-          <span>{hasChart ? 'Chart link' : '+ Chart link'}</span>
-        </button>
         <button type="button" className={s.textBtnSm} style={{ marginLeft: 'auto', padding: 0 }} onClick={onEdit}>
           Edit trade &amp; SL
         </button>
       </div>
-      {chartOpen && (
-        <input
-          className={s.rcLessonInput}
-          type="text"
-          inputMode="url"
-          defaultValue={meta?.chartUrl ?? ''}
-          onBlur={e => onSaveMeta({ chartUrl: e.target.value.trim() })}
-          placeholder="https://www.tradingview.com/x/..."
-          aria-label="TradingView chart URL"
-        />
-      )}
     </div>
   );
 }

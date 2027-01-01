@@ -44,6 +44,7 @@ export function ReviewFields({
   showPlanFields = false,
   compact = false,
   statusLabel = '',
+  hideChartInput = false,
 }: {
   value: ReviewDraft;
   onChange: (v: ReviewDraft) => void;
@@ -52,6 +53,8 @@ export function ReviewFields({
   compact?: boolean;
   /** Optional inline autosave status (`Saving…` / `Saved`) shown at the right end of compact Row 1. */
   statusLabel?: string;
+  /** Hide the chart URL input when a dedicated `TradeChartPreview` sits directly above. */
+  hideChartInput?: boolean;
 }) {
   const { settings, update } = useSettings();
   const set = (patch: Partial<ReviewDraft>) => onChange({ ...v, ...patch });
@@ -207,7 +210,7 @@ export function ReviewFields({
             <Icon d={tagsOpen ? IC.close : IC.plus} size={11} />
             <span>{tagsOpen ? 'Done' : 'Tag'}</span>
           </button>
-          {showPlanFields && (
+          {showPlanFields && !hideChartInput && (
             <button
               type="button"
               className={s.rcTagToggle}
@@ -316,7 +319,7 @@ export function ReviewFields({
               ))}
             </div>
           )}
-          {showPlanFields && chartOpen && (
+          {showPlanFields && !hideChartInput && chartOpen && (
             <input
               className={s.rcLessonInput}
               type="text"
@@ -452,19 +455,21 @@ export function ReviewFields({
               </button>
             </div>
           </div>
-          <div className={s.reviewRow}>
-            <span className={s.reviewLabel}>Chart URL</span>
-            <input
-              className={s.input}
-              type="text"
-              inputMode="url"
-              value={v.chartUrl ?? ''}
-              onChange={e => set({ chartUrl: e.target.value })}
-              placeholder="https://www.tradingview.com/x/..."
-              aria-label="TradingView chart URL"
-              style={{ flex: 1, minHeight: 34, padding: '6px 10px', fontSize: 13 }}
-            />
-          </div>
+          {!hideChartInput && (
+            <div className={s.reviewRow}>
+              <span className={s.reviewLabel}>Chart URL</span>
+              <input
+                className={s.input}
+                type="text"
+                inputMode="url"
+                value={v.chartUrl ?? ''}
+                onChange={e => set({ chartUrl: e.target.value })}
+                placeholder="https://www.tradingview.com/x/..."
+                aria-label="TradingView chart URL"
+                style={{ flex: 1, minHeight: 34, padding: '6px 10px', fontSize: 13 }}
+              />
+            </div>
+          )}
         </>
       )}
       <div className={s.reviewRow}>

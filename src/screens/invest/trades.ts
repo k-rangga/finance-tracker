@@ -35,6 +35,10 @@ export type AnyTrade = {
   lesson?: string;
   /** Left unreviewed on purpose ("mark the rest as reviewed"). */
   skipped?: boolean;
+  /** Optional saved chart URL / `journal-img:` snapshot reference, timeframe, and stop loss for inline previews. */
+  chartUrl?: string;
+  tf?: string;
+  sl?: number | null;
   manual?: Trade;
   perp?: PerpTrade;
 };
@@ -100,10 +104,18 @@ export const withReview = (ex: NonNullable<Trade['ex']>, d: ReviewDraft): NonNul
   mi: d.mistakes.join(',') || undefined,
 });
 
-export function allTrades(P: Portfolio, journal: Trade[], perps: PerpTrade[], notes: Record<string, PerpNote>, fx: number): AnyTrade[] {
+export function allTrades(
+  P: Portfolio,
+  journal: Trade[],
+  perps: PerpTrade[],
+  notes: Record<string, PerpNote>,
+  fx: number,
+  manualMeta?: Record<string, { tf?: string; chartUrl?: string }>,
+): AnyTrade[] {
   const manual = journal.map((t): AnyTrade => {
     const done = P.done.find(d => d.t.id === t.id);
     const pos = P.pos.find(p => p.t.id === t.id);
+    const meta = manualMeta?.[t.id];
     return {
       key: 'm:' + t.id,
       source: 'manual',
@@ -122,6 +134,9 @@ export function allTrades(P: Portfolio, journal: Trade[], perps: PerpTrade[], no
       setup: t.ex?.su,
       mistakes: splitTags(t.ex?.mi),
       lesson: t.ex?.ls || undefined,
+      chartUrl: meta?.chartUrl || undefined,
+      tf: meta?.tf || undefined,
+      sl: t.sl ?? null,
       manual: t,
     };
   });
@@ -148,6 +163,9 @@ export function allTrades(P: Portfolio, journal: Trade[], perps: PerpTrade[], no
       mistakes: splitTags(n?.mistakes),
       lesson: n?.note || undefined,
       skipped: !!n?.skipped,
+      chartUrl: n?.chartUrl || undefined,
+      tf: n?.tf || undefined,
+      sl,
       perp: t,
     };
   });

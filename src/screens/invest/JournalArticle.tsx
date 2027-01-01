@@ -32,6 +32,7 @@ import {
   summarizeLinkedTrades,
 } from './tradeJournal';
 import { TradeLinkPicker } from './TradeLinkPicker';
+import { TradeChartPreview } from './TradeChartPreview';
 import { SOURCE_NAME, type AnyTrade } from './trades';
 
 const fmtDate = (iso: string) => {
@@ -452,7 +453,23 @@ export const EmbeddedTradeCard = memo(function EmbeddedTradeCard({
           )}
         </span>
       </div>
-      <TradeMiniChart trade={trade} />
+      {trade.perp || trade.chartUrl ? (
+        <div style={{ marginTop: 8 }}>
+          <TradeChartPreview
+            compact
+            perp={trade.perp}
+            entryPrice={trade.perp?.entry ?? trade.manual?.px ?? null}
+            exitPrice={trade.perp?.exit ?? trade.manual?.ex?.px ?? null}
+            stopLoss={trade.sl ?? null}
+            targetPrice={trade.manual?.tg ?? null}
+            side={trade.side}
+            tf={trade.tf}
+            chartUrl={trade.chartUrl}
+          />
+        </div>
+      ) : (
+        <TradeMiniChart trade={trade} />
+      )}
       {(trade.followed || trade.setup || trade.mistakes.length > 0) && (
         <div className={s.tradeTags} style={{ marginTop: 4 }}>
           {trade.followed && (

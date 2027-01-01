@@ -5,6 +5,7 @@ import { IC, Icon } from '../../components/Icon';
 import { C } from '../../lib/tokens';
 import { getPerps, mergeFills, setPerpAddress, setPerpNote, skipPerpNotes, syncPerps, usd, type PerpNote, type PerpState, type PerpTrade } from '../../lib/perps';
 import { ReviewFields, SavedLabel, useAutosave } from './ReviewFields';
+import { TradeChartPreview } from './TradeChartPreview';
 import { perpDraft, perpNoteOf } from './trades';
 
 /** Hyperliquid trades for the whole Investment journal: loaded once, synced on open, reviews saved as you write them. */
@@ -183,8 +184,19 @@ export function PerpDetail({ t, note, onSave }: { t: PerpTrade; note?: PerpNote;
         </div>
       </div>
 
+      <TradeChartPreview
+        perp={t}
+        entryPrice={t.entry}
+        exitPrice={t.exit}
+        stopLoss={note?.sl ?? note?.autoSl ?? null}
+        side={t.side}
+        tf={draft.tf || undefined}
+        chartUrl={draft.chartUrl || undefined}
+        onChangeChartUrl={url => change({ ...draft, chartUrl: url })}
+      />
+
       <ReviewBox label={label}>
-        <ReviewFields value={draft} onChange={change} showPlanFields />
+        <ReviewFields value={draft} onChange={change} showPlanFields hideChartInput />
       </ReviewBox>
     </div>
   );
