@@ -150,6 +150,10 @@ export function HyperliquidCard({ hl }: { hl: Perps }) {
 /** Inside a Hyperliquid trade: its numbers, every fill, and its review. */
 export function PerpDetail({ t, note, onSave }: { t: PerpTrade; note?: PerpNote; onSave: (n: PerpNote | null) => void }) {
   const { draft, change, label } = useAutosave(perpDraft(note), d => onSave(perpNoteOf(d)));
+  const slNum = parseFloat(String(draft.sl ?? '').replace(/[^\d.]/g, ''));
+  const tpNum = parseFloat(String(draft.tp ?? '').replace(/[^\d.]/g, ''));
+  const liveSl = Number.isFinite(slNum) && slNum > 0 ? slNum : note?.autoSl ?? null;
+  const liveTp = Number.isFinite(tpNum) && tpNum > 0 ? tpNum : note?.autoTp ?? null;
 
   return (
     <div className="fade-in" style={{ padding: '8px 20px 12px', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -188,7 +192,8 @@ export function PerpDetail({ t, note, onSave }: { t: PerpTrade; note?: PerpNote;
         perp={t}
         entryPrice={t.entry}
         exitPrice={t.exit}
-        stopLoss={note?.sl ?? note?.autoSl ?? null}
+        stopLoss={liveSl}
+        targetPrice={liveTp}
         side={t.side}
         tf={draft.tf || undefined}
         chartUrl={draft.chartUrl || undefined}

@@ -39,6 +39,7 @@ export type AnyTrade = {
   chartUrl?: string;
   tf?: string;
   sl?: number | null;
+  tp?: number | null;
   manual?: Trade;
   perp?: PerpTrade;
 };
@@ -61,11 +62,13 @@ export const perpDraft = (n?: PerpNote): ReviewDraft => ({
   note: n?.note ?? '',
   tf: n?.tf ?? '',
   sl: n?.sl != null && n.sl > 0 ? String(n.sl) : '',
+  tp: n?.tp != null && n.tp > 0 ? String(n.tp) : '',
   lev: n?.lev != null && n.lev > 0 ? String(n.lev) : '',
   stopSet: n?.stopSet ?? undefined,
   targetSet: n?.targetSet ?? undefined,
   chartUrl: n?.chartUrl ?? '',
   autoSl: n?.autoSl ?? null,
+  autoTp: n?.autoTp ?? null,
   autoLev: n?.autoLev ?? null,
   autoStopSet: n?.autoStopSet,
   autoTargetSet: n?.autoTargetSet,
@@ -74,6 +77,8 @@ export const perpDraft = (n?: PerpNote): ReviewDraft => ({
 export const perpNoteOf = (d: ReviewDraft): PerpNote | null => {
   const slNum = parseFloat(String(d.sl ?? '').replace(/[^\d.]/g, ''));
   const sl = Number.isFinite(slNum) && slNum > 0 ? slNum : null;
+  const tpNum = parseFloat(String(d.tp ?? '').replace(/[^\d.]/g, ''));
+  const tp = Number.isFinite(tpNum) && tpNum > 0 ? tpNum : null;
   const levNum = parseFloat(String(d.lev ?? '').replace(/[^\d.]/g, ''));
   const lev = Number.isFinite(levNum) && levNum > 0 ? levNum : null;
   const n: PerpNote = {
@@ -84,13 +89,14 @@ export const perpNoteOf = (d: ReviewDraft): PerpNote | null => {
     note: d.note.trim(),
     ...(d.tf ? { tf: d.tf } : {}),
     ...(sl != null ? { sl } : {}),
+    ...(tp != null ? { tp } : {}),
     ...(lev != null ? { lev } : {}),
     ...(d.riskPct != null && d.riskPct > 0 ? { riskPct: d.riskPct } : {}),
     ...(d.stopSet != null ? { stopSet: d.stopSet } : {}),
     ...(d.targetSet != null ? { targetSet: d.targetSet } : {}),
     ...(d.chartUrl?.trim() ? { chartUrl: d.chartUrl.trim() } : {}),
   };
-  return n.followed || n.rating || n.setup || n.mistakes || n.note || n.tf || n.sl != null || n.lev != null || n.riskPct != null || n.stopSet != null || n.targetSet != null || n.chartUrl ? n : null;
+  return n.followed || n.rating || n.setup || n.mistakes || n.note || n.tf || n.sl != null || n.tp != null || n.lev != null || n.riskPct != null || n.stopSet != null || n.targetSet != null || n.chartUrl ? n : null;
 };
 
 /** A typed-in trade's review as a draft, and the exit with a draft's review in it. */
@@ -137,12 +143,14 @@ export function allTrades(
       chartUrl: meta?.chartUrl || undefined,
       tf: meta?.tf || undefined,
       sl: t.sl ?? null,
+      tp: t.tg ?? null,
       manual: t,
     };
   });
   const hl = perps.map((t): AnyTrade => {
     const n = notes[t.id];
     const sl = n?.sl && n.sl > 0 ? n.sl : n?.autoSl && n.autoSl > 0 ? n.autoSl : null;
+    const tp = n?.tp && n.tp > 0 ? n.tp : n?.autoTp && n.autoTp > 0 ? n.autoTp : null;
     const riskUsd = sl != null && t.entry > 0 && t.maxSize > 0 ? Math.abs(t.entry - sl) * t.maxSize : 0;
     return {
       key: 'p:' + t.id,
@@ -166,6 +174,7 @@ export function allTrades(
       chartUrl: n?.chartUrl || undefined,
       tf: n?.tf || undefined,
       sl,
+      tp,
       perp: t,
     };
   });

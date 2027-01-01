@@ -144,6 +144,12 @@ function isValidAutoSl_(sl, entryPx, side) {
   return Math.abs(sl - entryPx) / entryPx <= 0.35;
 }
 
+/** Returns true if an auto-detected take-profit price lies on the winning side of entry. */
+function isValidAutoTp_(tp, entryPx, side) {
+  if (!(tp > 0) || !(entryPx > 0)) return false;
+  return side === 'Long' ? tp > entryPx : tp < entryPx;
+}
+
 /** Classifies trigger/SL/TP orders for one coin against an entry price and side. */
 function classifyTriggers_(orders, entryPx, side) {
   let sl = null;
@@ -301,17 +307,24 @@ function syncPerpOrdersMeta_(address) {
       delete next.autoSl;
       if (!res.stopSet) delete next.autoStopSet;
     }
+    if (cur.autoTp != null && !isValidAutoTp_(Number(cur.autoTp), w.entry, w.side)) {
+      delete next.autoTp;
+      if (!res.targetSet) delete next.autoTargetSet;
+    }
 
     const covered = w.closedMs == null || (minHistTs < Infinity && w.openedMs >= minHistTs);
     if (covered) {
       if (res.sl != null) next.autoSl = res.sl;
       else delete next.autoSl;
+      if (res.tp != null && isValidAutoTp_(Number(res.tp), w.entry, w.side)) next.autoTp = res.tp;
+      else delete next.autoTp;
       if (res.stopSet) next.autoStopSet = true;
       else delete next.autoStopSet;
       if (res.targetSet) next.autoTargetSet = true;
       else delete next.autoTargetSet;
     } else {
       if (res.sl != null) next.autoSl = res.sl;
+      if (res.tp != null && isValidAutoTp_(Number(res.tp), w.entry, w.side)) next.autoTp = res.tp;
       if (res.stopSet) next.autoStopSet = true;
       if (res.targetSet) next.autoTargetSet = true;
     }
@@ -777,6 +790,7 @@ function setPerpNote_(p) {
   const prev = meta[p.tradeId] || {};
   const next = {};
   if (prev.autoSl != null) next.autoSl = prev.autoSl;
+  if (prev.autoTp != null) next.autoTp = prev.autoTp;
   if (prev.autoStopSet) next.autoStopSet = true;
   if (prev.autoTargetSet) next.autoTargetSet = true;
   if (prev.autoLev != null) next.autoLev = prev.autoLev;
@@ -785,6 +799,7 @@ function setPerpNote_(p) {
   if (n) {
     if (n.tf) next.tf = String(n.tf);
     if (n.sl != null && Number(n.sl) > 0) next.sl = Number(n.sl);
+    if (n.tp != null && Number(n.tp) > 0) next.tp = Number(n.tp);
     if (n.lev != null && Number(n.lev) > 0) next.lev = Number(n.lev);
     if (n.riskPct != null && Number(n.riskPct) > 0) next.riskPct = Number(n.riskPct);
     if (n.stopSet != null) next.stopSet = !!n.stopSet;

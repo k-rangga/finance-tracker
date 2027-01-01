@@ -31,6 +31,12 @@ const fmtShortTime = (ms: number) => {
   );
 };
 
+const fmtAxisTime = (ms: number, sameDay: boolean) => {
+  const d = new Date(ms);
+  if (sameDay) return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+};
+
 export function TradeChartPreview({
   perp,
   entryPrice,
@@ -76,6 +82,24 @@ export function TradeChartPreview({
   const [urlDraft, setUrlDraft] = useState(chartUrl ?? '');
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [boxW, setBoxW] = useState<number>(() => (compact ? 520 : 720));
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setBoxW(w);
+    };
+    measure();
+    const ro = new ResizeObserver(entries => {
+      const w = Math.round(entries[0]?.contentRect.width ?? el.getBoundingClientRect().width);
+      if (w > 0) setBoxW(w);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     setUrlDraft(chartUrl ?? '');
@@ -181,14 +205,14 @@ export function TradeChartPreview({
   const showModeToggle = canCandles && (hasSnapshot || !!onChangeChartUrl);
   const effectiveOpenUrl = resolved.kind === 'image' || resolved.kind === 'link' ? resolved.openUrl : '';
 
-  // Chart SVG dimensions & scales
-  const W = 640;
-  const H = compact ? 168 : 204;
-  const padL = 10;
-  const padR = 58;
-  const padT = 14;
-  const padB = 18;
-  const plotW = W - padL - padR;
+  // Chart SVG dimensions & scales in real CSS pixels via ResizeObserver
+  const W = Math.max(260, Math.round(boxW));
+  const H = compact ? 184 : 236;
+  const padL = 8;
+  const padR = 60;
+  const padT = 12;
+  const padB = 22;
+  const plotW = Math.max(120, W - padL - padR);
   const plotH = H - padT - padB;
 
   const chartMath = useMemo(() => {
@@ -209,12 +233,12 @@ export function TradeChartPreview({
       hi = Math.max(hi, endPx);
     }
     const baseSpan = Math.max(hi - lo, (hi || 1) * 0.002);
-    // Include SL/TP in scale only if reasonably close so outlier stops never crush candle bodies.
-    if (stopLoss != null && stopLoss > 0 && stopLoss >= lo - baseSpan * 0.6 && stopLoss <= hi + baseSpan * 0.6) {
+    // Include SL/TP in scale when reasonably close so outlier stops never crush candle bodies.
+    if (stopLoss != null && stopLoss > 0 && stopLoss >= lo - baseSpan * 1.25 && stopLoss <= hi + baseSpan * 1.25) {
       lo = Math.min(lo, stopLoss);
       hi = Math.max(hi, stopLoss);
     }
-    if (targetPrice != null && targetPrice > 0 && targetPrice >= lo - baseSpan * 0.6 && targetPrice <= hi + baseSpan * 0.6) {
+    if (targetPrice != null && targetPrice > 0 && targetPrice >= lo - baseSpan * 1.25 && targetPrice <= hi + baseSpan * 1.25) {
       lo = Math.min(lo, targetPrice);
       hi = Math.max(hi, targetPrice);
     }
@@ -242,10 +266,26 @@ export function TradeChartPreview({
     };
 
     const gridTicks = [0.2, 0.5, 0.8].map(f => maxY - f * ySpan);
-    const bodyW = Math.max(2, Math.min(10, stepX * 0.64));
+    const bodyW = Math.max(2, Math.min(11, stepX * 0.66));
     const entryIdx = perp ? idxForTime(perp.opened.getTime()) : 0;
     const exitIdx = perp ? idxForTime(perp.closed ? perp.closed.getTime() : candles[candles.length - 1].t) : candles.length - 1;
     const winDir = endPx != null && entryPrice != null ? (side === 'Short' ? entryPrice - endPx : endPx - entryPrice) >= 0 : true;
+
+    const firstT = candles[0].t;
+    const lastT = candles[candles.length - 1].t;
+    const sameDay = lastT - firstT <= 24 * 60 * 60 * 1000;
+    const tickCount = plotW >= 460 ? 4 : 3;
+    const timeTicks: { idx: number; label: string; anchor: 'start' | 'middle' | 'end' }[] = [];
+    if (candles.length >= 2) {
+      const seen = new Set<number>();
+      for (let k = 0; k < tickCount; k++) {
+        const idx = Math.round((k / (tickCount - 1)) * (candles.length - 1));
+        if (seen.has(idx)) continue;
+        seen.add(idx);
+        const anchor = k === 0 ? 'start' : k === tickCount - 1 ? 'end' : 'middle';
+        timeTicks.push({ idx, label: fmtAxisTime(candles[idx].t, sameDay), anchor });
+      }
+    }
 
     return {
       minY,
@@ -255,6 +295,7 @@ export function TradeChartPreview({
       stepX,
       bodyW,
       gridTicks,
+      timeTicks,
       entryIdx,
       exitIdx,
       endPx,
@@ -338,7 +379,7 @@ export function TradeChartPreview({
   };
 
   return (
-    <div className={s.tcWrap} onPaste={handlePaste}>
+    <div ref={wrapRef} className={s.tcWrap} onPaste={handlePaste}>
       <div className={s.tcHead}>
         <div className={s.tcHeadLeft}>
           {showModeToggle ? (
@@ -459,21 +500,33 @@ export function TradeChartPreview({
           ) : (
             <>
               <div className={s.tcReadout}>
-                {activeCandle && (
-                  <>
-                    <span className={s.tcReadTime}>{fmtShortTime(activeCandle.t)}</span>
-                    <span>O {fmtPx(activeCandle.o)}</span>
-                    <span>H {fmtPx(activeCandle.h)}</span>
-                    <span>L {fmtPx(activeCandle.l)}</span>
-                    <span style={{ color: activeCandle.c >= activeCandle.o ? C.good : C.redInk, fontWeight: 600 }}>
-                      C {fmtPx(activeCandle.c)}
-                    </span>
-                  </>
-                )}
+                <div className={s.tcReadOhlc}>
+                  {activeCandle && (
+                    <>
+                      <span className={s.tcReadTime}>{fmtShortTime(activeCandle.t)}</span>
+                      <span>O {fmtPx(activeCandle.o)}</span>
+                      <span>H {fmtPx(activeCandle.h)}</span>
+                      <span>L {fmtPx(activeCandle.l)}</span>
+                      <span style={{ color: activeCandle.c >= activeCandle.o ? C.good : C.redInk, fontWeight: 600 }}>
+                        C {fmtPx(activeCandle.c)}
+                      </span>
+                    </>
+                  )}
+                </div>
+                {(entryPrice != null && entryPrice > 0) || (stopLoss != null && stopLoss > 0) || (targetPrice != null && targetPrice > 0) ? (
+                  <div className={s.tcLevels}>
+                    {entryPrice != null && entryPrice > 0 && <span>Entry {fmtPx(entryPrice)}</span>}
+                    {stopLoss != null && stopLoss > 0 && <span style={{ color: C.redInk }}>SL {fmtPx(stopLoss)}</span>}
+                    {targetPrice != null && targetPrice > 0 && <span style={{ color: C.good }}>TP {fmtPx(targetPrice)}</span>}
+                  </div>
+                ) : null}
               </div>
               <svg
+                width={W}
+                height={H}
                 viewBox={`0 0 ${W} ${H}`}
                 className={s.tcSvg}
+                style={{ width: '100%', height: H }}
                 role="img"
                 aria-label={`${coin} ${interval} candlestick chart`}
                 onPointerMove={handlePointer}
@@ -493,11 +546,26 @@ export function TradeChartPreview({
                   );
                 })}
 
+                {/* Bottom X-axis time ticks */}
+                {chartMath.timeTicks.map(tick => (
+                  <text
+                    key={tick.idx}
+                    x={tick.anchor === 'start' ? padL : tick.anchor === 'end' ? W - padR : chartMath.xOfIdx(tick.idx)}
+                    y={H - 6}
+                    fontSize={10}
+                    textAnchor={tick.anchor}
+                    fill="var(--text-muted)"
+                    className={s.tcAxisText}
+                  >
+                    {tick.label}
+                  </text>
+                ))}
+
                 {/* Shaded P/L band between entry and exit/mark */}
                 {entryPrice != null && chartMath.endPx != null && (
                   <rect
-                    x={chartMath.xOfIdx(chartMath.entryIdx)}
-                    width={Math.max(4, chartMath.xOfIdx(chartMath.exitIdx) - chartMath.xOfIdx(chartMath.entryIdx))}
+                    x={Math.min(chartMath.xOfIdx(chartMath.entryIdx), chartMath.xOfIdx(chartMath.exitIdx))}
+                    width={Math.max(4, Math.abs(chartMath.xOfIdx(chartMath.exitIdx) - chartMath.xOfIdx(chartMath.entryIdx)))}
                     y={Math.min(chartMath.yOf(entryPrice), chartMath.yOf(chartMath.endPx))}
                     height={Math.max(2, Math.abs(chartMath.yOf(entryPrice) - chartMath.yOf(chartMath.endPx)))}
                     fill={chartMath.winDir ? 'var(--good)' : 'var(--red-ink)'}
@@ -518,40 +586,68 @@ export function TradeChartPreview({
                     opacity={0.75}
                   />
                 )}
-                {stopLoss != null && stopLoss >= chartMath.minY && stopLoss <= chartMath.maxY && (
-                  <g>
-                    <line
-                      x1={padL}
-                      x2={W - padR}
-                      y1={chartMath.yOf(stopLoss)}
-                      y2={chartMath.yOf(stopLoss)}
-                      stroke="var(--red-ink)"
-                      strokeWidth={1}
-                      strokeDasharray="4 3"
-                      opacity={0.85}
-                    />
-                    <text x={W - padR + 6} y={chartMath.yOf(stopLoss) + 3.5} fontSize={9.5} fontWeight={600} fill="var(--red-ink)" className={s.tcAxisText}>
-                      SL
-                    </text>
-                  </g>
-                )}
-                {targetPrice != null && targetPrice >= chartMath.minY && targetPrice <= chartMath.maxY && (
-                  <g>
-                    <line
-                      x1={padL}
-                      x2={W - padR}
-                      y1={chartMath.yOf(targetPrice)}
-                      y2={chartMath.yOf(targetPrice)}
-                      stroke="var(--good)"
-                      strokeWidth={1}
-                      strokeDasharray="4 3"
-                      opacity={0.85}
-                    />
-                    <text x={W - padR + 6} y={chartMath.yOf(targetPrice) + 3.5} fontSize={9.5} fontWeight={600} fill="var(--good)" className={s.tcAxisText}>
-                      TP
-                    </text>
-                  </g>
-                )}
+                {stopLoss != null && stopLoss >= chartMath.minY && stopLoss <= chartMath.maxY && (() => {
+                  const y = chartMath.yOf(stopLoss);
+                  return (
+                    <g>
+                      <line
+                        x1={padL}
+                        x2={W - padR}
+                        y1={y}
+                        y2={y}
+                        stroke="var(--red-ink)"
+                        strokeWidth={1}
+                        strokeDasharray="4 3"
+                        opacity={0.85}
+                      />
+                      <rect
+                        x={W - padR + 4}
+                        y={y - 7.5}
+                        width={24}
+                        height={15}
+                        rx={4}
+                        fill="var(--red-tint)"
+                        stroke="var(--red-ink)"
+                        strokeOpacity={0.35}
+                        strokeWidth={0.75}
+                      />
+                      <text x={W - padR + 16} y={y + 3.5} textAnchor="middle" fontSize={9.5} fontWeight={600} fill="var(--red-ink)" className={s.tcAxisText}>
+                        SL
+                      </text>
+                    </g>
+                  );
+                })()}
+                {targetPrice != null && targetPrice >= chartMath.minY && targetPrice <= chartMath.maxY && (() => {
+                  const y = chartMath.yOf(targetPrice);
+                  return (
+                    <g>
+                      <line
+                        x1={padL}
+                        x2={W - padR}
+                        y1={y}
+                        y2={y}
+                        stroke="var(--good)"
+                        strokeWidth={1}
+                        strokeDasharray="4 3"
+                        opacity={0.85}
+                      />
+                      <rect
+                        x={W - padR + 4}
+                        y={y - 7.5}
+                        width={24}
+                        height={15}
+                        rx={4}
+                        fill="color-mix(in srgb, var(--good) 16%, var(--surface))"
+                        stroke="var(--good)"
+                        strokeOpacity={0.4}
+                        strokeWidth={0.75}
+                      />
+                      <text x={W - padR + 16} y={y + 3.5} textAnchor="middle" fontSize={9.5} fontWeight={600} fill="var(--good)" className={s.tcAxisText}>
+                        TP
+                      </text>
+                    </g>
+                  );
+                })()}
 
                 {/* Hover crosshair */}
                 {hoverIdx != null && (

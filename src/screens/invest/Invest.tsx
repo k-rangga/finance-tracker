@@ -489,6 +489,22 @@ export function Invest({
     [settings.manualTradeMeta, update],
   );
 
+  const saveManualLevels = useCallback(
+    (tradeId: string, levels: { sl?: number; tg?: number }) => {
+      const t = stored.find(x => x.id === tradeId);
+      if (!t) return;
+      const { sl: _oldSl, tg: _oldTg, ...rest } = t;
+      void _oldSl;
+      void _oldTg;
+      saveTrade({
+        ...rest,
+        ...(levels.sl != null && levels.sl > 0 ? { sl: levels.sl } : {}),
+        ...(levels.tg != null && levels.tg > 0 ? { tg: levels.tg } : {}),
+      });
+    },
+    [stored, saveTrade],
+  );
+
   const activeTradeFilterCount = (status !== 'all' ? 1 : 0) + (period !== 'all' ? 1 : 0) + (unjournaledOnly ? 1 : 0);
   const clearTradeFilters = () => {
     setStatus('all');
@@ -1132,6 +1148,7 @@ export function Invest({
                   entriesByTradeKey={entriesByTradeKey}
                   manualMeta={settings.manualTradeMeta ?? {}}
                   onSaveManualMeta={saveManualMeta}
+                  onSaveManualLevels={saveManualLevels}
                   onEditManual={setEditing}
                   onOpenJournalEntry={entryId => {
                     setOpenJournalTarget({ id: entryId, mode: 'read' });

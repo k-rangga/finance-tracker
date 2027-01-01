@@ -4,6 +4,7 @@ import { IC, Icon } from '../../components/Icon';
 import { MISTAKES, SETUPS, TIMEFRAMES } from '../../lib/perps';
 import { useSettings } from '../../lib/settings';
 import { C } from '../../lib/tokens';
+import { LessonEditor } from './LessonEditor';
 import type { FollowedPlan } from './model';
 
 /**
@@ -18,11 +19,13 @@ export type ReviewDraft = {
   note: string;
   tf?: string;
   sl?: string;
+  tp?: string;
   lev?: string;
   stopSet?: boolean;
   targetSet?: boolean;
   chartUrl?: string;
   autoSl?: number | null;
+  autoTp?: number | null;
   autoLev?: number | null;
   autoStopSet?: boolean;
   autoTargetSet?: boolean;
@@ -67,23 +70,8 @@ export function ReviewFields({
   const [newSetup, setNewSetup] = useState('');
   const [tagsOpen, setTagsOpen] = useState(false);
   const [chartOpen, setChartOpen] = useState(() => !!v.chartUrl?.trim());
-  const [lessonFocused, setLessonFocused] = useState(false);
   const setups = more ? allSetups : allSetups.slice(0, FIRST_SETUPS);
   const mistakes = more ? MISTAKES : MISTAKES.slice(0, FIRST_MISTAKES);
-  const note = useRef<HTMLTextAreaElement>(null);
-  // The lesson box grows with what's typed, from one line.
-  useEffect(() => {
-    const el = note.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = el.scrollHeight + 2 + 'px';
-  }, [v.note]);
-
-  const appendStarter = (s0: string) => {
-    const cur = v.note.trimEnd();
-    set({ note: cur ? `${cur} ${s0}` : s0 });
-    note.current?.focus();
-  };
 
   const commitCustomSetup = () => {
     const name = newSetup.trim();
@@ -131,14 +119,34 @@ export function ReviewFields({
                   </button>
                 ))}
               </div>
-              <input
-                className={s.rcInlineSlInput}
-                inputMode="decimal"
-                value={v.sl ?? ''}
-                onChange={e => set({ sl: e.target.value })}
-                placeholder={v.autoSl ? `SL ${v.autoSl}` : 'Stop loss'}
-                aria-label="Stop loss price"
-              />
+              <label className={s.rcInlineNumChip}>
+                <span>SL</span>
+                <input
+                  inputMode="decimal"
+                  value={v.sl ?? ''}
+                  onChange={e => {
+                    const nextSl = e.target.value;
+                    const n = parseFloat(nextSl.replace(/[^\d.]/g, ''));
+                    set({ sl: nextSl, ...(Number.isFinite(n) && n > 0 && v.stopSet === false ? { stopSet: true } : {}) });
+                  }}
+                  placeholder={v.autoSl ? `${v.autoSl}` : 'Price'}
+                  aria-label="Stop loss price"
+                />
+              </label>
+              <label className={s.rcInlineNumChip}>
+                <span>TP</span>
+                <input
+                  inputMode="decimal"
+                  value={v.tp ?? ''}
+                  onChange={e => {
+                    const nextTp = e.target.value;
+                    const n = parseFloat(nextTp.replace(/[^\d.]/g, ''));
+                    set({ tp: nextTp, ...(Number.isFinite(n) && n > 0 && v.targetSet === false ? { targetSet: true } : {}) });
+                  }}
+                  placeholder={v.autoTp ? `${v.autoTp}` : 'Price'}
+                  aria-label="Take profit price"
+                />
+              </label>
               <input
                 className={s.rcInlineLevInput}
                 inputMode="decimal"
@@ -293,32 +301,13 @@ export function ReviewFields({
 
         {/* Row 3: Lesson + optional Chart URL */}
         <div className={s.rcLessonWrap}>
-          <textarea
-            ref={note}
-            className={s.rcLessonInput}
-            rows={1}
+          <LessonEditor
             value={v.note}
-            onChange={e => set({ note: e.target.value })}
-            onFocus={() => setLessonFocused(true)}
-            onBlur={() => setLessonFocused(false)}
-            placeholder="One-line lesson…"
-            aria-label="Lesson"
+            onChange={next => set({ note: next })}
+            compact
+            placeholder="Lesson… (bold, bullets, numbered lists)"
+            starters={LESSON_STARTERS}
           />
-          {lessonFocused && !v.note.trim() && (
-            <div className={s.invStarterRow}>
-              {LESSON_STARTERS.map(st => (
-                <button
-                  key={st}
-                  type="button"
-                  className={s.invStarterChip}
-                  onMouseDown={e => e.preventDefault()}
-                  onClick={() => appendStarter(st)}
-                >
-                  + {st.trim()}…
-                </button>
-              ))}
-            </div>
-          )}
           {showPlanFields && !hideChartInput && chartOpen && (
             <input
               className={s.rcLessonInput}
@@ -432,9 +421,28 @@ export function ReviewFields({
                   className={s.rcFieldInput}
                   inputMode="decimal"
                   value={v.sl ?? ''}
-                  onChange={e => set({ sl: e.target.value })}
+                  onChange={e => {
+                    const nextSl = e.target.value;
+                    const n = parseFloat(nextSl.replace(/[^\d.]/g, ''));
+                    set({ sl: nextSl, ...(Number.isFinite(n) && n > 0 && v.stopSet === false ? { stopSet: true } : {}) });
+                  }}
                   placeholder={v.autoSl ? `Auto ${v.autoSl}` : 'Price'}
                   aria-label="Stop loss price"
+                />
+              </label>
+              <label className={s.rcFieldChip}>
+                <span>Take profit</span>
+                <input
+                  className={s.rcFieldInput}
+                  inputMode="decimal"
+                  value={v.tp ?? ''}
+                  onChange={e => {
+                    const nextTp = e.target.value;
+                    const n = parseFloat(nextTp.replace(/[^\d.]/g, ''));
+                    set({ tp: nextTp, ...(Number.isFinite(n) && n > 0 && v.targetSet === false ? { targetSet: true } : {}) });
+                  }}
+                  placeholder={v.autoTp ? `Auto ${v.autoTp}` : 'Price'}
+                  aria-label="Take profit price"
                 />
               </label>
               <button
@@ -474,25 +482,13 @@ export function ReviewFields({
       )}
       <div className={s.reviewRow}>
         <span className={s.reviewLabel}>Lesson</span>
-        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <textarea
-            ref={note}
-            className={s.input}
-            rows={1}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <LessonEditor
             value={v.note}
-            onChange={e => set({ note: e.target.value })}
-            placeholder="One line: what you'd repeat or change"
-            style={{ resize: 'none', minHeight: 40, padding: '9px 12px', width: '100%' }}
+            onChange={next => set({ note: next })}
+            placeholder="What you'd repeat or change (supports bold, bullets, lists)"
+            starters={LESSON_STARTERS}
           />
-          {!v.note.trim() && (
-            <div className={s.invStarterRow}>
-              {LESSON_STARTERS.map(st => (
-                <button key={st} type="button" className={s.invStarterChip} onClick={() => appendStarter(st)}>
-                  + {st.trim()}…
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -522,7 +518,7 @@ export function useAutosave(initial: ReviewDraft, save: (d: ReviewDraft) => void
     }
   };
   const change = (d: ReviewDraft) => {
-    const typing = d.note !== draft.note || d.sl !== draft.sl || d.chartUrl !== draft.chartUrl;
+    const typing = d.note !== draft.note || d.sl !== draft.sl || d.tp !== draft.tp || d.lev !== draft.lev || d.chartUrl !== draft.chartUrl;
     setDraft(d);
     pending.current = d;
     clearTimeout(timer.current);

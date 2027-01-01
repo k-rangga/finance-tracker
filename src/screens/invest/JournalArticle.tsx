@@ -33,6 +33,7 @@ import {
 } from './tradeJournal';
 import { TradeLinkPicker } from './TradeLinkPicker';
 import { TradeChartPreview } from './TradeChartPreview';
+import { LessonContent } from './LessonEditor';
 import { SOURCE_NAME, type AnyTrade } from './trades';
 
 const fmtDate = (iso: string) => {
@@ -461,7 +462,7 @@ export const EmbeddedTradeCard = memo(function EmbeddedTradeCard({
             entryPrice={trade.perp?.entry ?? trade.manual?.px ?? null}
             exitPrice={trade.perp?.exit ?? trade.manual?.ex?.px ?? null}
             stopLoss={trade.sl ?? null}
-            targetPrice={trade.manual?.tg ?? null}
+            targetPrice={trade.tp ?? null}
             side={trade.side}
             tf={trade.tf}
             chartUrl={trade.chartUrl}
@@ -485,7 +486,7 @@ export const EmbeddedTradeCard = memo(function EmbeddedTradeCard({
           ))}
         </div>
       )}
-      {trade.lesson && <p className={s.subTradeEmbedLesson}>“{trade.lesson}”</p>}
+      {trade.lesson && <LessonContent text={trade.lesson} className={s.subTradeEmbedLesson} />}
     </div>
   );
 });

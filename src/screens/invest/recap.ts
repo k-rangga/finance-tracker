@@ -28,6 +28,8 @@ export type RecapRow = {
   markPrice: number | null;
   stopLoss: number | null;
   stopSource: 'manual' | 'auto' | null;
+  targetPrice: number | null;
+  targetSource: 'manual' | 'auto' | null;
   positionSize: number;
   notionalValue: number;
   leverage: number | null;
@@ -103,6 +105,11 @@ function isValidAutoSl(sl: number | null | undefined, entry: number, side: 'Long
   const correctSide = side === 'Long' ? sl < entry : sl > entry;
   if (!correctSide) return false;
   return Math.abs(entry - sl) / entry <= 0.35;
+}
+
+function isValidAutoTp(tp: number | null | undefined, entry: number, side: 'Long' | 'Short'): tp is number {
+  if (tp == null || !(tp > 0) || !(entry > 0)) return false;
+  return side === 'Long' ? tp > entry : tp < entry;
 }
 
 /**
@@ -299,15 +306,36 @@ export function buildRecapRows({
       stopSource = 'manual';
     }
 
+    let targetPrice: number | null = null;
+    let targetSource: 'manual' | 'auto' | null = null;
+    if (p) {
+      if (pNote?.tp != null && pNote.tp > 0) {
+        targetPrice = pNote.tp;
+        targetSource = 'manual';
+      } else if (isValidAutoTp(pNote?.autoTp, entryPrice, t.side)) {
+        targetPrice = pNote!.autoTp!;
+        targetSource = 'auto';
+      } else if (isValidAutoTp(openTrig?.tp, entryPrice, t.side)) {
+        targetPrice = openTrig!.tp!;
+        targetSource = 'auto';
+      }
+    } else if (m?.tg != null && m.tg > 0) {
+      targetPrice = m.tg;
+      targetSource = 'manual';
+    }
+
     const autoSlRejected = pNote?.autoSl != null && pNote.autoSl > 0 && !isValidAutoSl(pNote.autoSl, entryPrice, t.side);
     const openSlRejected = openTrig?.sl != null && openTrig.sl > 0 && !isValidAutoSl(openTrig.sl, entryPrice, t.side);
     const validAutoStop = (!!pNote?.autoStopSet && !autoSlRejected) || (!!openTrig?.stopSet && !openSlRejected);
+    const autoTpRejected = pNote?.autoTp != null && pNote.autoTp > 0 && !isValidAutoTp(pNote.autoTp, entryPrice, t.side);
+    const openTpRejected = openTrig?.tp != null && openTrig.tp > 0 && !isValidAutoTp(openTrig.tp, entryPrice, t.side);
+    const validAutoTarget = (!!pNote?.autoTargetSet && !autoTpRejected) || (!!openTrig?.targetSet && !openTpRejected);
     const stopSet = p
       ? (pNote?.stopSet ?? (stopLoss != null || validAutoStop))
-      : (mMeta?.stopSet ?? m?.sl != null);
+      : (mMeta?.stopSet ?? (m?.sl != null && m.sl > 0));
     const targetSet = p
-      ? (pNote?.targetSet ?? !!(pNote?.autoTargetSet || openTrig?.targetSet))
-      : (mMeta?.targetSet ?? m?.tg != null);
+      ? (pNote?.targetSet ?? (targetPrice != null || validAutoTarget))
+      : (mMeta?.targetSet ?? (m?.tg != null && m.tg > 0));
     const tf = p ? (pNote?.tf ?? '') : (mMeta?.tf ?? '');
     const setup = t.setup ?? '';
     const chartUrl = (p ? pNote?.chartUrl : mMeta?.chartUrl) || extractChartUrl(linked) || '';
@@ -355,6 +383,8 @@ export function buildRecapRows({
       markPrice,
       stopLoss,
       stopSource,
+      targetPrice,
+      targetSource,
       positionSize,
       notionalValue,
       leverage,
@@ -445,7 +475,7 @@ const isoDay = (d: Date | null) =>
 export function exportRecapCsv(rows: RecapRow[]): string {
   const headers = [
     'Nr', 'Year', 'Week', 'Entry Date', 'Status', 'Hour', 'Time Frame', 'Setup',
-    'Asset', 'Side', 'Leverage', 'Entry Price', 'Stop Loss', 'Risk %', 'Risk Value',
+    'Asset', 'Side', 'Leverage', 'Entry Price', 'Stop Loss', 'Take Profit', 'Risk %', 'Risk Value',
     'Position Size', 'Notional', 'Margin Used', 'RR', 'Chart URL', 'Stop Set', 'Target Set',
     'Close Year', 'Close Week', 'Close Date', 'W/L/BE', 'P/L', 'Profit %',
   ];
@@ -466,6 +496,7 @@ export function exportRecapCsv(rows: RecapRow[]): string {
         r.leverage != null ? `${r.leverage.toFixed(1)}x` : '',
         r.entryPrice,
         r.stopLoss ?? '',
+        r.targetPrice ?? '',
         r.riskPct != null ? r.riskPct.toFixed(2) + '%' : '',
         r.riskValue != null ? r.riskValue.toFixed(2) : '',
         r.positionSize,

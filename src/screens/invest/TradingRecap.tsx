@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import s from '../../styles/ui.module.css';
 import { IC, Icon } from '../../components/Icon';
 import { Select } from '../../components/Select';
@@ -359,6 +359,7 @@ export function TradingLedger({
   entriesByTradeKey,
   manualMeta,
   onSaveManualMeta,
+  onSaveManualLevels,
   onEditManual,
   onOpenJournalEntry,
   onJournalTrade,
@@ -371,6 +372,7 @@ export function TradingLedger({
   entriesByTradeKey: Map<string, JournalEntry[]>;
   manualMeta: Record<string, ManualTradeMeta>;
   onSaveManualMeta: (tradeId: string, patch: ManualTradeMeta) => void;
+  onSaveManualLevels?: (tradeId: string, levels: { sl?: number; tg?: number }) => void;
   onEditManual: (t: Trade) => void;
   onOpenJournalEntry: (entryId: string) => void;
   onJournalTrade: (t: AnyTrade) => void;
@@ -483,6 +485,7 @@ export function TradingLedger({
                 manualMeta={r.trade.manual ? manualMeta[r.trade.manual.id] : undefined}
                 onToggle={() => setOpenKey(isOpen ? null : r.trade.key)}
                 onSaveManualMeta={onSaveManualMeta}
+                onSaveManualLevels={onSaveManualLevels}
                 onEditManual={onEditManual}
                 onOpenJournalEntry={onOpenJournalEntry}
                 onJournalTrade={onJournalTrade}
@@ -525,6 +528,7 @@ export function TradingLedger({
                     manualMeta={r.trade.manual ? manualMeta[r.trade.manual.id] : undefined}
                     onToggle={() => setOpenKey(isOpen ? null : r.trade.key)}
                     onSaveManualMeta={onSaveManualMeta}
+                    onSaveManualLevels={onSaveManualLevels}
                     onEditManual={onEditManual}
                     onOpenJournalEntry={onOpenJournalEntry}
                     onJournalTrade={onJournalTrade}
@@ -551,6 +555,7 @@ function MobileLedgerRowGroup({
   manualMeta,
   onToggle,
   onSaveManualMeta,
+  onSaveManualLevels,
   onEditManual,
   onOpenJournalEntry,
   onJournalTrade,
@@ -566,6 +571,7 @@ function MobileLedgerRowGroup({
   manualMeta?: ManualTradeMeta;
   onToggle: () => void;
   onSaveManualMeta: (tradeId: string, patch: ManualTradeMeta) => void;
+  onSaveManualLevels?: (tradeId: string, levels: { sl?: number; tg?: number }) => void;
   onEditManual: (t: Trade) => void;
   onOpenJournalEntry: (entryId: string) => void;
   onJournalTrade: (t: AnyTrade) => void;
@@ -641,7 +647,7 @@ function MobileLedgerRowGroup({
             exitPrice={r.exitPrice}
             markPrice={r.markPrice}
             stopLoss={r.stopLoss}
-            targetPrice={r.trade.manual?.tg ?? null}
+            targetPrice={r.targetPrice}
             side={r.trade.side}
             tf={r.tf || undefined}
             chartUrl={r.chartUrl || undefined}
@@ -666,6 +672,7 @@ function MobileLedgerRowGroup({
               trade={r.trade.manual}
               meta={manualMeta}
               onSaveMeta={patch => onSaveManualMeta(r.trade.manual!.id, patch)}
+              onSaveLevels={onSaveManualLevels ? levels => onSaveManualLevels(r.trade.manual!.id, levels) : undefined}
               onEdit={() => onEditManual(r.trade.manual!)}
             />
           ) : null}
@@ -708,6 +715,7 @@ function LedgerRowGroup({
   manualMeta,
   onToggle,
   onSaveManualMeta,
+  onSaveManualLevels,
   onEditManual,
   onOpenJournalEntry,
   onJournalTrade,
@@ -723,6 +731,7 @@ function LedgerRowGroup({
   manualMeta?: ManualTradeMeta;
   onToggle: () => void;
   onSaveManualMeta: (tradeId: string, patch: ManualTradeMeta) => void;
+  onSaveManualLevels?: (tradeId: string, levels: { sl?: number; tg?: number }) => void;
   onEditManual: (t: Trade) => void;
   onOpenJournalEntry: (entryId: string) => void;
   onJournalTrade: (t: AnyTrade) => void;
@@ -811,7 +820,7 @@ function LedgerRowGroup({
           </span>
         </td>
         <td className={`${s.rcNumCol} ${s.rcMono}`}>
-          {r.riskValue == null && r.stopLoss == null ? (
+          {r.riskValue == null && r.stopLoss == null && r.targetPrice == null ? (
             <span className={s.rcEmptyDash}>—</span>
           ) : (
             <>
@@ -819,12 +828,21 @@ function LedgerRowGroup({
                 {r.riskValue != null ? fmtMoney(r.riskValue) : '—'}
                 {r.riskPct != null && <span className={s.rcRiskPct}>{r.riskPct.toFixed(1)}%</span>}
               </span>
-              {r.stopLoss != null && (
-                <span
-                  className={s.rcCellSub}
-                  title={r.stopSource === 'auto' ? 'Auto-detected stop loss from Hyperliquid' : 'Manual stop loss'}
-                >
-                  SL {fmtPx(r.stopLoss)}
+              {(r.stopLoss != null || r.targetPrice != null) && (
+                <span className={s.rcCellSub} style={{ display: 'inline-flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  {r.stopLoss != null && (
+                    <span title={r.stopSource === 'auto' ? 'Auto-detected stop loss from Hyperliquid' : 'Manual stop loss'}>
+                      SL {fmtPx(r.stopLoss)}
+                    </span>
+                  )}
+                  {r.targetPrice != null && (
+                    <span
+                      style={{ color: C.good }}
+                      title={r.targetSource === 'auto' ? 'Auto-detected take profit from Hyperliquid' : 'Manual take profit'}
+                    >
+                      TP {fmtPx(r.targetPrice)}
+                    </span>
+                  )}
                 </span>
               )}
             </>
@@ -889,7 +907,7 @@ function LedgerRowGroup({
                 exitPrice={r.exitPrice}
                 markPrice={r.markPrice}
                 stopLoss={r.stopLoss}
-                targetPrice={r.trade.manual?.tg ?? null}
+                targetPrice={r.targetPrice}
                 side={r.trade.side}
                 tf={r.tf || undefined}
                 chartUrl={r.chartUrl || undefined}
@@ -914,6 +932,7 @@ function LedgerRowGroup({
                   trade={r.trade.manual}
                   meta={manualMeta}
                   onSaveMeta={patch => onSaveManualMeta(r.trade.manual!.id, patch)}
+                  onSaveLevels={onSaveManualLevels ? levels => onSaveManualLevels(r.trade.manual!.id, levels) : undefined}
                   onEdit={() => onEditManual(r.trade.manual!)}
                 />
               ) : null}
@@ -970,15 +989,47 @@ function ManualLedgerEditor({
   trade,
   meta,
   onSaveMeta,
+  onSaveLevels,
   onEdit,
 }: {
   trade: Trade;
   meta?: ManualTradeMeta;
   onSaveMeta: (patch: ManualTradeMeta) => void;
+  onSaveLevels?: (levels: { sl?: number; tg?: number }) => void;
   onEdit: () => void;
 }) {
-  const stopOn = meta?.stopSet ?? trade.sl != null;
-  const targetOn = meta?.targetSet ?? trade.tg != null;
+  const [slInput, setSlInput] = useState(() => (trade.sl != null && trade.sl > 0 ? String(trade.sl) : ''));
+  const [tpInput, setTpInput] = useState(() => (trade.tg != null && trade.tg > 0 ? String(trade.tg) : ''));
+  const saveTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  useEffect(() => {
+    setSlInput(trade.sl != null && trade.sl > 0 ? String(trade.sl) : '');
+    setTpInput(trade.tg != null && trade.tg > 0 ? String(trade.tg) : '');
+  }, [trade.id, trade.sl, trade.tg]);
+
+  useEffect(() => () => clearTimeout(saveTimer.current), []);
+
+  const parsePx = (raw: string): number | undefined => {
+    const n = parseFloat(raw.replace(/[^\d.]/g, ''));
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  };
+
+  const commitLevels = (nextSl: string, nextTp: string) => {
+    if (!onSaveLevels) return;
+    const sl = parsePx(nextSl);
+    const tg = parsePx(nextTp);
+    if (sl === trade.sl && tg === trade.tg) return;
+    onSaveLevels({ sl, tg });
+  };
+
+  const scheduleCommit = (nextSl: string, nextTp: string) => {
+    if (!onSaveLevels) return;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => commitLevels(nextSl, nextTp), 700);
+  };
+
+  const stopOn = meta?.stopSet ?? (trade.sl != null && trade.sl > 0);
+  const targetOn = meta?.targetSet ?? (trade.tg != null && trade.tg > 0);
   return (
     <div className={s.rcReviewCompact}>
       <div className={s.rcExecStrip}>
@@ -994,6 +1045,58 @@ function ManualLedgerEditor({
             </button>
           ))}
         </div>
+        {onSaveLevels && (
+          <>
+            <label className={s.rcInlineNumChip}>
+              <span>SL</span>
+              <input
+                inputMode="decimal"
+                value={slInput}
+                onChange={e => {
+                  const val = e.target.value;
+                  setSlInput(val);
+                  scheduleCommit(val, tpInput);
+                }}
+                onBlur={() => {
+                  clearTimeout(saveTimer.current);
+                  commitLevels(slInput, tpInput);
+                }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    clearTimeout(saveTimer.current);
+                    commitLevels(slInput, tpInput);
+                  }
+                }}
+                placeholder="Price"
+                aria-label="Stop loss price"
+              />
+            </label>
+            <label className={s.rcInlineNumChip}>
+              <span>TP</span>
+              <input
+                inputMode="decimal"
+                value={tpInput}
+                onChange={e => {
+                  const val = e.target.value;
+                  setTpInput(val);
+                  scheduleCommit(slInput, val);
+                }}
+                onBlur={() => {
+                  clearTimeout(saveTimer.current);
+                  commitLevels(slInput, tpInput);
+                }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    clearTimeout(saveTimer.current);
+                    commitLevels(slInput, tpInput);
+                  }
+                }}
+                placeholder="Price"
+                aria-label="Take profit price"
+              />
+            </label>
+          </>
+        )}
         <button type="button" className={s.rcExecPill} aria-pressed={stopOn} onClick={() => onSaveMeta({ stopSet: !stopOn })}>
           SL
         </button>
@@ -1001,7 +1104,7 @@ function ManualLedgerEditor({
           TP
         </button>
         <button type="button" className={s.textBtnSm} style={{ marginLeft: 'auto', padding: 0 }} onClick={onEdit}>
-          Edit trade &amp; SL
+          Edit trade
         </button>
       </div>
     </div>

@@ -20006,6 +20006,7 @@ button.sumPulsePill:hover {
 
 /* ---- Trade Chart Preview: Hyperliquid OHLC replay & inline TradingView / screenshot preview ---- */
 .tcWrap {
+  width: 100%;
   border: 1px solid var(--divider);
   border-radius: 12px;
   background: color-mix(in srgb, var(--bg) 55%, var(--surface));
@@ -20077,12 +20078,23 @@ button.sumPulsePill:hover {
 .tcReadout {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 6px 12px;
   flex-wrap: wrap;
-  padding: 6px 12px 0;
+  padding: 7px 12px 2px;
   font-size: 11px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+.tcReadOhlc,
+.tcLevels {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.tcLevels {
+  font-weight: 500;
 }
 .tcReadTime {
   color: var(--ink);
@@ -20109,19 +20121,21 @@ button.sumPulsePill:hover {
   text-align: center;
 }
 .tcSnapWrap {
-  background: var(--surface-200);
-  display: flex;
-  justify-content: center;
+  width: 100%;
+  background: transparent;
+  display: block;
+  overflow: hidden;
 }
 .tcSnapImg {
   display: block;
   width: 100%;
-  max-height: 280px;
+  height: auto;
+  max-height: 520px;
   object-fit: contain;
   cursor: zoom-in;
 }
 .tcSnapImgCompact {
-  max-height: 220px;
+  max-height: 360px;
 }
 .tcLinkCard {
   display: flex;
@@ -20153,12 +20167,218 @@ button.sumPulsePill:hover {
     gap: 6px;
   }
   .tcReadout {
-    padding: 6px 10px 0;
-    gap: 8px;
+    padding: 6px 10px 2px;
+    gap: 4px 10px;
     font-size: 10.5px;
   }
+  .tcReadOhlc,
+  .tcLevels {
+    gap: 7px;
+  }
   .tcSnapImg {
-    max-height: 230px;
+    max-height: 320px;
+  }
+}
+
+/* ---- Inline SL/TP target chips & rich-text Lesson Editor ---- */
+.rcInlineNumChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rcInlineNumChip:focus-within {
+  border-color: var(--line-strong);
+}
+.rcInlineNumChip > span {
+  flex: none;
+  letter-spacing: 0.02em;
+}
+.rcInlineNumChip input {
+  width: 74px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  padding: 0;
+}
+.rcInlineNumChip input::placeholder {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.rcLessonBox {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.14s ease;
+}
+.rcLessonBox:focus-within {
+  border-color: var(--line-strong);
+}
+.rcLessonBoxCompact {
+  border-radius: 9px;
+}
+.rcLessonToolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--divider);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+.rcLessonToolBtn {
+  width: 26px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.rcLessonToolBtn:hover {
+  background: var(--surface-200);
+  color: var(--ink);
+}
+.rcLessonToolBtn[data-active] {
+  background: var(--clay-soft);
+  color: var(--clay-ink);
+}
+.rcLessonToolSep {
+  width: 1px;
+  height: 14px;
+  background: var(--divider);
+  margin: 0 3px;
+}
+.rcLessonEditor {
+  padding: 8px 11px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  min-height: 44px;
+}
+.rcLessonBoxCompact .rcLessonEditor {
+  padding: 6px 10px;
+  font-size: 13px;
+  min-height: 36px;
+}
+.rcLessonEditor :global(.ProseMirror) {
+  outline: none;
+  min-height: inherit;
+}
+.rcLessonEditor :global(.ProseMirror p) {
+  margin: 0 0 6px;
+}
+.rcLessonEditor :global(.ProseMirror p:last-child) {
+  margin-bottom: 0;
+}
+.rcLessonEditor :global(.ProseMirror ul),
+.rcLessonEditor :global(.ProseMirror ol) {
+  margin: 2px 0 6px;
+  padding-left: 20px;
+}
+.rcLessonEditor :global(.ProseMirror ul:last-child),
+.rcLessonEditor :global(.ProseMirror ol:last-child) {
+  margin-bottom: 0;
+}
+.rcLessonEditor :global(.ProseMirror li) {
+  margin: 1px 0;
+}
+.rcLessonEditor :global(.ProseMirror li p) {
+  margin: 0;
+}
+.rcLessonEditor :global(.ProseMirror blockquote) {
+  margin: 4px 0 6px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--clay);
+  color: var(--text-soft);
+  font-style: italic;
+}
+.rcLessonEditor :global(.ProseMirror blockquote:last-child) {
+  margin-bottom: 0;
+}
+.rcLessonEditor :global(.ProseMirror p.is-editor-empty:first-child::before) {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--text-muted);
+  pointer-events: none;
+  height: 0;
+}
+.rcLessonRendered {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-soft);
+}
+.rcLessonRendered p {
+  margin: 0 0 5px;
+}
+.rcLessonRendered p:last-child {
+  margin-bottom: 0;
+}
+.rcLessonRendered ul,
+.rcLessonRendered ol {
+  margin: 2px 0 5px;
+  padding-left: 18px;
+}
+.rcLessonRendered ul:last-child,
+.rcLessonRendered ol:last-child {
+  margin-bottom: 0;
+}
+.rcLessonRendered li {
+  margin: 1px 0;
+}
+.rcLessonRendered blockquote {
+  margin: 4px 0 5px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--clay);
+  font-style: italic;
+}
+.rcLessonRendered blockquote:last-child {
+  margin-bottom: 0;
+}
+.rcLessonRendered strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.rcLessonRendered code {
+  font-size: 12px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-200);
+}
+@media (max-width: 759px) {
+  .rcInlineNumChip {
+    height: 36px;
+    padding: 0 9px;
+  }
+  .rcInlineNumChip input {
+    width: 78px;
+    font-size: 13px;
+  }
+  .rcLessonToolBtn {
+    width: 32px;
+    height: 30px;
   }
 }
 

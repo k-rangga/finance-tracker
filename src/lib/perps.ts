@@ -13,12 +13,14 @@ export type PerpNote = {
   skipped?: boolean;
   tf?: string;
   sl?: number | null;
+  tp?: number | null;
   lev?: number | null;
   riskPct?: number | null;
   stopSet?: boolean | null;
   targetSet?: boolean | null;
   chartUrl?: string;
   autoSl?: number | null;
+  autoTp?: number | null;
   autoStopSet?: boolean;
   autoTargetSet?: boolean;
   autoLev?: number | null;

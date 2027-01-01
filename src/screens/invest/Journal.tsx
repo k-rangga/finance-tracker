@@ -34,6 +34,7 @@ import { useInvestFmt } from './Invest';
 import { UpdateDetail, UpdateForm, UpdateTimeline } from './Updates';
 import { manualDraft, needsReview, withReview, type AnyTrade } from './trades';
 import { ReviewFields, useAutosave, type ReviewDraft } from './ReviewFields';
+import { lessonPlainText } from './LessonEditor';
 import { TradeChartPreview } from './TradeChartPreview';
 import { PerpDetail, px, ReviewBox, when, type Perps } from './Perps';
 
@@ -180,7 +181,7 @@ function ReviewLine({ item: t, journalCount = 0, compact = false }: { item: AnyT
           ))}
           {t.lesson && (
             <span className={s.ellipsis} style={{ color: C.textSoft, fontStyle: 'italic', minWidth: 0, flex: '1 1 160px' }}>
-              “{t.lesson}”
+              “{lessonPlainText(t.lesson)}”
             </span>
           )}
         </>

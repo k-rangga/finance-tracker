@@ -521,3 +521,102 @@ test('buildRecapRows uses 4-tier leverage priority: manual > live/snapshot > coi
   assert.equal(r637.marginUsed, null);
   assert.ok(Math.abs((r637.leverage ?? 0) - 1000 / 111.37) < 0.01);
 });
+
+test('buildRecapRows resolves manual and auto targetPrice with direction validation and CSV export', () => {
+  const items: AnyTrade[] = [
+    mkPerp({
+      id: 'tp_manual',
+      coin: 'BTC',
+      side: 'Long',
+      opened: '2026-12-22T09:00:00',
+      closed: '2026-12-22T12:00:00',
+      entry: 95000,
+      exit: 98000,
+      size: 0.05,
+      pnl: 150,
+    }),
+    mkPerp({
+      id: 'tp_auto_valid',
+      coin: 'ETH',
+      side: 'Short',
+      opened: '2026-12-22T13:00:00',
+      closed: null,
+      entry: 3400,
+      exit: null,
+      size: 1,
+      pnl: 0,
+    }),
+    mkPerp({
+      id: 'tp_auto_wrong_side',
+      coin: 'SOL',
+      side: 'Long',
+      opened: '2026-12-22T14:00:00',
+      closed: null,
+      entry: 200,
+      exit: null,
+      size: 5,
+      pnl: 0,
+    }),
+  ];
+
+  const rows = buildRecapRows({
+    items,
+    source: 'perp',
+    initialCapital: 1000,
+    fxRate: 16_000,
+    currency: 'USD',
+    perpNotes: {
+      tp_manual: { setup: '', mistakes: '', rating: 0, note: '', tp: 99500, autoTp: 97500 },
+      tp_auto_valid: { setup: '', mistakes: '', rating: 0, note: '', autoTp: 3150, autoTargetSet: true },
+      tp_auto_wrong_side: { setup: '', mistakes: '', rating: 0, note: '', autoTp: 185, autoTargetSet: true },
+    },
+    openTriggers: {
+      SOL: { tp: 185, targetSet: true },
+    },
+  });
+
+  const byId = new Map(rows.map(r => [r.trade.perp!.id, r]));
+  assert.equal(byId.get('tp_manual')!.targetPrice, 99500);
+  assert.equal(byId.get('tp_manual')!.targetSource, 'manual');
+  assert.equal(byId.get('tp_manual')!.targetSet, true);
+
+  assert.equal(byId.get('tp_auto_valid')!.targetPrice, 3150);
+  assert.equal(byId.get('tp_auto_valid')!.targetSource, 'auto');
+  assert.equal(byId.get('tp_auto_valid')!.targetSet, true);
+
+  assert.equal(byId.get('tp_auto_wrong_side')!.targetPrice, null);
+  assert.equal(byId.get('tp_auto_wrong_side')!.targetSource, null);
+  assert.equal(byId.get('tp_auto_wrong_side')!.targetSet, false);
+
+  const csv = exportRecapCsv(rows);
+  assert.ok(csv.startsWith('Nr,Year,Week,Entry Date,Status,Hour,Time Frame,Setup,Asset,Side,Leverage,Entry Price,Stop Loss,Take Profit,'));
+  assert.ok(csv.includes('99500'));
+  assert.ok(csv.includes('3150'));
+
+  const manualItem: AnyTrade = {
+    key: 'm:m1',
+    source: 'manual',
+    name: 'NVDA',
+    side: 'Long',
+    opened: new Date('2026-12-22T10:00:00'),
+    closed: null,
+    pnl: 0,
+    ret: null,
+    r: null,
+    fees: 0,
+    funding: 0,
+    liquidated: false,
+    mistakes: [],
+    manual: { id: 'm1', tk: 'NVDA', mk: 'US', d: '2026-12-22', px: 130, q: 10, sl: 122, tg: 155 },
+  };
+  const manualRows = buildRecapRows({
+    items: [manualItem],
+    source: 'manual',
+    initialCapital: 1300,
+    fxRate: 16_000,
+    currency: 'USD',
+  });
+  assert.equal(manualRows[0].targetPrice, 155);
+  assert.equal(manualRows[0].targetSource, 'manual');
+  assert.equal(manualRows[0].targetSet, true);
+});
