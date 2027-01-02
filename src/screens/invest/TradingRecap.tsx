@@ -349,7 +349,7 @@ export function RecapHeaderCard({
 }
 
 /**
- * Compact 9-column interactive Recap Ledger matching the trading spreadsheet columns without dot clutter.
+ * Compact 10-column interactive Recap Ledger matching the trading spreadsheet columns without dot clutter.
  */
 export function TradingLedger({
   rows,
@@ -502,7 +502,8 @@ export function TradingLedger({
                 <th># / Date</th>
                 <th>Asset</th>
                 <th>Setup</th>
-                <th className={s.rcNumCol}>Entry / Exit</th>
+                <th className={s.rcNumCol}>Entry</th>
+                <th className={s.rcNumCol}>Exit</th>
                 <th className={s.rcNumCol}>Size</th>
                 <th className={s.rcNumCol}>Risk / SL</th>
                 <th className={s.rcNumCol}>R</th>
@@ -800,7 +801,21 @@ function LedgerRowGroup({
         </td>
         <td className={`${s.rcNumCol} ${s.rcMono}`}>
           <span className={s.rcCellTop}>{fmtPx(r.entryPrice)}</span>
-          <span className={s.rcCellSub}>{r.exitPrice != null ? fmtPx(r.exitPrice) : r.markPrice != null ? `Mark ${fmtPx(r.markPrice)}` : 'Live'}</span>
+        </td>
+        <td className={`${s.rcNumCol} ${s.rcMono}`}>
+          {r.exitPrice != null ? (
+            <span className={s.rcCellTop}>{fmtPx(r.exitPrice)}</span>
+          ) : r.markPrice != null ? (
+            <>
+              <span className={s.rcCellTop}>{fmtPx(r.markPrice)}</span>
+              <span className={s.rcCellSub}>Mark</span>
+            </>
+          ) : (
+            <>
+              <span className={s.rcEmptyDash}>—</span>
+              <span className={s.rcCellSub}>Live</span>
+            </>
+          )}
         </td>
         <td className={`${s.rcNumCol} ${s.rcMono}`}>
           <span
@@ -899,7 +914,7 @@ function LedgerRowGroup({
       </tr>
       {isOpen && (
         <tr className={s.rcDrawerRow}>
-          <td colSpan={9} className={s.rcDrawerCell}>
+          <td colSpan={10} className={s.rcDrawerCell}>
             <div className={s.rcDrawer}>
               <TradeChartPreview
                 perp={r.trade.perp}
